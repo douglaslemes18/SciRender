@@ -307,18 +307,6 @@ export function HybridViewport() {
       })
     );
 
-    if (doc.document.grid.enabled && doc.nodeOrder.length < 200) {
-      const stepCss = toCssPx(doc.document.grid.spacing, doc.document.unit === 'px' ? 'px' : 'mm');
-      if (stepCss * camera.zoom >= 10) {
-        for (let gx = stepCss; gx < boardW; gx += stepCss) {
-          bgLayer.add(new Konva.Line({ points: [gx, 0, gx, boardH], stroke: '#f1f5f9', strokeWidth: 1 / camera.zoom }));
-        }
-        for (let gy = stepCss; gy < boardH; gy += stepCss) {
-          bgLayer.add(new Konva.Line({ points: [0, gy, boardW, gy], stroke: '#f1f5f9', strokeWidth: 1 / camera.zoom }));
-        }
-      }
-    }
-
     for (const panel of doc.panels) {
       bgLayer.add(
         new Konva.Rect({
@@ -343,6 +331,34 @@ export function HybridViewport() {
           fill: '#0f172a'
         })
       );
+    }
+
+    // Draw support grid ON TOP of panel backgrounds so it stays visible across panels
+    // (still behind all user elements on contentLayer, and never exported).
+    if (doc.document.grid.enabled && doc.nodeOrder.length < 200) {
+      const stepCss = toCssPx(doc.document.grid.spacing, doc.document.unit === 'px' ? 'px' : 'mm');
+      if (stepCss * camera.zoom >= 8) {
+        for (let gx = stepCss; gx < boardW; gx += stepCss) {
+          bgLayer.add(
+            new Konva.Line({
+              points: [gx, 0, gx, boardH],
+              stroke: '#cbd5e1',
+              opacity: 0.5,
+              strokeWidth: 1 / camera.zoom
+            })
+          );
+        }
+        for (let gy = stepCss; gy < boardH; gy += stepCss) {
+          bgLayer.add(
+            new Konva.Line({
+              points: [0, gy, boardW, gy],
+              stroke: '#cbd5e1',
+              opacity: 0.5,
+              strokeWidth: 1 / camera.zoom
+            })
+          );
+        }
+      }
     }
 
     const worldRect = getVisibleWorldRect(camera, size.width, size.height, 96);
