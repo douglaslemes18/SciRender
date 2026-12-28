@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import { Activity, Maximize2, Minus, Plus, SlidersHorizontal } from 'lucide-react';
+import {
+  Activity,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Italic,
+  Maximize2,
+  Minus,
+  Plus,
+  SlidersHorizontal,
+  Trash2
+} from 'lucide-react';
 import {
   buildPathBrushPrimitives,
   computeConnectorGeometry,
@@ -31,6 +43,12 @@ import {
   type TextNode
 } from '@scifig/editor-core';
 import { SvgBitmapCache } from '../lib/bitmap-cache.js';
+import {
+  listCustomFonts,
+  loadGoogleFontIfNeeded,
+  SCIENTIFIC_FONT_PRESETS,
+  type CustomFontRecord
+} from '../lib/fonts.js';
 import { useI18n } from '../lib/i18n.js';
 import { useEditorStore } from '../store/editor-store.js';
 
@@ -130,6 +148,8 @@ export function HybridViewport() {
   const activeEndpoint = useEditorStore((s) => s.activeEndpoint);
   const setActiveEndpoint = useEditorStore((s) => s.setActiveEndpoint);
   const updateNode = useEditorStore((s) => s.updateNode);
+  const updateTextFontSizePt = useEditorStore((s) => s.updateTextFontSizePt);
+  const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const showAnnotations = useEditorStore((s) => s.showAnnotations);
   const activeAnnotationId = useEditorStore((s) => s.activeAnnotationId);
   const setActiveAnnotationId = useEditorStore((s) => s.setActiveAnnotationId);
@@ -157,6 +177,11 @@ export function HybridViewport() {
   const [draggingEndpoint, setDraggingEndpoint] = useState<{ connId: string; end: 'source' | 'target' } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextVal, setEditingTextVal] = useState('');
+  const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
+
+  useEffect(() => {
+    void listCustomFonts().then(setCustomFonts);
+  }, [selectedNodeIds]);
   const [resizeHud, setResizeHud] = useState<{
     x: number;
     y: number;
@@ -1454,6 +1479,137 @@ export function HybridViewport() {
           )}
         </div>
       )}
+
+      {/* Canva-style Floating Quick-Toolbar right above selected Text node */}
+      {!editingTextId && selectedNodeIds.length === 1 && (() => {
+        const tn = doc.nodes[selectedNodeIds[0]!];
+        if (!tn || tn.type !== 'text') return null;
+        const textNode = tn as TextNode;
+        const leftPx = Math.max(12, Math.min(size.width - 390, camera.x + textNode.x * camera.zoom));
+        const aboveTop = camera.y + textNode.y * camera.zoom - 46;
+        const topPx = aboveTop < 28 ? camera.y + (textNode.y + textNode.height) * camera.zoom + 10 : aboveTop;
+        return (
+          <div
+            className="pointer-events-auto absolute z-30 flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 text-[11px] shadow-[0_8px_24px_rgba(15,23,42,0.14)] backdrop-blur-xs"
+            style={{ left: leftPx, top: topPx }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <select
+              aria-label={en ? 'Font family' : 'Tipografia'}
+              value={textNode.fontFamily}
+              onChange={(e) => {
+                const val = e.target.value;
+                loadGoogleFontIfNeeded(val);
+                updateNode(textNode.id, (n) => { if (n.type === 'text') n.fontFamily = val; }, 'Trocar tipografia');
+                setTimeout(() => bumpBitmapVersion(), 250);
+              }}
+              className="sf-focus h-7 max-w-[132px] rounded-md border border-slate-200 bg-white px-1.5 text-[11px] text-slate-800"
+            >
+              {customFonts.length > 0 && (
+                <optgroup label={en ? 'Imported' : 'Importadas'}>
+                  {customFonts.map((f) => (
+                    <option key={f.id} value={f.family}>{f.name}</option>
+                  ))}
+                </optgroup>
+              )}
+              {SCIENTIFIC_FONT_PRESETS.map((p) => (
+                <option key={p.family} value={p.family}>{p.label}</option>
+              ))}
+            </select>
+
+            <div className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() => updateTextFontSizePt(textNode.id, textNode.fontSizePt - (textNode.fontSizePt <= 8 ? 0.5 : 1))}
+              aria-label={en ? 'Decrease size' : 'Diminuir letra'}
+              className="sf-focus flex h-7 w-6 items-center justify-center rounded-md text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+            >
+              A−
+            </button>
+            <input
+              type="number"
+              min={2}
+              max={96}
+              step={0.5}
+              value={textNode.fontSizePt}
+              onChange={(e) => updateTextFontSizePt(textNode.id, parseFloat(e.target.value) || 8)}
+              className="sf-focus h-7 w-11 rounded-md border border-slate-200 bg-white px-1 text-center text-[11px] font-semibold tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() => updateTextFontSizePt(textNode.id, textNode.fontSizePt + (textNode.fontSizePt < 8 ? 0.5 : 1))}
+              aria-label={en ? 'Increase size' : 'Aumentar letra'}
+              className="sf-focus flex h-7 w-6 items-center justify-center rounded-md text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+            >
+              A+
+            </button>
+
+            <div className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() => updateNode(textNode.id, (n) => {
+                if (n.type === 'text') n.fontWeight = n.fontWeight === 'bold' ? 'normal' : 'bold';
+              }, 'Negrito')}
+              aria-label={en ? 'Bold' : 'Negrito'}
+              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
+                textNode.fontWeight === 'bold' ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-300' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Bold className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateNode(textNode.id, (n) => {
+                if (n.type === 'text') n.fontStyle = n.fontStyle === 'italic' ? 'normal' : 'italic';
+              }, 'Itálico')}
+              aria-label={en ? 'Italic' : 'Itálico'}
+              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
+                textNode.fontStyle === 'italic' ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-300' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Italic className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              title={en ? 'Cycle alignment' : 'Alternar alinhamento'}
+              onClick={() => updateNode(textNode.id, (n) => {
+                if (n.type === 'text') {
+                  n.textAlign = n.textAlign === 'left' ? 'center' : n.textAlign === 'center' ? 'right' : 'left';
+                }
+              }, 'Alinhamento')}
+              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100"
+            >
+              {textNode.textAlign === 'center' ? (
+                <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : textNode.textAlign === 'right' ? (
+                <AlignRight className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            <input
+              type="color"
+              aria-label={en ? 'Text color' : 'Cor do texto'}
+              value={textNode.fill}
+              onChange={(e) => updateNode(textNode.id, (n) => { if (n.type === 'text') n.fill = e.target.value; }, 'Cor do texto')}
+              className="h-6 w-6 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+            />
+
+            <button
+              type="button"
+              onClick={deleteSelected}
+              aria-label={en ? 'Delete text' : 'Excluir texto'}
+              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Inline Text Editor Overlay (on double-click of a text node) */}
       {editingTextId && (() => {
