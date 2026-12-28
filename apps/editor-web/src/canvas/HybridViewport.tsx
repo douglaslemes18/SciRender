@@ -200,6 +200,9 @@ export function HybridViewport() {
     guideX: number | null;
     guideY: number | null;
     matchedLen: boolean;
+    matchedDir: boolean;
+    matchedBoxes: Array<{ x: number; y: number; w: number; h: number }>;
+    matchedArrows: Array<{ x1: number; y1: number; x2: number; y2: number }>;
   } | null>(null);
 
   const interactionRef = useRef<
@@ -861,10 +864,17 @@ export function HybridViewport() {
       let guideX: number | null = null;
       let guideY: number | null = null;
       let matchedLen = false;
+      let matchedDir = false;
+      const matchedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+      const matchedArrows: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
 
       if (port) {
         wx = port.x;
         wy = port.y;
+        const pNode = doc.nodes[port.nodeId];
+        if (pNode) {
+          matchedBoxes.push({ x: pNode.x, y: pNode.y, w: pNode.width, h: pNode.height });
+        }
       } else if (snapEnabled && !e.altKey && otherAnchor) {
         const tol = 6 / camera.zoom;
         // Snap perfectly horizontal/vertical with the arrow's own opposite endpoint
@@ -876,50 +886,80 @@ export function HybridViewport() {
           wy = otherAnchor.y;
           guideY = otherAnchor.y;
         }
+        const curLen = Math.hypot(wx - otherAnchor.x, wy - otherAnchor.y);
+        const curAng = ((Math.atan2(wy - otherAnchor.y, wx - otherAnchor.x) * 180) / Math.PI + 360) % 360;
+
         // Also snap to edges/centers of other elements and other connector endpoints
         for (const oid of doc.nodeOrder) {
           if (oid === act.connId) continue;
           const o = doc.nodes[oid];
           if (!o || !o.visible) continue;
           if (o.type === 'connector') {
+            let refHit = false;
             if (guideX === null && Math.abs(wx - o.sourceAnchor.x) <= tol) {
               wx = o.sourceAnchor.x;
               guideX = o.sourceAnchor.x;
+              refHit = true;
             }
             if (guideX === null && Math.abs(wx - o.targetAnchor.x) <= tol) {
               wx = o.targetAnchor.x;
               guideX = o.targetAnchor.x;
+              refHit = true;
             }
             if (guideY === null && Math.abs(wy - o.sourceAnchor.y) <= tol) {
               wy = o.sourceAnchor.y;
               guideY = o.sourceAnchor.y;
+              refHit = true;
             }
             if (guideY === null && Math.abs(wy - o.targetAnchor.y) <= tol) {
               wy = o.targetAnchor.y;
               guideY = o.targetAnchor.y;
+              refHit = true;
             }
-            // Match arrow length with another connector (visual indicator)
-            const curLen = Math.hypot(wx - otherAnchor.x, wy - otherAnchor.y);
-            const oLen = Math.hypot(o.targetAnchor.x - o.sourceAnchor.x, o.targetAnchor.y - o.sourceAnchor.y);
-            if (Math.abs(curLen - oLen) <= tol) {
+            const oDx = o.targetAnchor.x - o.sourceAnchor.x;
+            const oDy = o.targetAnchor.y - o.sourceAnchor.y;
+            const oLen = Math.hypot(oDx, oDy);
+            const oAng = ((Math.atan2(oDy, oDx) * 180) / Math.PI + 360) % 360;
+            if (Math.abs(curLen - oLen) <= tol && oLen > 6) {
               matchedLen = true;
+              refHit = true;
+            }
+            const angDiff = Math.min(Math.abs(curAng - oAng), 360 - Math.abs(curAng - oAng));
+            const revDiff = Math.min(Math.abs(curAng - ((oAng + 180) % 360)), 360 - Math.abs(curAng - ((oAng + 180) % 360)));
+            if ((angDiff <= 3 || revDiff <= 3) && oLen > 6 && curLen > 6) {
+              matchedDir = true;
+              refHit = true;
+            }
+            if (refHit) {
+              matchedArrows.push({
+                x1: o.sourceAnchor.x,
+                y1: o.sourceAnchor.y,
+                x2: o.targetAnchor.x,
+                y2: o.targetAnchor.y
+              });
             }
           } else {
             const xs = [o.x, o.x + o.width / 2, o.x + o.width];
             const ys = [o.y, o.y + o.height / 2, o.y + o.height];
-            if (guideX === null) {
-              const hitX = xs.find((v) => Math.abs(wx - v) <= tol);
-              if (hitX !== undefined) {
+            let boxHit = false;
+            const hitX = xs.find((v) => Math.abs(wx - v) <= tol);
+            if (hitX !== undefined) {
+              if (guideX === null) {
                 wx = hitX;
                 guideX = hitX;
               }
+              boxHit = true;
             }
-            if (guideY === null) {
-              const hitY = ys.find((v) => Math.abs(wy - v) <= tol);
-              if (hitY !== undefined) {
+            const hitY = ys.find((v) => Math.abs(wy - v) <= tol);
+            if (hitY !== undefined) {
+              if (guideY === null) {
                 wy = hitY;
                 guideY = hitY;
               }
+              boxHit = true;
+            }
+            if (boxHit) {
+              matchedBoxes.push({ x: o.x, y: o.y, w: o.width, h: o.height });
             }
           }
         }
@@ -930,7 +970,18 @@ export function HybridViewport() {
         const dyL = wy - otherAnchor.y;
         const lengthMm = fromCssPx(Math.hypot(dxL, dyL), 'mm');
         const angleDeg = Math.round(((Math.atan2(dyL, dxL) * 180) / Math.PI + 360) % 360);
-        setEndpointHud({ x: wx, y: wy, lengthMm, angleDeg, guideX, guideY, matchedLen });
+        setEndpointHud({
+          x: wx,
+          y: wy,
+          lengthMm,
+          angleDeg,
+          guideX,
+          guideY,
+          matchedLen,
+          matchedDir,
+          matchedBoxes,
+          matchedArrows
+        });
       }
 
       const anchor: ConnectorAnchor = port
@@ -1459,6 +1510,43 @@ export function HybridViewport() {
                 }}
               />
             )}
+            {endpointHud.matchedBoxes.map((b, i) => (
+              <div
+                key={`eb-${i}`}
+                style={{
+                  position: 'absolute',
+                  left: b.x,
+                  top: b.y,
+                  width: b.w,
+                  height: b.h,
+                  border: `${1.8 / camera.zoom}px dashed #e11d48`,
+                  borderRadius: 4 / camera.zoom,
+                  background: 'rgba(225,29,72,0.06)'
+                }}
+              />
+            ))}
+            {endpointHud.matchedArrows.length > 0 && (
+              <svg
+                style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}
+                width={1}
+                height={1}
+                aria-hidden="true"
+              >
+                {endpointHud.matchedArrows.map((a, i) => (
+                  <line
+                    key={`ea-${i}`}
+                    x1={a.x1}
+                    y1={a.y1}
+                    x2={a.x2}
+                    y2={a.y2}
+                    stroke="#e11d48"
+                    strokeWidth={3.5 / camera.zoom}
+                    strokeDasharray={`${6 / camera.zoom} ${4 / camera.zoom}`}
+                    opacity={0.75}
+                  />
+                ))}
+              </svg>
+            )}
             <div
               style={{
                 position: 'absolute',
@@ -1466,7 +1554,10 @@ export function HybridViewport() {
                 top: endpointHud.y + 14 / camera.zoom,
                 transform: 'translateX(-50%)',
                 background:
-                  endpointHud.guideX !== null || endpointHud.guideY !== null || endpointHud.matchedLen
+                  endpointHud.guideX !== null ||
+                  endpointHud.guideY !== null ||
+                  endpointHud.matchedLen ||
+                  endpointHud.matchedDir
                     ? '#e11d48'
                     : '#0f172a',
                 color: '#ffffff',
@@ -1480,6 +1571,7 @@ export function HybridViewport() {
             >
               {`${endpointHud.lengthMm.toFixed(1)} mm · ${endpointHud.angleDeg}°`}
               {endpointHud.matchedLen ? (en ? ' · =Len' : ' · =Comp.') : ''}
+              {endpointHud.matchedDir ? (en ? ' · =Dir' : ' · =Dir.') : ''}
             </div>
           </div>
         )}
