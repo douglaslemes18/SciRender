@@ -1,0 +1,19 @@
+{
+  "name": "@scifig/catalog-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@scifig/asset-pipeline": "*",
+    "@scifig/editor-core": "*",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
+  }
+}

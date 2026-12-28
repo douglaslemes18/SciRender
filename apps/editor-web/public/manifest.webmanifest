@@ -1,0 +1,17 @@
+{
+  "name": "SciRender — Estúdio de Ilustração Científica",
+  "short_name": "SciRender",
+  "description": "Plataforma local de ilustração científica com +20.000 ícones vetoriais, templates, pincéis paramétricos e exportação SVG/PNG/TIFF/EPS/PDF.",
+  "start_url": "/editor",
+  "display": "standalone",
+  "background_color": "#eef2f5",
+  "theme_color": "#0b6e66",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

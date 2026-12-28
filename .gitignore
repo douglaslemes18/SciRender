@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tsbuildinfo
+data/catalog.db
+data/catalog.db-shm
+data/catalog.db-wal
+data/svg-store/
+data/thumbs/
+.env
+.env.*

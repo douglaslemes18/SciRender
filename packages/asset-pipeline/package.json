@@ -1,0 +1,27 @@
+{
+  "name": "@scifig/asset-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@scifig/editor-core": "*",
+    "@resvg/resvg-js": "^2.6.2",
+    "css-tree": "^3.1.0",
+    "fast-xml-parser": "^5.0.8",
+    "svgo": "^3.3.2",
+    "zod": "^3.24.2",
+    "zod-to-json-schema": "^3.24.4"
+  },
+  "devDependencies": {
+    "@types/css-tree": "^2.3.11",
+    "@types/node": "^22.13.0"
+  }
+}

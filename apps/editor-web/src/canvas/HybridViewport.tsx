@@ -1,0 +1,1520 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Konva from 'konva';
+import { Activity, Maximize2, Minus, Plus, SlidersHorizontal } from 'lucide-react';
+import {
+  buildPathBrushPrimitives,
+  computeConnectorGeometry,
+  computeSmartSnap,
+  cullNodesToViewport,
+  CVD_MODES,
+  findNearestAnchorPort,
+  fromCssPx,
+  getNodePorts,
+  getVisibleWorldRect,
+  hitTestConnector,
+  parseScientificRuns,
+  PATH_BRUSH_DEFAULTS,
+  ptToCssPx,
+  selectLodBucket,
+  simplifyPoints,
+  textBaselineOffsetPx,
+  toCssPx,
+  type AnchorPort,
+  type ConnectorAnchor,
+  type ConnectorNode,
+  type IconNode,
+  type PathBrushNode,
+  type Point2D,
+  type ScaleBarNode,
+  type SceneNode,
+  type ShapeNode,
+  type TextNode
+} from '@scifig/editor-core';
+import { SvgBitmapCache } from '../lib/bitmap-cache.js';
+import { useI18n } from '../lib/i18n.js';
+import { useEditorStore } from '../store/editor-store.js';
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return sorted[idx] ?? 0;
+}
+
+function addKonvaMarker(
+  layer: Konva.Layer,
+  marker: ConnectorNode['endMarker'],
+  tipX: number,
+  tipY: number,
+  angleRad: number,
+  stroke: string,
+  strokeWidth: number
+): void {
+  if (marker === 'none') return;
+  const size = Math.max(8, strokeWidth * 5.2);
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const rot = (lx: number, ly: number): [number, number] => [
+    tipX + lx * cos - ly * sin,
+    tipY + lx * sin + ly * cos
+  ];
+
+  if (marker === 'arrow' || marker === 'double') {
+    const [x1, y1] = rot(0, 0);
+    const [x2, y2] = rot(-size, -size * 0.46);
+    const [x3, y3] = rot(-size, size * 0.46);
+    layer.add(new Konva.Line({ points: [x1, y1, x2, y2, x3, y3], closed: true, fill: stroke }));
+    if (marker === 'double') {
+      const [a1, b1] = rot(-size * 0.9, 0);
+      const [a2, b2] = rot(-size * 1.9, -size * 0.46);
+      const [a3, b3] = rot(-size * 1.9, size * 0.46);
+      layer.add(new Konva.Line({ points: [a1, b1, a2, b2, a3, b3], closed: true, fill: stroke }));
+    }
+    return;
+  }
+
+  layer.add(
+    new Konva.Line({
+      points: [
+        tipX - size * 0.55 * sin,
+        tipY + size * 0.55 * cos,
+        tipX + size * 0.55 * sin,
+        tipY - size * 0.55 * cos
+      ],
+      stroke,
+      strokeWidth: strokeWidth * 1.3,
+      lineCap: 'round'
+    })
+  );
+}
+
+export function HybridViewport() {
+  const { locale } = useI18n();
+  const en = locale === 'en';
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const konvaMountRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<Konva.Stage | null>(null);
+  const bgLayerRef = useRef<Konva.Layer | null>(null);
+  const contentLayerRef = useRef<Konva.Layer | null>(null);
+  const cacheRef = useRef<SvgBitmapCache>(new SvgBitmapCache(160 * 1024 * 1024));
+  const frameSamplesRef = useRef<number[]>([]);
+  const frameCountRef = useRef<number>(0);
+  const lastVisibleRef = useRef<number>(-1);
+  const lastFrameRef = useRef<number>(performance.now());
+  const redrawRef = useRef<(() => void) | null>(null);
+
+  const doc = useEditorStore((s) => s.doc);
+  const svgAssets = useEditorStore((s) => s.svgAssets);
+  const camera = useEditorStore((s) => s.camera);
+  const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
+  const enableCache = useEditorStore((s) => s.enableCache);
+  const enableCulling = useEditorStore((s) => s.enableCulling);
+  const showRulers = useEditorStore((s) => s.showRulers);
+  const snapEnabled = useEditorStore((s) => s.snapEnabled);
+  const snapGuides = useEditorStore((s) => s.snapGuides);
+  const tool = useEditorStore((s) => s.tool);
+  const activeBrushKind = useEditorStore((s) => s.activeBrushKind);
+  const cvdMode = useEditorStore((s) => s.cvdMode);
+  const bitmapVersion = useEditorStore((s) => s.bitmapVersion);
+  const metrics = useEditorStore((s) => s.metrics);
+
+  const setCamera = useEditorStore((s) => s.setCamera);
+  const setCvdMode = useEditorStore((s) => s.setCvdMode);
+  const selectNode = useEditorStore((s) => s.selectNode);
+  const setSnapGuides = useEditorStore((s) => s.setSnapGuides);
+  const setEnableCache = useEditorStore((s) => s.setEnableCache);
+  const setEnableCulling = useEditorStore((s) => s.setEnableCulling);
+  const beginDrag = useEditorStore((s) => s.beginDrag);
+  const dragTo = useEditorStore((s) => s.dragTo);
+  const resizeTo = useEditorStore((s) => s.resizeTo);
+  const endDrag = useEditorStore((s) => s.endDrag);
+  const updateNode = useEditorStore((s) => s.updateNode);
+  const showAnnotations = useEditorStore((s) => s.showAnnotations);
+  const activeAnnotationId = useEditorStore((s) => s.activeAnnotationId);
+  const setActiveAnnotationId = useEditorStore((s) => s.setActiveAnnotationId);
+  const addAnnotation = useEditorStore((s) => s.addAnnotation);
+  const updateAnnotation = useEditorStore((s) => s.updateAnnotation);
+  const moveAnnotation = useEditorStore((s) => s.moveAnnotation);
+  const deleteAnnotation = useEditorStore((s) => s.deleteAnnotation);
+  const updateMetrics = useEditorStore((s) => s.updateMetrics);
+  const bumpBitmapVersion = useEditorStore((s) => s.bumpBitmapVersion);
+  const addText = useEditorStore((s) => s.addText);
+  const addShape = useEditorStore((s) => s.addShape);
+  const createConnectorBetween = useEditorStore((s) => s.createConnectorBetween);
+  const attachConnectorEndpoint = useEditorStore((s) => s.attachConnectorEndpoint);
+  const addPathBrush = useEditorStore((s) => s.addPathBrush);
+  const commandManager = useEditorStore((s) => s.commandManager);
+
+  const [size, setSize] = useState({ width: 800, height: 600 });
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [sweeping, setSweeping] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [hoveredPort, setHoveredPort] = useState<AnchorPort | null>(null);
+  const [draftConnector, setDraftConnector] = useState<{ source: ConnectorAnchor; curX: number; curY: number } | null>(null);
+  const [draftBrushPts, setDraftBrushPts] = useState<Point2D[] | null>(null);
+  const [draggingEndpoint, setDraggingEndpoint] = useState<{ connId: string; end: 'source' | 'target' } | null>(null);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [editingTextVal, setEditingTextVal] = useState('');
+
+  const interactionRef = useRef<
+    | { kind: 'pan'; startClientX: number; startClientY: number; startCamX: number; startCamY: number }
+    | { kind: 'drag-node'; nodeId: string; startClientX: number; startClientY: number; startNodeX: number; startNodeY: number }
+    | {
+        kind: 'resize-node';
+        nodeId: string;
+        corner: 'nw' | 'ne' | 'sw' | 'se';
+        startClientX: number;
+        startClientY: number;
+        startX: number;
+        startY: number;
+        startW: number;
+        startH: number;
+      }
+    | { kind: 'drag-annotation'; annId: string; startClientX: number; startClientY: number; startX: number; startY: number }
+    | { kind: 'drag-endpoint'; connId: string; end: 'source' | 'target' }
+    | { kind: 'draw-connector'; source: ConnectorAnchor }
+    | { kind: 'draw-brush'; points: Point2D[] }
+    | null
+  >(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      setSize({ width: Math.max(100, Math.floor(rect.width)), height: Math.max(100, Math.floor(rect.height)) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (
+        e.code === 'Space' &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement)
+      ) {
+        setSpacePressed(true);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!konvaMountRef.current) return;
+    const stage = new Konva.Stage({ container: konvaMountRef.current, width: size.width, height: size.height });
+    const bgLayer = new Konva.Layer({ listening: false });
+    const contentLayer = new Konva.Layer({ listening: false });
+    stage.add(bgLayer);
+    stage.add(contentLayer);
+    stageRef.current = stage;
+    bgLayerRef.current = bgLayer;
+    contentLayerRef.current = contentLayer;
+    return () => {
+      stage.destroy();
+      stageRef.current = null;
+      bgLayerRef.current = null;
+      contentLayerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    stageRef.current?.size(size);
+  }, [size]);
+
+  const drawScene = useCallback(() => {
+    const stage = stageRef.current;
+    const bgLayer = bgLayerRef.current;
+    const contentLayer = contentLayerRef.current;
+    if (!stage || !bgLayer || !contentLayer) return;
+
+    const frameStart = performance.now();
+    stage.position({ x: camera.x, y: camera.y });
+    stage.scale({ x: camera.zoom, y: camera.zoom });
+
+    const boardW = toCssPx(doc.document.width, doc.document.unit);
+    const boardH = toCssPx(doc.document.height, doc.document.unit);
+
+    bgLayer.destroyChildren();
+    bgLayer.add(
+      new Konva.Rect({
+        x: 0,
+        y: 0,
+        width: boardW,
+        height: boardH,
+        fill: doc.document.backgroundColor,
+        stroke: '#cbd5e1',
+        strokeWidth: 1 / camera.zoom,
+        cornerRadius: 2,
+        shadowColor: 'rgba(15, 23, 42, 0.12)',
+        shadowBlur: 24,
+        shadowOffsetY: 8
+      })
+    );
+
+    if (doc.document.grid.enabled && doc.nodeOrder.length < 200) {
+      const stepCss = toCssPx(doc.document.grid.spacing, doc.document.unit === 'px' ? 'px' : 'mm');
+      if (stepCss * camera.zoom >= 10) {
+        for (let gx = stepCss; gx < boardW; gx += stepCss) {
+          bgLayer.add(new Konva.Line({ points: [gx, 0, gx, boardH], stroke: '#f1f5f9', strokeWidth: 1 / camera.zoom }));
+        }
+        for (let gy = stepCss; gy < boardH; gy += stepCss) {
+          bgLayer.add(new Konva.Line({ points: [0, gy, boardW, gy], stroke: '#f1f5f9', strokeWidth: 1 / camera.zoom }));
+        }
+      }
+    }
+
+    for (const panel of doc.panels) {
+      bgLayer.add(
+        new Konva.Rect({
+          x: panel.x,
+          y: panel.y,
+          width: panel.width,
+          height: panel.height,
+          fill: panel.backgroundColor ?? 'transparent',
+          stroke: '#d5dde7',
+          strokeWidth: 1,
+          cornerRadius: 6
+        })
+      );
+      bgLayer.add(
+        new Konva.Text({
+          x: panel.x + 12,
+          y: panel.y + 10,
+          text: panel.label,
+          fontSize: 15,
+          fontStyle: 'bold',
+          fontFamily: 'Inter, Segoe UI, Liberation Sans, Arial, sans-serif',
+          fill: '#0f172a'
+        })
+      );
+    }
+
+    const worldRect = getVisibleWorldRect(camera, size.width, size.height, 96);
+    const nodeIds = enableCulling ? cullNodesToViewport(doc, worldRect) : doc.nodeOrder;
+
+    contentLayer.destroyChildren();
+    const cache = cacheRef.current;
+
+    for (const id of nodeIds) {
+      const node = doc.nodes[id];
+      if (!node || !node.visible) continue;
+
+      if (node.type === 'shape') {
+        const s = node as ShapeNode;
+        const dash = s.strokeStyle === 'dashed' ? [s.strokeWidth * 4, s.strokeWidth * 2.5] : undefined;
+        if (s.shapeKind === 'ellipse') {
+          contentLayer.add(
+            new Konva.Ellipse({
+              x: s.x + s.width / 2,
+              y: s.y + s.height / 2,
+              radiusX: s.width / 2,
+              radiusY: s.height / 2,
+              fill: s.fill,
+              stroke: s.stroke,
+              strokeWidth: s.strokeWidth,
+              dash,
+              opacity: s.opacity
+            })
+          );
+        } else if (s.shapeKind === 'polygon') {
+          contentLayer.add(
+            new Konva.Line({
+              points: [s.x + s.width / 2, s.y, s.x + s.width, s.y + s.height, s.x, s.y + s.height],
+              closed: true,
+              fill: s.fill,
+              stroke: s.stroke,
+              strokeWidth: s.strokeWidth,
+              dash,
+              opacity: s.opacity
+            })
+          );
+        } else {
+          contentLayer.add(
+            new Konva.Rect({
+              x: s.x,
+              y: s.y,
+              width: s.width,
+              height: s.height,
+              cornerRadius: s.shapeKind === 'roundedRect' ? s.cornerRadius : 0,
+              fill: s.fill,
+              stroke: s.stroke,
+              strokeWidth: s.strokeWidth,
+              dash,
+              rotation: s.rotation,
+              opacity: s.opacity
+            })
+          );
+        }
+      } else if (node.type === 'text') {
+        const t = node as TextNode;
+        const fontSizePx = ptToCssPx(t.fontSizePt);
+        const baselineOff = textBaselineOffsetPx(fontSizePx, t.lineHeight);
+        const konvaYOffset = Math.max(0, baselineOff - fontSizePx * 0.82);
+        // Convert _{...} / ^{...} cleanly to readable preview text on Canvas 2D
+        const previewLines = t.text
+          .split(/\r?\n/)
+          .map((line) => parseScientificRuns(line).map((r) => r.text).join(''))
+          .join('\n');
+        contentLayer.add(
+          new Konva.Text({
+            x: t.x,
+            y: t.y + konvaYOffset,
+            width: t.width,
+            text: previewLines,
+            fontFamily: t.fontFamily,
+            fontSize: fontSizePx,
+            fontStyle: `${t.fontStyle === 'italic' ? 'italic ' : ''}${t.fontWeight === 'bold' ? 'bold' : 'normal'}`,
+            fill: t.fill,
+            align: t.textAlign,
+            lineHeight: t.lineHeight,
+            rotation: t.rotation,
+            opacity: t.opacity
+          })
+        );
+      } else if (node.type === 'connector') {
+        const c = node as ConnectorNode;
+        const g = computeConnectorGeometry(c);
+        contentLayer.add(
+          new Konva.Path({
+            data: g.d,
+            stroke: c.stroke,
+            strokeWidth: c.strokeWidth,
+            lineCap: 'round',
+            lineJoin: 'round',
+            dash: c.strokeStyle === 'dashed' ? [c.strokeWidth * 4.5, c.strokeWidth * 3] : undefined,
+            opacity: c.opacity
+          })
+        );
+        addKonvaMarker(contentLayer, c.startMarker, g.startX, g.startY, g.startAngle, c.stroke, c.strokeWidth);
+        addKonvaMarker(contentLayer, c.endMarker, g.endX, g.endY, g.endAngle, c.stroke, c.strokeWidth);
+      } else if (node.type === 'pathBrush') {
+        const pb = node as PathBrushNode;
+        const prims = buildPathBrushPrimitives(pb);
+        for (const p of prims) {
+          if (p.kind === 'line') {
+            contentLayer.add(
+              new Konva.Line({
+                points: [p.x1, p.y1, p.x2, p.y2],
+                stroke: p.stroke,
+                strokeWidth: p.strokeWidth,
+                lineCap: 'round',
+                opacity: (p.opacity ?? 1) * pb.opacity
+              })
+            );
+          } else if (p.kind === 'circle') {
+            contentLayer.add(
+              new Konva.Circle({
+                x: p.cx,
+                y: p.cy,
+                radius: p.r,
+                fill: p.fill,
+                stroke: p.stroke,
+                strokeWidth: p.strokeWidth ?? 0,
+                opacity: (p.opacity ?? 1) * pb.opacity
+              })
+            );
+          } else if (p.kind === 'ellipse') {
+            contentLayer.add(
+              new Konva.Ellipse({
+                x: p.cx,
+                y: p.cy,
+                radiusX: p.rx,
+                radiusY: p.ry,
+                rotation: p.rotationDeg,
+                fill: p.fill,
+                stroke: p.stroke,
+                strokeWidth: p.strokeWidth ?? 0,
+                opacity: (p.opacity ?? 1) * pb.opacity
+              })
+            );
+          } else {
+            const flat: number[] = [];
+            for (const pt of p.points) {
+              flat.push(pt.x, pt.y);
+            }
+            contentLayer.add(
+              new Konva.Line({
+                points: flat,
+                closed: Boolean(p.closed),
+                fill: p.fill,
+                stroke: p.stroke,
+                strokeWidth: p.strokeWidth,
+                lineCap: p.lineCap ?? 'round',
+                lineJoin: 'round',
+                opacity: (p.opacity ?? 1) * pb.opacity
+              })
+            );
+          }
+        }
+      } else if (node.type === 'scaleBar') {
+        const b = node as ScaleBarNode;
+        const barY = b.y + b.height - b.thickness;
+        contentLayer.add(new Konva.Rect({ x: b.x, y: barY, width: b.width, height: b.thickness, fill: b.color }));
+        contentLayer.add(
+          new Konva.Text({
+            x: b.x,
+            y: Math.max(b.y, barY - 14),
+            width: b.width,
+            text: b.label,
+            fontSize: 11,
+            fontStyle: 'bold',
+            fontFamily: 'Segoe UI, Liberation Sans, Arial, sans-serif',
+            fill: b.color,
+            align: 'center'
+          })
+        );
+      } else if (node.type === 'group') {
+        contentLayer.add(
+          new Konva.Rect({
+            x: node.x,
+            y: node.y,
+            width: node.width,
+            height: node.height,
+            stroke: '#94a3b8',
+            strokeWidth: 1 / camera.zoom,
+            dash: [4 / camera.zoom, 3 / camera.zoom]
+          })
+        );
+      } else if (node.type === 'icon') {
+        const ic = node as IconNode;
+        const rawSvg = svgAssets[ic.assetId];
+        if (!rawSvg) {
+          contentLayer.add(
+            new Konva.Rect({
+              x: ic.x,
+              y: ic.y,
+              width: ic.width,
+              height: ic.height,
+              fill: '#f1f5f9',
+              stroke: '#cbd5e1',
+              strokeWidth: 1,
+              cornerRadius: 4
+            })
+          );
+          continue;
+        }
+
+        const displayPx = Math.max(ic.width, ic.height) * camera.zoom * (window.devicePixelRatio || 1);
+        const lod = selectLodBucket(displayPx);
+        const bmp = cache.ensure(ic.assetId, rawSvg, ic.sourceViewBox, ic.colorOverrides, lod, () => {
+          if (redrawRef.current) requestAnimationFrame(() => redrawRef.current?.());
+          else bumpBitmapVersion();
+        });
+
+        if (bmp) {
+          contentLayer.add(
+            new Konva.Image({
+              x: ic.x + (ic.flipX ? ic.width * ic.scaleX : 0),
+              y: ic.y + (ic.flipY ? ic.height * ic.scaleY : 0),
+              width: ic.width,
+              height: ic.height,
+              image: bmp as CanvasImageSource,
+              rotation: ic.rotation,
+              scaleX: ic.scaleX * (ic.flipX ? -1 : 1),
+              scaleY: ic.scaleY * (ic.flipY ? -1 : 1),
+              opacity: ic.opacity,
+              listening: false
+            })
+          );
+        } else {
+          contentLayer.add(
+            new Konva.Rect({
+              x: ic.x,
+              y: ic.y,
+              width: ic.width,
+              height: ic.height,
+              fill: '#e2e8f0',
+              cornerRadius: 4,
+              opacity: 0.45
+            })
+          );
+        }
+      }
+    }
+
+    bgLayer.batchDraw();
+    contentLayer.batchDraw();
+
+    const frameEnd = performance.now();
+    const dt = frameEnd - frameStart;
+    const wallDt = Math.max(0.1, frameEnd - lastFrameRef.current);
+    lastFrameRef.current = frameEnd;
+
+    const samples = frameSamplesRef.current;
+    samples.push(dt);
+    if (samples.length > 90) samples.shift();
+    const sorted = [...samples].sort((a, b) => a - b);
+    const cacheStats = cache.getStats();
+
+    frameCountRef.current += 1;
+    const visChanged = nodeIds.length !== lastVisibleRef.current;
+    lastVisibleRef.current = nodeIds.length;
+    if (visChanged || frameCountRef.current < 8 || frameCountRef.current % 4 === 0) {
+      updateMetrics({
+        fps: Math.round(Math.min(120, 1000 / wallDt)),
+        frameMsP50: Math.round(percentile(sorted, 50) * 100) / 100,
+        frameMsP95: Math.round(percentile(sorted, 95) * 100) / 100,
+        totalNodes: doc.nodeOrder.length,
+        visibleNodes: nodeIds.length,
+        cacheEntries: cacheStats.entries,
+        cacheMb: Math.round((cacheStats.estimatedBytes / (1024 * 1024)) * 10) / 10,
+        cacheHits: cacheStats.hits,
+        cacheMisses: cacheStats.misses
+      });
+    }
+  }, [doc, svgAssets, camera, size, enableCache, enableCulling, bitmapVersion, updateMetrics, bumpBitmapVersion]);
+
+  redrawRef.current = drawScene;
+  useEffect(() => {
+    const id = requestAnimationFrame(drawScene);
+    return () => cancelAnimationFrame(id);
+  }, [drawScene]);
+
+  const fitToView = useCallback(() => {
+    const boardW = toCssPx(doc.document.width, doc.document.unit);
+    const boardH = toCssPx(doc.document.height, doc.document.unit);
+    const pad = 48;
+    const nextZoom = Math.max(0.15, Math.min(1.5, Math.min((size.width - pad * 2) / boardW, (size.height - pad * 2) / boardH)));
+    setCamera({ x: (size.width - boardW * nextZoom) / 2, y: (size.height - boardH * nextZoom) / 2, zoom: nextZoom });
+  }, [doc.document.width, doc.document.height, doc.document.unit, size.width, size.height, setCamera]);
+
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const cx = size.width / 2;
+      const cy = size.height / 2;
+      const worldX = (cx - camera.x) / camera.zoom;
+      const worldY = (cy - camera.y) / camera.zoom;
+      const nextZoom = Math.max(0.12, Math.min(6, camera.zoom * factor));
+      setCamera({ x: cx - worldX * nextZoom, y: cy - worldY * nextZoom, zoom: nextZoom });
+    },
+    [size.width, size.height, camera, setCamera]
+  );
+
+  const runPanZoomSweep = useCallback(() => {
+    if (sweeping) return;
+    setSweeping(true);
+    frameSamplesRef.current = [];
+    const startCam = useEditorStore.getState().camera;
+    const startTime = performance.now();
+    const duration = 2200;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const wave = Math.sin(t * Math.PI * 2);
+      const zoom = 0.35 + (1 - Math.cos(t * Math.PI * 2)) * 0.48;
+      setCamera({ x: startCam.x + wave * 280, y: startCam.y - Math.abs(wave) * 200, zoom });
+      if (t < 1) requestAnimationFrame(step);
+      else {
+        setCamera(startCam);
+        setSweeping(false);
+      }
+    };
+    requestAnimationFrame(step);
+  }, [sweeping, setCamera]);
+
+  const hitTestWorld = useCallback(
+    (worldX: number, worldY: number): SceneNode | null => {
+      for (let i = doc.nodeOrder.length - 1; i >= 0; i--) {
+        const id = doc.nodeOrder[i];
+        if (!id) continue;
+        const n = doc.nodes[id];
+        if (!n || !n.visible) continue;
+        if (n.type === 'connector') {
+          if (hitTestConnector(n, worldX, worldY, Math.max(8, 10 / camera.zoom))) return n;
+          continue;
+        }
+        if (worldX >= n.x && worldX <= n.x + n.width && worldY >= n.y && worldY <= n.y + n.height) {
+          return n;
+        }
+      }
+      return null;
+    },
+    [doc, camera.zoom]
+  );
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const worldX = (sx - camera.x) / camera.zoom;
+    const worldY = (sy - camera.y) / camera.zoom;
+
+    const currentTool = useEditorStore.getState().tool;
+    if (currentTool === 'comment') {
+      e.preventDefault();
+      e.stopPropagation();
+      addAnnotation(worldX, worldY, '');
+      return;
+    }
+    if (currentTool === 'text') {
+      addText('Novo texto', worldX, worldY);
+      return;
+    }
+    if (currentTool === 'shape') {
+      addShape('roundedRect', worldX - 48, worldY - 32);
+      return;
+    }
+    if (currentTool === 'connector') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const port = findNearestAnchorPort(worldX, worldY, doc, new Set(), 22 / camera.zoom);
+      const source: ConnectorAnchor = port
+        ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
+        : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(worldX * 10) / 10, y: Math.round(worldY * 10) / 10 };
+      setHoveredPort(port);
+      setDraftConnector({ source, curX: source.x, curY: source.y });
+      interactionRef.current = { kind: 'draw-connector', source };
+      return;
+    }
+    if (tool === 'pathBrush') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const startPt = { x: Math.round(worldX * 10) / 10, y: Math.round(worldY * 10) / 10 };
+      setDraftBrushPts([startPt]);
+      interactionRef.current = { kind: 'draw-brush', points: [startPt] };
+      return;
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (spacePressed || tool === 'pan' || e.button === 1) {
+      interactionRef.current = { kind: 'pan', startClientX: e.clientX, startClientY: e.clientY, startCamX: camera.x, startCamY: camera.y };
+      return;
+    }
+
+    // Check if user grabbed a corner resize handle on a single selected non-connector node
+    if (selectedNodeIds.length === 1) {
+      const sel = doc.nodes[selectedNodeIds[0]!];
+      if (sel && sel.type !== 'connector' && !sel.locked) {
+        const hitR = 9 / camera.zoom;
+        const corners: ReadonlyArray<{ corner: 'nw' | 'ne' | 'sw' | 'se'; cx: number; cy: number }> = [
+          { corner: 'nw', cx: sel.x, cy: sel.y },
+          { corner: 'ne', cx: sel.x + sel.width, cy: sel.y },
+          { corner: 'sw', cx: sel.x, cy: sel.y + sel.height },
+          { corner: 'se', cx: sel.x + sel.width, cy: sel.y + sel.height }
+        ];
+        const hitCorner = corners.find((c) => Math.hypot(c.cx - worldX, c.cy - worldY) <= hitR);
+        if (hitCorner) {
+          commandManager.beginTransaction(`Redimensionar ${sel.name ?? sel.id}`);
+          interactionRef.current = {
+            kind: 'resize-node',
+            nodeId: sel.id,
+            corner: hitCorner.corner,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startX: sel.x,
+            startY: sel.y,
+            startW: sel.width,
+            startH: sel.height
+          };
+          return;
+        }
+      }
+    }
+
+    // Check if user grabbed an endpoint handle of the currently selected connector
+    if (selectedNodeIds.length === 1) {
+      const sel = doc.nodes[selectedNodeIds[0]!];
+      if (sel && sel.type === 'connector' && !sel.locked) {
+        const hitR = 12 / camera.zoom;
+        if (Math.hypot(sel.sourceAnchor.x - worldX, sel.sourceAnchor.y - worldY) <= hitR) {
+          commandManager.beginTransaction('Mover origem da seta');
+          setDraggingEndpoint({ connId: sel.id, end: 'source' });
+          interactionRef.current = { kind: 'drag-endpoint', connId: sel.id, end: 'source' };
+          return;
+        }
+        if (Math.hypot(sel.targetAnchor.x - worldX, sel.targetAnchor.y - worldY) <= hitR) {
+          commandManager.beginTransaction('Mover destino da seta');
+          setDraggingEndpoint({ connId: sel.id, end: 'target' });
+          interactionRef.current = { kind: 'drag-endpoint', connId: sel.id, end: 'target' };
+          return;
+        }
+      }
+    }
+
+    const hit = hitTestWorld(worldX, worldY);
+    if (hit) {
+      selectNode(hit.id, e.shiftKey);
+      if (!hit.locked) {
+        beginDrag(hit.id);
+        interactionRef.current = {
+          kind: 'drag-node',
+          nodeId: hit.id,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startNodeX: hit.x,
+          startNodeY: hit.y
+        };
+      }
+    } else {
+      selectNode(null);
+      interactionRef.current = { kind: 'pan', startClientX: e.clientX, startClientY: e.clientY, startCamX: camera.x, startCamY: camera.y };
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const act = interactionRef.current;
+
+    // Show magnetic anchor ports while hovering with the connector tool
+    if (!act && tool === 'connector' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      setHoveredPort(findNearestAnchorPort(wx, wy, doc, new Set(), 22 / camera.zoom));
+      return;
+    }
+
+    if (!act) return;
+    if (act.kind === 'draw-connector' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      const port = findNearestAnchorPort(wx, wy, doc, new Set(), 22 / camera.zoom);
+      setHoveredPort(port);
+      setDraftConnector({ source: act.source, curX: port ? port.x : wx, curY: port ? port.y : wy });
+      return;
+    }
+    if (act.kind === 'drag-endpoint' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      const port = findNearestAnchorPort(wx, wy, doc, new Set([act.connId]), 22 / camera.zoom);
+      setHoveredPort(port);
+      const anchor: ConnectorAnchor = port
+        ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
+        : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(wx * 10) / 10, y: Math.round(wy * 10) / 10 };
+      attachConnectorEndpoint(act.connId, act.end, anchor, false);
+      return;
+    }
+    if (act.kind === 'draw-brush' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      const last = act.points[act.points.length - 1];
+      if (!last || Math.hypot(wx - last.x, wy - last.y) >= 4 / camera.zoom) {
+        act.points.push({ x: wx, y: wy });
+        setDraftBrushPts([...act.points]);
+      }
+      return;
+    }
+
+    const dx = e.clientX - act.startClientX;
+    const dy = e.clientY - act.startClientY;
+    if (act.kind === 'drag-annotation') {
+      moveAnnotation(act.annId, act.startX + dx / camera.zoom, act.startY + dy / camera.zoom);
+      return;
+    }
+    if (act.kind === 'resize-node') {
+      const dWx = dx / camera.zoom;
+      const dWy = dy / camera.zoom;
+      let nx = act.startX;
+      let ny = act.startY;
+      let nw = act.startW;
+      let nh = act.startH;
+
+      if (act.corner.includes('e')) nw = Math.max(16, act.startW + dWx);
+      if (act.corner.includes('s')) nh = Math.max(12, act.startH + dWy);
+      if (act.corner.includes('w')) {
+        const clamped = Math.min(act.startW - 16, dWx);
+        nx = act.startX + clamped;
+        nw = act.startW - clamped;
+      }
+      if (act.corner.includes('n')) {
+        const clamped = Math.min(act.startH - 12, dWy);
+        ny = act.startY + clamped;
+        nh = act.startH - clamped;
+      }
+      // Shift locks aspect ratio
+      if (e.shiftKey && act.startW > 0 && act.startH > 0) {
+        const ratio = act.startW / act.startH;
+        const nextH = Math.max(12, nw / ratio);
+        if (act.corner.includes('n')) ny = act.startY + (act.startH - nextH);
+        nh = nextH;
+      }
+      resizeTo(act.nodeId, nx, ny, nw, nh);
+      return;
+    }
+    if (act.kind === 'pan') {
+      setCamera({ x: act.startCamX + dx, y: act.startCamY + dy, zoom: camera.zoom });
+      return;
+    }
+    if (act.kind === 'drag-node') {
+      let nextX = act.startNodeX + dx / camera.zoom;
+      let nextY = act.startNodeY + dy / camera.zoom;
+      const moving = doc.nodes[act.nodeId];
+      if (snapEnabled && moving && moving.type !== 'connector' && moving.type !== 'pathBrush' && !e.altKey) {
+        const boardW = toCssPx(doc.document.width, doc.document.unit);
+        const boardH = toCssPx(doc.document.height, doc.document.unit);
+        const targets = doc.nodeOrder
+          .filter((id) => id !== act.nodeId)
+          .map((id) => doc.nodes[id])
+          .filter((n): n is SceneNode => Boolean(n && n.visible && n.type !== 'connector'))
+          .map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
+        const snap = computeSmartSnap({ x: nextX, y: nextY, width: moving.width, height: moving.height }, targets, boardW, boardH, 6 / camera.zoom);
+        nextX += snap.dx;
+        nextY += snap.dy;
+        setSnapGuides(snap.guides);
+      } else {
+        setSnapGuides([]);
+      }
+      dragTo(act.nodeId, nextX, nextY);
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const act = interactionRef.current;
+    if (!act) return;
+    if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') endDrag();
+    if (act.kind === 'drag-endpoint') {
+      endDrag();
+      setDraggingEndpoint(null);
+      setHoveredPort(null);
+    }
+    if (act.kind === 'draw-connector') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect) {
+        const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+        const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+        const port = findNearestAnchorPort(wx, wy, doc, new Set(), 22 / camera.zoom);
+        const target: ConnectorAnchor = port
+          ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
+          : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(wx * 10) / 10, y: Math.round(wy * 10) / 10 };
+        if (Math.hypot(target.x - act.source.x, target.y - act.source.y) > 8) {
+          createConnectorBetween(act.source, target, 'straight');
+        }
+      }
+      setDraftConnector(null);
+      setHoveredPort(null);
+    }
+    if (act.kind === 'draw-brush') {
+      const simplified = simplifyPoints(act.points, Math.max(6, 10 / camera.zoom));
+      if (simplified.length >= 2) {
+        const first = simplified[0]!;
+        const last = simplified[simplified.length - 1]!;
+        const shouldClose = simplified.length >= 4 && Math.hypot(last.x - first.x, last.y - first.y) <= 22 / camera.zoom;
+        const finalPts = shouldClose ? simplified.slice(0, -1) : simplified;
+        addPathBrush(activeBrushKind, finalPts, shouldClose);
+      }
+      setDraftBrushPts(null);
+    }
+    interactionRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+  };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const cam = useEditorStore.getState().camera;
+      const worldX = (px - cam.x) / cam.zoom;
+      const worldY = (py - cam.y) / cam.zoom;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextZoom = Math.max(0.12, Math.min(6, cam.zoom * factor));
+      useEditorStore.getState().setCamera({ x: px - worldX * nextZoom, y: py - worldY * nextZoom, zoom: nextZoom });
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, []);
+
+  // Generate ruler ticks in document physical unit (mm/cm)
+  const unit = doc.document.unit === 'px' ? 'px' : 'mm';
+  const tickStepUnit = unit === 'px' ? 100 : camera.zoom > 1.8 ? 10 : 20;
+  const boardW = toCssPx(doc.document.width, doc.document.unit);
+  const boardH = toCssPx(doc.document.height, doc.document.unit);
+  const totalUnitX = fromCssPx(boardW, unit);
+  const totalUnitY = fromCssPx(boardH, unit);
+
+  const cursorClass =
+    spacePressed || tool === 'pan'
+      ? 'cursor-grab active:cursor-grabbing'
+      : tool === 'text' || tool === 'shape' || tool === 'connector' || tool === 'pathBrush' || tool === 'comment'
+      ? 'cursor-crosshair'
+      : 'cursor-default';
+
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const worldX = (e.clientX - rect.left - camera.x) / camera.zoom;
+    const worldY = (e.clientY - rect.top - camera.y) / camera.zoom;
+    const hit = hitTestWorld(worldX, worldY);
+    if (hit && hit.type === 'text' && !hit.locked) {
+      selectNode(hit.id);
+      setEditingTextId(hit.id);
+      setEditingTextVal((hit as TextNode).text);
+    }
+  };
+
+  const commitInlineText = () => {
+    if (!editingTextId) return;
+    const id = editingTextId;
+    const val = editingTextVal;
+    setEditingTextId(null);
+    updateNode(id, (n) => {
+      if (n.type === 'text') n.text = val;
+    }, 'Editar texto no canvas');
+  };
+
+  const activeCvdSpec = CVD_MODES.find((m) => m.id === cvdMode);
+  const showAnchorPorts = tool === 'connector' || draggingEndpoint !== null;
+
+  return (
+    <div
+      ref={containerRef}
+      className={`sf-canvas-grid relative flex-1 overflow-hidden select-none ${cursorClass}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onDoubleClick={onDoubleClick}
+    >
+      {/* Hidden SVG filter definition for zero-latency CVD colorblind simulation */}
+      {activeCvdSpec?.matrix && (
+        <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
+          <defs>
+            <filter id="scirender-cvd-filter">
+              <feColorMatrix type="matrix" values={activeCvdSpec.matrix} />
+            </filter>
+          </defs>
+        </svg>
+      )}
+
+      {/* Layer 1: HTML5 Canvas 2D Engine (Konva.js) */}
+      <div
+        ref={konvaMountRef}
+        className="pointer-events-none absolute inset-0"
+        style={activeCvdSpec?.matrix ? { filter: 'url(#scirender-cvd-filter)' } : undefined}
+      />
+
+      {/* Layer 2: Synchronous HTML/SVG Overlay (selections + smart snapping guides) */}
+      <div
+        className="pointer-events-none absolute top-0 left-0 origin-top-left"
+        style={{ transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})` }}
+      >
+        {snapGuides.map((g, idx) =>
+          g.axis === 'x' ? (
+            <div
+              key={`gx-${idx}`}
+              style={{
+                position: 'absolute',
+                left: g.position,
+                top: g.start - 24,
+                width: 1 / camera.zoom,
+                height: g.end - g.start + 48,
+                background: '#e11d48'
+              }}
+            />
+          ) : (
+            <div
+              key={`gy-${idx}`}
+              style={{
+                position: 'absolute',
+                top: g.position,
+                left: g.start - 24,
+                height: 1 / camera.zoom,
+                width: g.end - g.start + 48,
+                background: '#e11d48'
+              }}
+            />
+          )
+        )}
+
+        {selectedNodeIds.map((id) => {
+          const n = doc.nodes[id];
+          if (!n) return null;
+          if (n.type === 'connector') {
+            return (
+              <div key={id}>
+                {(['source', 'target'] as const).map((end) => {
+                  const anchor = end === 'source' ? n.sourceAnchor : n.targetAnchor;
+                  const anchored = Boolean(anchor.nodeId);
+                  const r = 6 / camera.zoom;
+                  return (
+                    <div
+                      key={end}
+                      style={{
+                        position: 'absolute',
+                        left: anchor.x - r,
+                        top: anchor.y - r,
+                        width: r * 2,
+                        height: r * 2,
+                        borderRadius: '9999px',
+                        background: anchored ? '#f59e0b' : '#ffffff',
+                        border: `${2 / camera.zoom}px solid ${anchored ? '#b45309' : '#0b6e66'}`,
+                        boxShadow: `0 0 0 ${1.5 / camera.zoom}px rgba(255,255,255,0.9)`
+                      }}
+                    />
+                  );
+                })}
+                {selectedNodeIds.length === 1 && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: Math.min(n.sourceAnchor.y, n.targetAnchor.y) - 22 / camera.zoom,
+                      left: (n.sourceAnchor.x + n.targetAnchor.x) / 2 - 24 / camera.zoom,
+                      fontSize: 10 / camera.zoom,
+                      background: '#0b6e66',
+                      color: '#ffffff',
+                      padding: `${2 / camera.zoom}px ${6 / camera.zoom}px`,
+                      borderRadius: 4 / camera.zoom,
+                      whiteSpace: 'nowrap',
+                      fontWeight: 500
+                    }}
+                  >
+                    {n.name ?? n.id}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          const x = n.x;
+          const y = n.y;
+          const w = n.width;
+          const h = n.height;
+          return (
+            <div
+              key={id}
+              style={{
+                position: 'absolute',
+                left: x,
+                top: y,
+                width: w,
+                height: h,
+                border: `${1.5 / camera.zoom}px solid #0b6e66`,
+                boxShadow: `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.85)`
+              }}
+            >
+              {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                const s = 7 / camera.zoom;
+                const style: React.CSSProperties = {
+                  position: 'absolute',
+                  width: s,
+                  height: s,
+                  background: '#ffffff',
+                  border: `${1.5 / camera.zoom}px solid #0b6e66`,
+                  borderRadius: 2 / camera.zoom
+                };
+                if (corner.includes('n')) style.top = -s / 2;
+                else style.bottom = -s / 2;
+                if (corner.includes('w')) style.left = -s / 2;
+                else style.right = -s / 2;
+                return <div key={corner} style={style} />;
+              })}
+              {selectedNodeIds.length === 1 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: -21 / camera.zoom,
+                    left: 0,
+                    fontSize: 10 / camera.zoom,
+                    background: '#0b6e66',
+                    color: '#ffffff',
+                    padding: `${2 / camera.zoom}px ${6 / camera.zoom}px`,
+                    borderRadius: 4 / camera.zoom,
+                    whiteSpace: 'nowrap',
+                    fontWeight: 500
+                  }}
+                >
+                  {n.name ?? n.id}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Magnetic anchor ports overlay when drawing or re-attaching a connector */}
+        {showAnchorPorts &&
+          doc.nodeOrder.map((nid) => {
+            const node = doc.nodes[nid];
+            if (!node || !node.visible || node.type === 'connector') return null;
+            return getNodePorts(node).map((port) => {
+              const isSnapped =
+                hoveredPort?.nodeId === port.nodeId && hoveredPort?.side === port.side;
+              const r = (isSnapped ? 6.5 : 4.2) / camera.zoom;
+              return (
+                <div
+                  key={`${port.nodeId}-${port.side}`}
+                  style={{
+                    position: 'absolute',
+                    left: port.x - r,
+                    top: port.y - r,
+                    width: r * 2,
+                    height: r * 2,
+                    borderRadius: '9999px',
+                    background: isSnapped ? '#f59e0b' : '#ffffff',
+                    border: `${1.8 / camera.zoom}px solid ${isSnapped ? '#b45309' : '#0b6e66'}`,
+                    boxShadow: isSnapped
+                      ? `0 0 0 ${4 / camera.zoom}px rgba(245,158,11,0.35)`
+                      : `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.85)`
+                  }}
+                />
+              );
+            });
+          })}
+
+        {/* Draft preview line while dragging a new connector */}
+        {draftConnector && (
+          <svg
+            style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}
+            width={1}
+            height={1}
+            aria-hidden="true"
+          >
+            <line
+              x1={draftConnector.source.x}
+              y1={draftConnector.source.y}
+              x2={draftConnector.curX}
+              y2={draftConnector.curY}
+              stroke="#0b6e66"
+              strokeWidth={2 / camera.zoom}
+              strokeDasharray={`${5 / camera.zoom} ${4 / camera.zoom}`}
+            />
+          </svg>
+        )}
+
+        {/* Draft preview stroke while drawing a scientific path brush */}
+        {draftBrushPts && draftBrushPts.length > 1 && (
+          <svg
+            style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}
+            width={1}
+            height={1}
+            aria-hidden="true"
+          >
+            <polyline
+              points={draftBrushPts.map((p) => `${p.x},${p.y}`).join(' ')}
+              fill="none"
+              stroke={PATH_BRUSH_DEFAULTS[activeBrushKind].stroke}
+              strokeWidth={2.5 / camera.zoom}
+              strokeDasharray={`${6 / camera.zoom} ${4 / camera.zoom}`}
+              strokeLinecap="round"
+            />
+          </svg>
+        )}
+      </div>
+
+      {/* Active mode pill (CVD simulation / magnetic arrow / path brush / comment pin) */}
+      {(cvdMode !== 'none' || tool === 'connector' || tool === 'pathBrush' || tool === 'comment') && (
+        <div
+          className="pointer-events-auto absolute top-7 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-[11px] font-medium text-slate-800 shadow-md backdrop-blur-xs"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {cvdMode !== 'none' && activeCvdSpec && (
+            <div className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+              <span>
+                {en ? `CVD preview: ${activeCvdSpec.labelEn}` : `Simulação: ${activeCvdSpec.labelPt}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCvdMode('none')}
+                className="sf-focus rounded px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 hover:bg-teal-50"
+              >
+                {en ? 'Exit' : 'Sair'}
+              </button>
+            </div>
+          )}
+          {tool === 'connector' && (
+            <span>
+              {en
+                ? 'Drag between element dots to anchor arrow'
+                : 'Arraste entre os pontos dos elementos para ancorar a seta'}
+            </span>
+          )}
+          {tool === 'pathBrush' && (
+            <span>
+              {en
+                ? `Draw ${PATH_BRUSH_DEFAULTS[activeBrushKind].labelEn} (return to start to close)`
+                : `Desenhe ${PATH_BRUSH_DEFAULTS[activeBrushKind].labelPt} (volte ao início p/ fechar)`}
+            </span>
+          )}
+          {tool === 'comment' && (
+            <span>
+              {en
+                ? 'Click anywhere on the figure to drop a review note'
+                : 'Clique em qualquer ponto da figura para fixar uma nota de revisão'}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Inline Text Editor Overlay (on double-click of a text node) */}
+      {editingTextId && (() => {
+        const tn = doc.nodes[editingTextId] as TextNode | undefined;
+        if (!tn || tn.type !== 'text') return null;
+        return (
+          <textarea
+            autoFocus
+            value={editingTextVal}
+            onChange={(e) => setEditingTextVal(e.target.value)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onBlur={commitInlineText}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setEditingTextId(null);
+              } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                commitInlineText();
+              }
+            }}
+            style={{
+              position: 'absolute',
+              left: camera.x + tn.x * camera.zoom - 4,
+              top: camera.y + tn.y * camera.zoom - 4,
+              minWidth: Math.max(120, tn.width * camera.zoom + 8),
+              minHeight: Math.max(36, tn.height * camera.zoom + 8),
+              fontSize: Math.max(11, ptToCssPx(tn.fontSizePt) * camera.zoom),
+              zIndex: 40
+            }}
+            className="sf-focus resize rounded-md border-2 border-teal-600 bg-white px-2 py-1 text-slate-900 shadow-lg outline-none"
+          />
+        );
+      })()}
+
+      {/* Review Annotation Pins Overlay (anchored in world coords, excluded from exports by default) */}
+      {showAnnotations && (doc.annotations ?? []).length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          {(doc.annotations ?? []).map((ann, idx) => {
+            const sx = camera.x + ann.x * camera.zoom;
+            const sy = camera.y + ann.y * camera.zoom;
+            const isOpen = activeAnnotationId === ann.id;
+            return (
+              <div
+                key={ann.id}
+                className="pointer-events-auto absolute"
+                style={{ left: sx, top: sy, transform: 'translate(-50%, -50%)' }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    commandManager.beginTransaction('Mover nota de revisão');
+                    interactionRef.current = {
+                      kind: 'drag-annotation',
+                      annId: ann.id,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      startX: ann.x,
+                      startY: ann.y
+                    };
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveAnnotationId(isOpen ? null : ann.id);
+                  }}
+                  title={ann.text || (en ? 'Review note' : 'Nota de revisão')}
+                  className={`sf-focus flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow-md transition-transform hover:scale-110 ${
+                    ann.resolved ? 'bg-slate-500 opacity-75' : 'bg-amber-500'
+                  }`}
+                >
+                  {idx + 1}
+                </button>
+
+                {isOpen && (
+                  <div className="absolute top-7 left-1/2 z-30 w-60 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-2.5 text-[11px] shadow-xl">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="font-semibold text-slate-800">
+                        {en ? `Note #${idx + 1}` : `Nota #${idx + 1}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateAnnotation(ann.id, { resolved: !ann.resolved })}
+                        className={`sf-focus rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          ann.resolved
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-800 hover:bg-emerald-50 hover:text-emerald-700'
+                        }`}
+                      >
+                        {ann.resolved ? (en ? 'Resolved ✓' : 'Resolvida ✓') : en ? 'Mark resolved' : 'Resolver'}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      autoFocus
+                      value={ann.text}
+                      onChange={(e) => updateAnnotation(ann.id, { text: e.target.value })}
+                      placeholder={en ? 'Write review note…' : 'Escreva a nota de revisão…'}
+                      className="sf-focus w-full rounded-md border border-slate-200 bg-slate-50 p-1.5 text-[11px] text-slate-900"
+                    />
+                    <div className="mt-1.5 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => deleteAnnotation(ann.id)}
+                        className="sf-focus rounded px-1.5 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50"
+                      >
+                        {en ? 'Delete' : 'Excluir'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveAnnotationId(null)}
+                        className="sf-focus rounded bg-[#0b6e66] px-2.5 py-0.5 text-[10px] font-medium text-white hover:bg-[#085952]"
+                      >
+                        {en ? 'Done' : 'Concluir'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Physical mm/px Rulers */}
+      {showRulers && doc.nodeOrder.length < 200 && (
+        <>
+          <div className="pointer-events-none absolute top-0 right-0 left-5 h-5 border-b border-slate-300/70 bg-white/90 text-[9px] text-slate-500 tabular-nums backdrop-blur-xs">
+            {Array.from({ length: Math.floor(totalUnitX / tickStepUnit) + 1 }).map((_, idx) => {
+              const val = idx * tickStepUnit;
+              const sx = camera.x + toCssPx(val, unit) * camera.zoom - 20;
+              if (sx < 0 || sx > size.width) return null;
+              return (
+                <div key={val} className="absolute top-0 bottom-0 border-l border-slate-300 pl-0.5 pt-0.5" style={{ left: sx }}>
+                  {val}
+                </div>
+              );
+            })}
+          </div>
+          <div className="pointer-events-none absolute top-5 bottom-0 left-0 w-5 border-r border-slate-300/70 bg-white/90 text-[9px] text-slate-500 tabular-nums backdrop-blur-xs">
+            {Array.from({ length: Math.floor(totalUnitY / tickStepUnit) + 1 }).map((_, idx) => {
+              const val = idx * tickStepUnit;
+              const sy = camera.y + toCssPx(val, unit) * camera.zoom - 20;
+              if (sy < 0 || sy > size.height) return null;
+              return (
+                <div key={val} className="absolute right-0 left-0 border-t border-slate-300 text-center" style={{ top: sy }}>
+                  {val}
+                </div>
+              );
+            })}
+          </div>
+          <div className="pointer-events-none absolute top-0 left-0 flex h-5 w-5 items-center justify-center border-r border-b border-slate-300/70 bg-slate-50 text-[8px] font-semibold text-slate-500">
+            {unit}
+          </div>
+        </>
+      )}
+
+      {/* Collapsible Diagnostics Pill */}
+      <div
+        className="pointer-events-auto absolute bottom-3 left-7 flex flex-col items-start gap-2"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {diagOpen && (
+          <div className="w-64 rounded-xl border border-slate-200 bg-white p-3 text-[11px] text-slate-700 shadow-[0_10px_28px_rgba(15,23,42,0.12)]">
+            <div className="mb-2 flex items-center gap-1.5 font-semibold text-slate-900">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+              {en ? 'Engine Diagnostics' : 'Diagnóstico do Motor'}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px] tabular-nums">
+              <div className="rounded-md bg-slate-50 p-1.5">
+                <div className="text-slate-500">Frame p50 / p95</div>
+                <div className="font-semibold text-slate-900">{metrics.frameMsP50} / {metrics.frameMsP95} ms</div>
+              </div>
+              <div className="rounded-md bg-slate-50 p-1.5">
+                <div className="text-slate-500">{en ? 'Visible' : 'Visíveis'}</div>
+                <div className="font-semibold text-slate-900">{metrics.visibleNodes}/{metrics.totalNodes}</div>
+              </div>
+              <div className="rounded-md bg-slate-50 p-1.5">
+                <div className="text-slate-500">Cache LRU</div>
+                <div className="font-semibold text-slate-900">{metrics.cacheEntries} ({metrics.cacheMb} MB)</div>
+              </div>
+              <div className="rounded-md bg-slate-50 p-1.5">
+                <div className="text-slate-500">Hits / Misses</div>
+                <div className="font-semibold text-slate-900">{metrics.cacheHits} / {metrics.cacheMisses}</div>
+              </div>
+            </div>
+            <div className="mt-2.5 flex items-center gap-3 text-[11px]">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input type="checkbox" checked={enableCache} onChange={(e) => setEnableCache(e.target.checked)} className="accent-teal-700" />
+                Cache
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input type="checkbox" checked={enableCulling} onChange={(e) => setEnableCulling(e.target.checked)} className="accent-teal-700" />
+                Culling
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={runPanZoomSweep}
+              disabled={sweeping}
+              className="sf-focus mt-2.5 w-full rounded-lg bg-[#0b6e66] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#085952] disabled:opacity-50"
+            >
+              {sweeping
+                ? en ? 'Measuring pan/zoom…' : 'Medindo pan/zoom…'
+                : en ? 'Run Pan/Zoom Test' : 'Executar Teste Pan/Zoom'}
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setDiagOpen((v) => !v)}
+          aria-expanded={diagOpen}
+          className="sf-focus flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-[0_2px_8px_rgba(15,23,42,0.08)] hover:border-teal-300 tabular-nums"
+        >
+          <Activity className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+          <span>{metrics.fps} FPS</span>
+          <span className="text-slate-300">|</span>
+          <span>{metrics.frameMsP50} ms</span>
+          <span className="text-slate-300">|</span>
+          <span className="text-slate-500">
+            {diagOpen ? (en ? 'Close' : 'Fechar') : en ? 'Diagnostics' : 'Diagnóstico'}
+          </span>
+        </button>
+      </div>
+
+      {/* Floating Zoom Bar */}
+      <div
+        className="pointer-events-auto absolute right-3 bottom-3 flex items-center gap-0.5 rounded-full border border-slate-200 bg-white p-1 text-[11px] shadow-[0_2px_8px_rgba(15,23,42,0.08)] tabular-nums"
+        onPointerDown={(e) => e.stopPropagation()}
+        role="group"
+        aria-label={en ? 'Zoom controls' : 'Controles de zoom'}
+      >
+        <button
+          type="button"
+          onClick={() => zoomBy(1 / 1.2)}
+          aria-label={en ? 'Zoom out' : 'Diminuir zoom'}
+          className="sf-focus flex h-6 w-6 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+        >
+          <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setCamera({ x: 64, y: 44, zoom: 1 })}
+          aria-label={en ? 'Actual size 100%' : 'Tamanho real 100%'}
+          title={en ? 'Actual size (100%)' : 'Tamanho real (100%)'}
+          className="sf-focus min-w-[46px] rounded-full px-1.5 py-0.5 text-center font-medium text-slate-800 hover:bg-slate-100"
+        >
+          {Math.round(camera.zoom * 100)}%
+        </button>
+        <button
+          type="button"
+          onClick={() => zoomBy(1.2)}
+          aria-label={en ? 'Zoom in' : 'Aumentar zoom'}
+          className="sf-focus flex h-6 w-6 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+        <div className="mx-0.5 h-4 w-px bg-slate-200" />
+        <button
+          type="button"
+          onClick={fitToView}
+          aria-label={en ? 'Fit artboard to screen' : 'Ajustar prancheta à tela'}
+          title={en ? 'Fit to screen' : 'Ajustar à tela'}
+          className="sf-focus flex h-6 w-6 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+        >
+          <Maximize2 className="h-3 w-3" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,164 @@
+{
+  "$ref": "#/definitions/SciFigCatalogV1",
+  "definitions": {
+    "SciFigCatalogV1": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "1.0.0"
+        },
+        "generatedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "totalItems": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "titleEn": {
+                "type": "string",
+                "minLength": 1
+              },
+              "titlePt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tagsEn": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "tagsPt": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "categoryPath": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              "thumbnailUrl": {
+                "type": "string",
+                "minLength": 1
+              },
+              "svgUrl": {
+                "type": "string",
+                "minLength": 1
+              },
+              "extractedColors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1
+              },
+              "license": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sourceUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "shareAlike": {
+                "type": "boolean"
+              },
+              "citationDoi": {
+                "type": "string"
+              },
+              "viewBox": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "height": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "svg",
+                  "png",
+                  "3d-tool"
+                ],
+                "default": "svg"
+              },
+              "cached": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "hash",
+              "titleEn",
+              "titlePt",
+              "categoryPath",
+              "thumbnailUrl",
+              "svgUrl",
+              "source",
+              "author",
+              "license",
+              "sourceUrl"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "generatedAt",
+        "totalItems",
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

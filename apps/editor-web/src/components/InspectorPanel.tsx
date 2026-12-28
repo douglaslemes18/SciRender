@@ -1,0 +1,1070 @@
+import { useMemo, useState } from 'react';
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Copy,
+  Eye,
+  FlipHorizontal2,
+  FlipVertical2,
+  Group,
+  History,
+  Link2,
+  MessageSquare,
+  Palette,
+  RotateCcw,
+  Ruler,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Type,
+  Ungroup,
+  Unlink2,
+  Waves
+} from 'lucide-react';
+import {
+  buildCreditsReport,
+  COLORBLIND_PALETTES,
+  CVD_MODES,
+  extractColorsFromSvg,
+  fromCssPx,
+  PATH_BRUSH_DEFAULTS,
+  SCIENTIFIC_SYMBOL_GROUPS,
+  type ConnectorNode,
+  type CvdMode,
+  type IconNode,
+  type PathBrushKind,
+  type PathBrushNode,
+  type PhysicalUnit,
+  type ScaleBarNode,
+  type ShapeNode,
+  type TextNode
+} from '@scifig/editor-core';
+import { useI18n } from '../lib/i18n.js';
+import { useEditorStore } from '../store/editor-store.js';
+
+export function InspectorPanel() {
+  const { locale, t } = useI18n();
+  const en = locale === 'en';
+  const doc = useEditorStore((s) => s.doc);
+  const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
+  const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
+  const svgAssets = useEditorStore((s) => s.svgAssets);
+  const extractedColorsByAsset = useEditorStore((s) => s.extractedColorsByAsset);
+  const history = useEditorStore((s) => s.history);
+  const showRulers = useEditorStore((s) => s.showRulers);
+  const snapEnabled = useEditorStore((s) => s.snapEnabled);
+  const cvdMode = useEditorStore((s) => s.cvdMode);
+  const showAnnotations = useEditorStore((s) => s.showAnnotations);
+  const activeAnnotationId = useEditorStore((s) => s.activeAnnotationId);
+  const toggleShowAnnotations = useEditorStore((s) => s.toggleShowAnnotations);
+  const setActiveAnnotationId = useEditorStore((s) => s.setActiveAnnotationId);
+  const updateAnnotation = useEditorStore((s) => s.updateAnnotation);
+  const deleteAnnotation = useEditorStore((s) => s.deleteAnnotation);
+
+  const setShowRulers = useEditorStore((s) => s.setShowRulers);
+  const setSnapEnabled = useEditorStore((s) => s.setSnapEnabled);
+  const setCvdMode = useEditorStore((s) => s.setCvdMode);
+  const updateDocumentMeta = useEditorStore((s) => s.updateDocumentMeta);
+  const updateNode = useEditorStore((s) => s.updateNode);
+  const setIconColorOverride = useEditorStore((s) => s.setIconColorOverride);
+  const setIconColorOverridesBatch = useEditorStore((s) => s.setIconColorOverridesBatch);
+  const resetIconColors = useEditorStore((s) => s.resetIconColors);
+  const openBgEditorForNode = useEditorStore((s) => s.openBgEditorForNode);
+  const updateTextFontSizePt = useEditorStore((s) => s.updateTextFontSizePt);
+  const deleteSelected = useEditorStore((s) => s.deleteSelected);
+  const alignSelected = useEditorStore((s) => s.alignSelected);
+  const groupSelected = useEditorStore((s) => s.groupSelected);
+  const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
+
+  const [copiedCredits, setCopiedCredits] = useState(false);
+  const [showSymbols, setShowSymbols] = useState(false);
+
+  const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] ?? null : null;
+  const credits = useMemo(() => buildCreditsReport(doc), [doc]);
+
+  const iconPalette = useMemo(() => {
+    if (!selectedNode || selectedNode.type !== 'icon') return [];
+    const ic = selectedNode as IconNode;
+    const cached = extractedColorsByAsset[ic.assetId];
+    if (cached && cached.length > 0) return cached;
+    const raw = svgAssets[ic.assetId];
+    return raw ? extractColorsFromSvg(raw) : [];
+  }, [selectedNode, extractedColorsByAsset, svgAssets]);
+
+  const smallTexts = useMemo(
+    () =>
+      doc.nodeOrder
+        .map((id) => doc.nodes[id])
+        .filter((n): n is TextNode => Boolean(n && n.type === 'text' && n.fontSizePt < 6)),
+    [doc]
+  );
+
+  const copyCredits = async () => {
+    try {
+      await navigator.clipboard.writeText(credits.plainText);
+      setCopiedCredits(true);
+      setTimeout(() => setCopiedCredits(false), 1800);
+    } catch {
+      setCopiedCredits(false);
+    }
+  };
+
+  const insertTextToken = (token: string) => {
+    if (!selectedNode || selectedNode.type !== 'text') return;
+    updateNode(
+      selectedNode.id,
+      (n) => {
+        if (n.type === 'text') n.text = `${n.text}${token}`;
+      },
+      'Inserir símbolo científico'
+    );
+  };
+
+  return (
+    <aside
+      aria-label={en ? 'Properties inspector' : 'Inspetor contextual de propriedades'}
+      className="sf-scroll flex h-full w-full min-w-0 flex-col overflow-y-auto bg-white text-xs"
+    >
+      <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
+        <h2 className="text-[12px] font-semibold text-slate-900">
+          {selectedNodeIds.length > 1
+            ? `${t('inspector.selection')} (${selectedNodeIds.length})`
+            : selectedNode
+            ? t('inspector.properties')
+            : t('inspector.artboard')}
+        </h2>
+        {selectedNode && selectedNodeIds.length === 1 && (
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+            {selectedNode.type === 'icon'
+              ? en ? 'Icon' : 'Ícone'
+              : selectedNode.type === 'text'
+              ? en ? 'Text' : 'Texto'
+              : selectedNode.type === 'connector'
+              ? en ? 'Arrow' : 'Seta'
+              : selectedNode.type === 'pathBrush'
+              ? en ? 'Brush' : 'Pincel'
+              : selectedNode.type === 'scaleBar'
+              ? en ? 'Scale' : 'Escala'
+              : selectedNode.type === 'group'
+              ? en ? 'Group' : 'Grupo'
+              : en ? 'Shape' : 'Forma'}
+          </span>
+        )}
+      </div>
+
+      {/* Multi-selection Align & Group */}
+      {selectedNodeIds.length > 1 && (
+        <div className="space-y-3 border-b border-slate-100 p-3.5">
+          <div className="text-[10px] font-semibold text-slate-600">{t('inspector.align')}</div>
+          <div className="grid grid-cols-6 gap-1">
+            {(
+              [
+                { mode: 'left', Icon: AlignStartVertical, label: 'Alinhar à esquerda' },
+                { mode: 'centerX', Icon: AlignCenterVertical, label: 'Centralizar horizontalmente' },
+                { mode: 'right', Icon: AlignEndVertical, label: 'Alinhar à direita' },
+                { mode: 'top', Icon: AlignStartHorizontal, label: 'Alinhar ao topo' },
+                { mode: 'centerY', Icon: AlignCenterHorizontal, label: 'Centralizar verticalmente' },
+                { mode: 'bottom', Icon: AlignEndHorizontal, label: 'Alinhar à base' }
+              ] as const
+            ).map(({ mode, Icon, label }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => alignSelected(mode)}
+                aria-label={label}
+                title={label}
+                className="sf-focus flex h-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={groupSelected}
+              className="sf-focus flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b6e66] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#085952]"
+            >
+              <Group className="h-3.5 w-3.5" aria-hidden="true" />
+              {t('inspector.group')}
+            </button>
+            <button
+              type="button"
+              onClick={deleteSelected}
+              aria-label="Excluir selecionados"
+              className="sf-focus rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-red-700 hover:bg-red-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Single Node OR Artboard Properties */}
+      {selectedNodeIds.length <= 1 && (
+        <div className="border-b border-slate-100 p-3.5">
+          {!selectedNode ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-1.5 text-[11px] tabular-nums">
+                <label className="block">
+                  <span className="text-[10px] text-slate-500">{t('inspector.width')}</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={4000}
+                    value={doc.document.width}
+                    onChange={(e) => updateDocumentMeta({ width: parseFloat(e.target.value) || 180 })}
+                    className="sf-focus mt-0.5 w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-medium text-slate-900"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[10px] text-slate-500">{t('inspector.height')}</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={4000}
+                    value={doc.document.height}
+                    onChange={(e) => updateDocumentMeta({ height: parseFloat(e.target.value) || 110 })}
+                    className="sf-focus mt-0.5 w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-medium text-slate-900"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[10px] text-slate-500">{t('inspector.unit')}</span>
+                  <select
+                    value={doc.document.unit}
+                    onChange={(e) => updateDocumentMeta({ unit: e.target.value as PhysicalUnit })}
+                    className="sf-focus mt-0.5 w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 font-medium text-slate-900"
+                  >
+                    <option value="mm">mm</option>
+                    <option value="cm">cm</option>
+                    <option value="in">in</option>
+                    <option value="px">px</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-600">{t('inspector.bgColor')}</span>
+                <input
+                  type="color"
+                  aria-label={t('inspector.bgColor')}
+                  value={doc.document.backgroundColor}
+                  onChange={(e) => updateDocumentMeta({ backgroundColor: e.target.value })}
+                  className="h-6 w-8 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                />
+              </div>
+
+              <div className="space-y-1.5 pt-1 text-[11px]">
+                <label className="flex cursor-pointer items-center justify-between text-slate-700">
+                  <span>{t('inspector.rulers')}</span>
+                  <input type="checkbox" checked={showRulers} onChange={(e) => setShowRulers(e.target.checked)} className="accent-teal-700" />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between text-slate-700">
+                  <span>{t('inspector.grid')}</span>
+                  <input
+                    type="checkbox"
+                    checked={doc.document.grid.enabled}
+                    onChange={(e) => updateDocumentMeta({ gridEnabled: e.target.checked })}
+                    className="accent-teal-700"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between text-slate-700">
+                  <span>{t('inspector.snapping')}</span>
+                  <input type="checkbox" checked={snapEnabled} onChange={(e) => setSnapEnabled(e.target.checked)} className="accent-teal-700" />
+                </label>
+              </div>
+
+              <div className="space-y-1.5 border-t border-slate-100 pt-2.5 text-[11px]">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                  <Eye className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                  {en ? 'Colorblindness simulator' : 'Simulador de daltonismo'}
+                </div>
+                <select
+                  aria-label={en ? 'Color vision simulation' : 'Simulação de visão de cores'}
+                  value={cvdMode}
+                  onChange={(e) => setCvdMode(e.target.value as CvdMode)}
+                  className="sf-focus w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800"
+                >
+                  {CVD_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {en ? m.labelEn : m.labelPt}
+                    </option>
+                  ))}
+                </select>
+                <div className="space-y-1 pt-1">
+                  <span className="text-[10px] text-slate-500">
+                    {en ? 'Accessible reference palettes' : 'Paletas acessíveis de referência'}
+                  </span>
+                  {COLORBLIND_PALETTES.slice(0, 2).map((pal) => (
+                    <div key={pal.id} className="flex items-center justify-between gap-2">
+                      <span className="w-16 truncate text-[10px] text-slate-600">
+                        {en ? pal.nameEn : pal.namePt}
+                      </span>
+                      <div className="flex flex-1 gap-0.5">
+                        {pal.colors.map((hex) => (
+                          <span
+                            key={hex}
+                            title={hex}
+                            className="h-3 flex-1 rounded-xs ring-1 ring-black/10"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] font-semibold text-slate-900">
+                    {selectedNode.name ?? selectedNode.id}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {t('inspector.selectHint')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={deleteSelected}
+                  aria-label={en ? 'Delete selected element' : 'Excluir elemento selecionado'}
+                  title={en ? 'Delete (Del)' : 'Excluir (Del)'}
+                  className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Group unwrap */}
+              {selectedNode.type === 'group' && (
+                <button
+                  type="button"
+                  onClick={ungroupSelected}
+                  className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
+                >
+                  <Ungroup className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t('inspector.ungroup')} ({selectedNode.childIds.length} {en ? 'items' : 'itens'})
+                </button>
+              )}
+
+              {/* Geometry */}
+              <div>
+                <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                  <Ruler className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                  {t('inspector.posSize')}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] tabular-nums">
+                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">X</span>
+                    <span className="font-medium">{fromCssPx(selectedNode.x, 'mm').toFixed(1)}</span>
+                  </div>
+                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">Y</span>
+                    <span className="font-medium">{fromCssPx(selectedNode.y, 'mm').toFixed(1)}</span>
+                  </div>
+                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">{en ? 'W' : 'L'}</span>
+                    <span className="font-medium">{fromCssPx(selectedNode.width, 'mm').toFixed(1)}</span>
+                  </div>
+                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">{en ? 'H' : 'A'}</span>
+                    <span className="font-medium">{fromCssPx(selectedNode.height, 'mm').toFixed(1)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Flip & Opacity */}
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateNode(selectedNode.id, (n) => { n.flipX = !n.flipX; }, 'Espelhar H')}
+                    aria-label={en ? 'Flip horizontally' : 'Espelhar horizontalmente'}
+                    className={`sf-focus rounded-md border p-1.5 ${selectedNode.flipX ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                  >
+                    <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateNode(selectedNode.id, (n) => { n.flipY = !n.flipY; }, 'Espelhar V')}
+                    aria-label={en ? 'Flip vertically' : 'Espelhar verticalmente'}
+                    className={`sf-focus rounded-md border p-1.5 ${selectedNode.flipY ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                  >
+                    <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                <label className="flex flex-1 items-center gap-2 text-[10px] text-slate-600 tabular-nums">
+                  <span>{en ? 'Opac.' : 'Opac.'}</span>
+                  <input
+                    type="range"
+                    aria-label={en ? 'Opacity' : 'Opacidade'}
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={selectedNode.opacity}
+                    onChange={(e) => updateNode(selectedNode.id, (n) => { n.opacity = parseFloat(e.target.value); }, 'Ajustar opacidade')}
+                    className="flex-1 accent-teal-700"
+                  />
+                  <span>{Math.round(selectedNode.opacity * 100)}%</span>
+                </label>
+              </div>
+
+              {/* Icon Palette & Raster Background Remover */}
+              {selectedNode.type === 'icon' && (
+                <div className="space-y-2">
+                  {(selectedNode as IconNode).assetId.startsWith('upload_img_') && (
+                    <button
+                      type="button"
+                      onClick={() => openBgEditorForNode(selectedNode.id)}
+                      className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50/80 px-3 py-2 text-[11px] font-semibold text-teal-900 transition-colors hover:border-teal-500 hover:bg-teal-100"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                      {t('inspector.removeBg')}
+                    </button>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                      <Palette className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                      {t('inspector.iconColors')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => resetIconColors(selectedNode.id)}
+                      className="sf-focus flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-teal-700 hover:bg-teal-50"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                      {t('inspector.restore')}
+                    </button>
+                  </div>
+                  {iconPalette.length === 0 ? (
+                    <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-500">
+                      {en ? 'No editable solid colors detected.' : 'Nenhuma cor sólida editável detectada.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {iconPalette.slice(0, 12).map((origHex) => {
+                        const activeHex = (selectedNode as IconNode).colorOverrides[origHex] ?? origHex;
+                        const isModified = activeHex.toLowerCase() !== origHex.toLowerCase();
+                        return (
+                          <label
+                            key={origHex}
+                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-[10px] tabular-nums ${
+                              isModified ? 'border-teal-300 bg-teal-50/50' : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <input
+                              type="color"
+                              aria-label={en ? `Change color ${origHex}` : `Trocar cor ${origHex}`}
+                              value={activeHex}
+                              onChange={(e) => setIconColorOverride(selectedNode.id, origHex, e.target.value)}
+                              className="h-5 w-5 shrink-0 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                            />
+                            <span className="truncate font-mono text-[10px] text-slate-700">{activeHex}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {iconPalette.length > 0 && (
+                    <div className="space-y-1.5 rounded-lg border border-slate-100 bg-slate-50/80 p-2">
+                      <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">
+                        {en ? 'Apply colorblind-safe palette' : 'Aplicar paleta p/ daltonismo'}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {COLORBLIND_PALETTES.map((pal) => (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            onClick={() => {
+                              const overrides: Record<string, string> = {};
+                              iconPalette.slice(0, 12).forEach((origHex, i) => {
+                                overrides[origHex] = pal.colors[i % pal.colors.length]!;
+                              });
+                              setIconColorOverridesBatch(selectedNode.id, overrides);
+                            }}
+                            className="sf-focus flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:text-teal-800"
+                          >
+                            <span className="flex gap-0.5">
+                              {pal.colors.slice(0, 3).map((c) => (
+                                <span key={c} className="h-2 w-2 rounded-xs" style={{ backgroundColor: c }} />
+                              ))}
+                            </span>
+                            {en ? pal.nameEn : pal.namePt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Shape Controls */}
+              {selectedNode.type === 'shape' && (
+                <div className="space-y-2 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">{en ? 'Fill' : 'Preenchimento'}</span>
+                    <input
+                      type="color"
+                      value={(selectedNode as ShapeNode).fill}
+                      onChange={(e) => updateNode(selectedNode.id, (n) => { if (n.type === 'shape') n.fill = e.target.value; }, 'Cor da forma')}
+                      className="h-6 w-8 cursor-pointer rounded border border-slate-200"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">{en ? 'Stroke' : 'Contorno'}</span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={(selectedNode as ShapeNode).strokeStyle}
+                        onChange={(e) =>
+                          updateNode(selectedNode.id, (n) => {
+                            if (n.type === 'shape') n.strokeStyle = e.target.value as 'solid' | 'dashed';
+                          }, 'Traço da forma')
+                        }
+                        className="sf-focus rounded border border-slate-200 px-1.5 py-0.5 text-[10px]"
+                      >
+                        <option value="solid">{en ? 'Solid' : 'Sólido'}</option>
+                        <option value="dashed">{en ? 'Dashed' : 'Tracejado'}</option>
+                      </select>
+                      <input
+                        type="color"
+                        value={(selectedNode as ShapeNode).stroke}
+                        onChange={(e) => updateNode(selectedNode.id, (n) => { if (n.type === 'shape') n.stroke = e.target.value; }, 'Contorno da forma')}
+                        className="h-6 w-8 cursor-pointer rounded border border-slate-200"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {COLORBLIND_PALETTES[0]!.colors.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        title={`Okabe-Ito ${hex}`}
+                        onClick={() =>
+                          updateNode(selectedNode.id, (n) => {
+                            if (n.type === 'shape') n.fill = hex;
+                          }, 'Cor Okabe-Ito')
+                        }
+                        className="sf-focus h-4 w-4 rounded-xs ring-1 ring-black/15 hover:scale-110"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Scientific Text Controls */}
+              {selectedNode.type === 'text' && (
+                <div className="space-y-2.5 text-[11px]">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                    <Type className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                    {en ? 'Scientific text' : 'Texto científico'}
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={(selectedNode as TextNode).text}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => { if (n.type === 'text') n.text = e.target.value; }, 'Editar texto')
+                    }
+                    className="sf-focus w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs text-slate-900 focus:bg-white"
+                    placeholder={en ? 'Use H_{2}O or Ca^{2+} for sub/superscript' : 'Use H_{2}O ou Ca^{2+} para sub/sobrescrito'}
+                  />
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => insertTextToken('_{2}')}
+                      title={en ? 'Insert subscript' : 'Inserir subscrito'}
+                      className="sf-focus rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium hover:bg-teal-50 hover:text-teal-800"
+                    >
+                      x<sub>2</sub>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => insertTextToken('^{2+}')}
+                      title={en ? 'Insert superscript' : 'Inserir sobrescrito'}
+                      className="sf-focus rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium hover:bg-teal-50 hover:text-teal-800"
+                    >
+                      x<sup>2+</sup>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSymbols((v) => !v)}
+                      className="sf-focus rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium hover:bg-teal-50 hover:text-teal-800"
+                    >
+                      α β Δ →
+                    </button>
+                  </div>
+
+                  {showSymbols && (
+                    <div className="sf-scroll max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
+                      {SCIENTIFIC_SYMBOL_GROUPS.map((grp) => (
+                        <div key={grp.label}>
+                          <div className="mb-1 text-[9px] font-semibold text-slate-500">{grp.label}</div>
+                          <div className="flex flex-wrap gap-1">
+                            {grp.symbols.map((sym) => (
+                              <button
+                                key={sym}
+                                type="button"
+                                onClick={() => insertTextToken(sym)}
+                                className="sf-focus rounded bg-white px-1.5 py-0.5 text-[11px] ring-1 ring-slate-200 hover:bg-teal-50 hover:text-teal-800"
+                              >
+                                {sym}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">{en ? 'Font (pt)' : 'Fonte (pt)'}</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={2}
+                        max={96}
+                        step={0.5}
+                        value={(selectedNode as TextNode).fontSizePt}
+                        onChange={(e) => updateTextFontSizePt(selectedNode.id, parseFloat(e.target.value) || 8)}
+                        className="sf-focus w-16 rounded border border-slate-300 px-1.5 py-0.5 text-right tabular-nums"
+                      />
+                      <input
+                        type="color"
+                        aria-label={en ? 'Text color' : 'Cor do texto'}
+                        value={(selectedNode as TextNode).fill}
+                        onChange={(e) => updateNode(selectedNode.id, (n) => { if (n.type === 'text') n.fill = e.target.value; }, 'Cor do texto')}
+                        className="h-6 w-7 cursor-pointer rounded border border-slate-200"
+                      />
+                    </div>
+                  </div>
+                  {(selectedNode as TextNode).fontSizePt < 6 && (
+                    <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-900">
+                      {en ? 'Recommended ≥ 6 pt for print legibility.' : 'Recomendado ≥ 6 pt para leitura em periódicos.'}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Connector Controls */}
+              {selectedNode.type === 'connector' && (() => {
+                const conn = selectedNode as ConnectorNode;
+                const srcNode = conn.sourceAnchor.nodeId ? doc.nodes[conn.sourceAnchor.nodeId] : null;
+                const tgtNode = conn.targetAnchor.nodeId ? doc.nodes[conn.targetAnchor.nodeId] : null;
+                return (
+                  <div className="space-y-2.5 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                      <ArrowRight className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                      {en ? 'Arrow / Scientific connector' : 'Seta / Conector científico'}
+                    </div>
+                    <div className="space-y-1 rounded-lg border border-slate-100 bg-slate-50/80 p-2 text-[10px]">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="flex min-w-0 items-center gap-1 text-slate-600">
+                          <Link2 className={`h-3 w-3 shrink-0 ${srcNode ? 'text-amber-600' : 'text-slate-300'}`} aria-hidden="true" />
+                          <span className="truncate">
+                            {en ? 'Start:' : 'Origem:'}{' '}
+                            <b className="text-slate-800">
+                              {srcNode ? `${srcNode.name ?? srcNode.id} (${conn.sourceAnchor.side})` : en ? 'Free' : 'Livre'}
+                            </b>
+                          </span>
+                        </span>
+                        {srcNode && (
+                          <button
+                            type="button"
+                            onClick={() => updateNode(conn.id, (n) => {
+                              if (n.type === 'connector') {
+                                n.sourceAnchor.nodeId = null;
+                                n.sourceAnchor.side = 'custom';
+                              }
+                            }, 'Desancorar origem')}
+                            title={en ? 'Detach start' : 'Desancorar origem'}
+                            className="sf-focus rounded p-0.5 text-slate-400 hover:bg-white hover:text-red-600"
+                          >
+                            <Unlink2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="flex min-w-0 items-center gap-1 text-slate-600">
+                          <Link2 className={`h-3 w-3 shrink-0 ${tgtNode ? 'text-amber-600' : 'text-slate-300'}`} aria-hidden="true" />
+                          <span className="truncate">
+                            {en ? 'End:' : 'Destino:'}{' '}
+                            <b className="text-slate-800">
+                              {tgtNode ? `${tgtNode.name ?? tgtNode.id} (${conn.targetAnchor.side})` : en ? 'Free' : 'Livre'}
+                            </b>
+                          </span>
+                        </span>
+                        {tgtNode && (
+                          <button
+                            type="button"
+                            onClick={() => updateNode(conn.id, (n) => {
+                              if (n.type === 'connector') {
+                                n.targetAnchor.nodeId = null;
+                                n.targetAnchor.side = 'custom';
+                              }
+                            }, 'Desancorar destino')}
+                            title={en ? 'Detach end' : 'Desancorar destino'}
+                            className="sf-focus rounded p-0.5 text-slate-400 hover:bg-white hover:text-red-600"
+                          >
+                            <Unlink2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[9px] text-slate-400">
+                        {en ? 'Drag endpoints onto element dots to anchor.' : 'Arraste as pontas sobre os pontos dos elementos.'}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="block">
+                        <span className="text-[10px] text-slate-500">{en ? 'Curvature' : 'Curvatura'}</span>
+                        <select
+                          value={conn.curveStyle}
+                          onChange={(e) =>
+                            updateNode(conn.id, (n) => {
+                              if (n.type === 'connector') n.curveStyle = e.target.value as ConnectorNode['curveStyle'];
+                            }, 'Curvatura da seta')
+                          }
+                          className="sf-focus mt-0.5 w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+                        >
+                          <option value="straight">{en ? 'Straight' : 'Reta'}</option>
+                          <option value="orthogonal">{en ? 'Orthogonal' : 'Ortogonal'}</option>
+                          <option value="bezier">{en ? 'Bézier curve' : 'Curva Bézier'}</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="text-[10px] text-slate-500">{en ? 'End marker' : 'Ponta final'}</span>
+                        <select
+                          value={conn.endMarker}
+                          onChange={(e) =>
+                            updateNode(conn.id, (n) => {
+                              if (n.type === 'connector') n.endMarker = e.target.value as ConnectorNode['endMarker'];
+                            }, 'Ponta final da seta')
+                          }
+                          className="sf-focus mt-0.5 w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+                        >
+                          <option value="arrow">{en ? 'Arrow (→)' : 'Seta (→)'}</option>
+                          <option value="inhibitT">{en ? 'Inhibition (⊣)' : 'Inibição (⊣)'}</option>
+                          <option value="double">{en ? 'Double (↠)' : 'Dupla (↠)'}</option>
+                          <option value="none">{en ? 'None' : 'Nenhuma'}</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="block">
+                        <span className="text-[10px] text-slate-500">{en ? 'Start marker' : 'Ponta inicial'}</span>
+                        <select
+                          value={conn.startMarker}
+                          onChange={(e) =>
+                            updateNode(conn.id, (n) => {
+                              if (n.type === 'connector') n.startMarker = e.target.value as ConnectorNode['startMarker'];
+                            }, 'Ponta inicial da seta')
+                          }
+                          className="sf-focus mt-0.5 w-full rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+                        >
+                          <option value="none">{en ? 'None' : 'Nenhuma'}</option>
+                          <option value="arrow">{en ? 'Arrow (←)' : 'Seta (←)'}</option>
+                          <option value="inhibitT">{en ? 'Inhibition (⊢)' : 'Inibição (⊢)'}</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="text-[10px] text-slate-500">{en ? 'Width (px)' : 'Espessura'}</span>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={12}
+                          step={0.5}
+                          value={conn.strokeWidth}
+                          onChange={(e) =>
+                            updateNode(conn.id, (n) => {
+                              if (n.type === 'connector') n.strokeWidth = Math.max(0.5, parseFloat(e.target.value) || 1.5);
+                            }, 'Espessura da seta')
+                          }
+                          className="sf-focus mt-0.5 w-full rounded border border-slate-200 px-1.5 py-1 text-[11px] tabular-nums"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <select
+                        value={conn.strokeStyle}
+                        onChange={(e) =>
+                          updateNode(conn.id, (n) => {
+                            if (n.type === 'connector') n.strokeStyle = e.target.value as 'solid' | 'dashed';
+                          }, 'Traço da seta')
+                        }
+                        className="sf-focus rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                      >
+                        <option value="solid">{en ? 'Solid line' : 'Linha contínua'}</option>
+                        <option value="dashed">{en ? 'Dashed' : 'Tracejada'}</option>
+                      </select>
+                      <input
+                        type="color"
+                        aria-label={en ? 'Arrow color' : 'Cor da seta'}
+                        value={conn.stroke}
+                        onChange={(e) => updateNode(conn.id, (n) => { if (n.type === 'connector') n.stroke = e.target.value; }, 'Cor da seta')}
+                        className="h-6 w-8 cursor-pointer rounded border border-slate-200"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Parametric Scientific Path Brush Controls */}
+              {selectedNode.type === 'pathBrush' && (() => {
+                const pb = selectedNode as PathBrushNode;
+                return (
+                  <div className="space-y-2.5 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                      <Waves className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                      {en ? 'Scientific path brush' : 'Pincel paramétrico'}
+                    </div>
+                    <label className="block">
+                      <span className="text-[10px] text-slate-500">{en ? 'Structure type' : 'Tipo de estrutura'}</span>
+                      <select
+                        value={pb.brushKind}
+                        onChange={(e) => {
+                          const k = e.target.value as PathBrushKind;
+                          const def = PATH_BRUSH_DEFAULTS[k];
+                          updateNode(pb.id, (n) => {
+                            if (n.type === 'pathBrush') {
+                              n.brushKind = k;
+                              n.stroke = def.stroke;
+                              n.fill = def.fill;
+                              n.spacing = def.spacing;
+                              n.name = en ? def.labelEn : def.labelPt;
+                            }
+                          }, 'Trocar pincel científico');
+                        }}
+                        className="sf-focus mt-0.5 w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                      >
+                        {(Object.keys(PATH_BRUSH_DEFAULTS) as PathBrushKind[]).map((k) => (
+                          <option key={k} value={k}>
+                            {en ? PATH_BRUSH_DEFAULTS[k].labelEn : PATH_BRUSH_DEFAULTS[k].labelPt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block text-[10px] text-slate-600 tabular-nums">
+                      <div className="flex justify-between">
+                        <span>{en ? 'Unit spacing / scale' : 'Espaçamento / escala'}</span>
+                        <span className="font-semibold">{pb.spacing} px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={6}
+                        max={28}
+                        step={1}
+                        value={pb.spacing}
+                        onChange={(e) =>
+                          updateNode(pb.id, (n) => {
+                            if (n.type === 'pathBrush') n.spacing = parseFloat(e.target.value);
+                          }, 'Espaçamento do pincel')
+                        }
+                        className="mt-1 w-full accent-teal-700"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between text-[11px] text-slate-700">
+                      <span>{en ? 'Closed curve (loop)' : 'Curva fechada (anel)'}</span>
+                      <input
+                        type="checkbox"
+                        checked={pb.closed}
+                        onChange={(e) =>
+                          updateNode(pb.id, (n) => {
+                            if (n.type === 'pathBrush') n.closed = e.target.checked;
+                          }, 'Fechar curva')
+                        }
+                        className="accent-teal-700"
+                      />
+                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-[10px] text-slate-600">
+                        <input
+                          type="color"
+                          value={pb.stroke}
+                          onChange={(e) => updateNode(pb.id, (n) => { if (n.type === 'pathBrush') n.stroke = e.target.value; }, 'Cor do contorno')}
+                          className="h-6 w-7 cursor-pointer rounded border border-slate-200"
+                        />
+                        {en ? 'Stroke' : 'Traço'}
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[10px] text-slate-600">
+                        <input
+                          type="color"
+                          value={pb.fill}
+                          onChange={(e) => updateNode(pb.id, (n) => { if (n.type === 'pathBrush') n.fill = e.target.value; }, 'Cor de preenchimento')}
+                          className="h-6 w-7 cursor-pointer rounded border border-slate-200"
+                        />
+                        {en ? 'Fill' : 'Preench.'}
+                      </label>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Scale Bar Controls */}
+              {selectedNode.type === 'scaleBar' && (
+                <div className="space-y-2 text-[11px]">
+                  <label className="block">
+                    <span className="text-[10px] text-slate-500">{en ? 'Scale label' : 'Rótulo da escala'}</span>
+                    <input
+                      type="text"
+                      value={(selectedNode as ScaleBarNode).label}
+                      onChange={(e) =>
+                        updateNode(selectedNode.id, (n) => {
+                          if (n.type === 'scaleBar') n.label = e.target.value;
+                        }, 'Editar escala')
+                      }
+                      className="sf-focus mt-0.5 w-full rounded border border-slate-200 px-2 py-1 text-xs"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Editorial Warning */}
+      {smallTexts.length > 0 && (
+        <div className="border-b border-slate-100 p-3.5">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+            <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+              {en ? 'Editorial warning' : 'Alerta editorial'} ({smallTexts.length})
+            </div>
+            <p className="mt-1 text-[10px] leading-relaxed text-amber-900/90">
+              {en
+                ? <>Text below <b>6 pt</b> may be illegible in print.</>
+                : <>Texto abaixo de <b>6 pt</b> pode ficar ilegível na impressão.</>}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Atomic History */}
+      <div className="border-b border-slate-100 p-3.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+            <History className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            {en ? 'Atomic history' : 'Histórico atômico'}
+          </span>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 tabular-nums">
+            {history.undoCount} undo · {history.redoCount} redo
+          </span>
+        </div>
+      </div>
+
+      {/* Review Notes (Annotations) */}
+      {(doc.annotations ?? []).length > 0 && (
+        <div className="space-y-2 border-b border-slate-100 p-3.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+              <MessageSquare className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+              {en ? 'Review notes' : 'Notas de revisão'} ({(doc.annotations ?? []).length})
+            </span>
+            <button
+              type="button"
+              onClick={toggleShowAnnotations}
+              className="sf-focus rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-teal-400"
+            >
+              {showAnnotations ? (en ? 'Hide' : 'Ocultar') : en ? 'Show' : 'Mostrar'}
+            </button>
+          </div>
+          <div className="max-h-36 space-y-1 overflow-y-auto sf-scroll">
+            {(doc.annotations ?? []).map((ann, idx) => (
+              <div
+                key={ann.id}
+                className={`flex items-start gap-1.5 rounded-lg border p-1.5 text-[10px] ${
+                  activeAnnotationId === ann.id
+                    ? 'border-amber-400 bg-amber-50'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveAnnotationId(activeAnnotationId === ann.id ? null : ann.id)}
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white ${
+                    ann.resolved ? 'bg-slate-400' : 'bg-amber-500'
+                  }`}
+                >
+                  {idx + 1}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className={`truncate ${ann.resolved ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                    {ann.text || (en ? 'Empty note' : 'Nota vazia')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateAnnotation(ann.id, { resolved: !ann.resolved })}
+                  title={ann.resolved ? (en ? 'Reopen' : 'Reabrir') : en ? 'Resolve' : 'Resolver'}
+                  className="shrink-0 text-slate-400 hover:text-emerald-600"
+                >
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteAnnotation(ann.id)}
+                  title={en ? 'Delete' : 'Excluir'}
+                  className="shrink-0 text-slate-400 hover:text-red-600"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Live Credits */}
+      <div className="flex-1 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+            <ShieldCheck className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+            <span>{en ? 'Credits' : 'Créditos'} ({credits.entries.length})</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void copyCredits()}
+            aria-live="polite"
+            className="sf-focus flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
+          >
+            {copiedCredits ? <Check className="h-2.5 w-2.5 text-teal-700" /> : <Copy className="h-2.5 w-2.5" />}
+            <span>{copiedCredits ? t('common.copied') : t('common.copy')}</span>
+          </button>
+        </div>
+
+        {credits.warnings.map((w, idx) => (
+          <div key={idx} className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[10px] leading-relaxed text-amber-950">
+            {w}
+          </div>
+        ))}
+
+        <div className="mt-2 space-y-1.5 text-[10px]">
+          {credits.entries.slice(0, 8).map((entry) => (
+            <div key={entry.assetId} className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2">
+              <div className="truncate font-medium text-slate-800">{entry.title}</div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-slate-500">
+                <span className="truncate">{entry.author}</span>
+                <span>·</span>
+                <span className="font-medium text-slate-700">{entry.license}</span>
+                <span className="tabular-nums">(×{entry.usageCount})</span>
+              </div>
+            </div>
+          ))}
+          {credits.entries.length > 8 && (
+            <div className="pt-0.5 text-center text-[10px] text-slate-500 tabular-nums">
+              + {credits.entries.length - 8} {en ? 'in full report' : 'no relatório completo'}
+            </div>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}

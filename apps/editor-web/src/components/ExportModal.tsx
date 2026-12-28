@@ -1,0 +1,542 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  FileCode2,
+  FileJson,
+  FileText,
+  Image as ImageIcon,
+  X
+} from 'lucide-react';
+import {
+  buildCreditsReport,
+  CITATION_STYLES,
+  formatCreditsByStyle,
+  toExportPx,
+  type CitationStyle
+} from '@scifig/editor-core';
+import {
+  buildSceneSvgReport,
+  downloadGenericBlob,
+  downloadPngBlob,
+  downloadScifigFile,
+  downloadSvgFile,
+  exportSceneEps,
+  exportScenePdfVector,
+  exportScenePng,
+  exportSceneTiff
+} from '../export/exporters.js';
+import { useI18n } from '../lib/i18n.js';
+import { useEditorStore } from '../store/editor-store.js';
+
+interface ExportModalProps {
+  open: boolean;
+  onClose: () => void;
+  onExportSummary: (summary: string) => void;
+}
+
+export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps) {
+  const { locale, t } = useI18n();
+  const doc = useEditorStore((s) => s.doc);
+  const svgAssets = useEditorStore((s) => s.svgAssets);
+  const setStatus = useEditorStore((s) => s.setStatus);
+
+  const [pngDpi, setPngDpi] = useState<150 | 300 | 600>(300);
+  const [tiffDpi, setTiffDpi] = useState<300 | 600>(600);
+  const [epsColorMode, setEpsColorMode] = useState<'cmyk' | 'rgb'>('cmyk');
+  const [transparent, setTransparent] = useState(false);
+  const [includeAnnotations, setIncludeAnnotations] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>(() =>
+    locale === 'en' ? 'legend-en' : 'legend-pt'
+  );
+  const [copied, setCopied] = useState(false);
+  const [copiedAsset, setCopiedAsset] = useState<'png' | 'svg' | null>(null);
+
+  const credits = useMemo(() => buildCreditsReport(doc), [doc]);
+  const formattedCredits = useMemo(
+    () => formatCreditsByStyle(credits, citationStyle),
+    [credits, citationStyle]
+  );
+  const shareAlikeWarnings = useMemo(
+    () => credits.warnings.filter((w) => /sharealike|by-sa/i.test(w)),
+    [credits]
+  );
+  const selectedStyleMeta = CITATION_STYLES.find((s) => s.id === citationStyle);
+  const targetW = toExportPx(doc.document.width, doc.document.unit, pngDpi);
+  const targetH = toExportPx(doc.document.height, doc.document.unit, pngDpi);
+
+  if (!open) return null;
+
+  const handleSvg = () => {
+    const report = buildSceneSvgReport(doc, svgAssets, {
+      transparentBackground: transparent,
+      includeAnnotations
+    });
+    downloadSvgFile(report.svg, `${doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig'}.svg`);
+    const summary = `SVG exportado: ${report.widthPhysical}×${report.heightPhysical} | ${report.uniqueIds} IDs únicos | ${report.duplicateIds} colisões | ${(report.bytes / 1024).toFixed(1)} KB`;
+    onExportSummary(summary);
+    setStatus('Exportação SVG concluída.');
+    onClose();
+  };
+
+  const handlePng = async () => {
+    setBusy(true);
+    try {
+      setStatus(`Renderizando PNG ${pngDpi} DPI via OffscreenCanvas…`);
+      const report = await exportScenePng(doc, svgAssets, pngDpi, {
+        transparentBackground: transparent,
+        includeAnnotations
+      });
+      downloadPngBlob(report.blob, `${doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig'}-${pngDpi}dpi.png`);
+      const summary = `PNG ${pngDpi} DPI: ${report.widthPx}×${report.heightPx} px | transparente=${transparent} | OffscreenCanvas=${report.usedOffscreenCanvas}`;
+      onExportSummary(summary);
+      setStatus(`Exportação PNG ${pngDpi} DPI concluída.`);
+      onClose();
+    } catch (err) {
+      setStatus(`Erro na exportação PNG: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTiff = async () => {
+    setBusy(true);
+    try {
+      setStatus(locale === 'en' ? `Encoding TIFF ${tiffDpi} DPI…` : `Codificando TIFF ${tiffDpi} DPI…`);
+      const report = await exportSceneTiff(doc, svgAssets, tiffDpi, { includeAnnotations });
+      const base = doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig';
+      downloadGenericBlob(report.blob, `${base}-${tiffDpi}dpi.tiff`);
+      onExportSummary(`TIFF ${tiffDpi} DPI: ${report.widthPx}×${report.heightPx} px (${(report.blob.size / (1024 * 1024)).toFixed(1)} MB)`);
+      setStatus(locale === 'en' ? `TIFF ${tiffDpi} DPI exported.` : `TIFF ${tiffDpi} DPI exportado.`);
+      onClose();
+    } catch (err) {
+      setStatus(`Erro TIFF: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEps = async () => {
+    setBusy(true);
+    try {
+      setStatus(locale === 'en' ? `Generating EPS (${epsColorMode.toUpperCase()})…` : `Gerando EPS (${epsColorMode.toUpperCase()})…`);
+      const report = await exportSceneEps(doc, svgAssets, 300, epsColorMode, { includeAnnotations });
+      const base = doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig';
+      downloadGenericBlob(report.blob, `${base}-${epsColorMode}.eps`);
+      onExportSummary(`EPS (${epsColorMode.toUpperCase()}): ${report.widthPx}×${report.heightPx} px (300 DPI)`);
+      setStatus(locale === 'en' ? `EPS (${epsColorMode.toUpperCase()}) exported.` : `EPS (${epsColorMode.toUpperCase()}) exportado.`);
+      onClose();
+    } catch (err) {
+      setStatus(`Erro EPS: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePdf = () => {
+    try {
+      exportScenePdfVector(doc, svgAssets, {
+        transparentBackground: transparent,
+        includeAnnotations
+      });
+      const summary = `PDF vetorial aberto para salvar (${doc.document.width}×${doc.document.height} ${doc.document.unit}, sRGB).`;
+      onExportSummary(summary);
+      setStatus('Exportação PDF iniciada.');
+      onClose();
+    } catch (err) {
+      setStatus(`Erro ao exportar PDF: ${String(err)}`);
+    }
+  };
+
+  const handleScifig = () => {
+    downloadScifigFile(doc);
+    const summary = `Arquivo nativo "${doc.document.title}.scifig" salvo.`;
+    onExportSummary(summary);
+    setStatus('Projeto .scifig baixado.');
+    onClose();
+  };
+
+  const handleCopySvg = async () => {
+    try {
+      const report = buildSceneSvgReport(doc, svgAssets, {
+        transparentBackground: transparent,
+        includeAnnotations
+      });
+      await navigator.clipboard.writeText(report.svg);
+      setCopiedAsset('svg');
+      setStatus(locale === 'en' ? 'SVG copied to clipboard.' : 'SVG copiado para a área de transferência.');
+      setTimeout(() => setCopiedAsset(null), 1800);
+    } catch {
+      setStatus(locale === 'en' ? 'Could not copy SVG.' : 'Não foi possível copiar o SVG.');
+    }
+  };
+
+  const handleCopyPng = async () => {
+    setBusy(true);
+    try {
+      const report = await exportScenePng(doc, svgAssets, 300, {
+        transparentBackground: transparent,
+        includeAnnotations
+      });
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+        throw new Error('ClipboardItem unsupported');
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': report.blob })]);
+      setCopiedAsset('png');
+      setStatus(
+        locale === 'en'
+          ? 'PNG (300 DPI) copied — paste into Word/PowerPoint!'
+          : 'PNG (300 DPI) copiado — cole direto no Word/PowerPoint!'
+      );
+      setTimeout(() => setCopiedAsset(null), 1800);
+    } catch {
+      setStatus(
+        locale === 'en'
+          ? 'Browser blocked image copy; use Download PNG.'
+          : 'Navegador bloqueou cópia de imagem; use Baixar PNG.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(formattedCredits);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setStatus('Não foi possível copiar para a área de transferência.');
+    }
+  };
+
+  const handleDownloadCredits = () => {
+    const ext = selectedStyleMeta?.fileExt ?? 'txt';
+    const base = doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scirender';
+    const blob = new Blob([formattedCredits], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${base}-creditos-${citationStyle}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus(`Citações exportadas (${selectedStyleMeta?.label ?? citationStyle}).`);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-dialog-title"
+        className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 id="export-dialog-title" className="text-base font-semibold text-slate-950">
+              {t('export.title')}
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+              {doc.document.width} × {doc.document.height} {doc.document.unit} · {doc.nodeOrder.length} {t('export.elements')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('common.close')}
+            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="sf-scroll max-h-[75vh] space-y-4 overflow-y-auto p-5">
+          {/* Shared Options */}
+          <div className="space-y-2">
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+              <span>{t('export.transparent')}</span>
+              <input
+                type="checkbox"
+                checked={transparent}
+                onChange={(e) => setTransparent(e.target.checked)}
+                className="h-4 w-4 accent-teal-700"
+              />
+            </label>
+            {(doc.annotations ?? []).length > 0 && (
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
+                <span>
+                  {locale === 'en'
+                    ? `Include review note pins (${(doc.annotations ?? []).length})`
+                    : `Incluir pinos de revisão (${(doc.annotations ?? []).length})`}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={includeAnnotations}
+                  onChange={(e) => setIncludeAnnotations(e.target.checked)}
+                  className="h-4 w-4 accent-amber-600"
+                />
+              </label>
+            )}
+          </div>
+
+          {/* Formats Grid */}
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={handleSvg}
+              className="sf-focus flex flex-col items-start rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-teal-500 hover:bg-teal-50/40"
+            >
+              <FileCode2 className="h-4 w-4 text-teal-700" aria-hidden="true" />
+              <span className="mt-2 text-sm font-semibold text-slate-900">{t('export.svgTitle')}</span>
+              <span className="mt-0.5 text-[11px] text-slate-500">
+                {t('export.svgDesc')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePdf}
+              className="sf-focus flex flex-col items-start rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-teal-500 hover:bg-teal-50/40"
+            >
+              <FileText className="h-4 w-4 text-teal-700" aria-hidden="true" />
+              <span className="mt-2 text-sm font-semibold text-slate-900">{t('export.pdfTitle')}</span>
+              <span className="mt-0.5 text-[11px] text-slate-500">
+                {t('export.pdfDesc')} ({doc.document.width}×{doc.document.height} {doc.document.unit})
+              </span>
+            </button>
+
+            <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3.5 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                  <span className="text-sm font-semibold text-slate-900">{t('export.pngTitle')}</span>
+                </div>
+                <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] tabular-nums">
+                  {([150, 300, 600] as const).map((dpi) => (
+                    <button
+                      key={dpi}
+                      type="button"
+                      onClick={() => setPngDpi(dpi)}
+                      className={`sf-focus rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        pngDpi === dpi ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {dpi} DPI
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  {t('export.realOutput')} <b>{targetW} × {targetH} px</b> (OffscreenCanvas)
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handlePng()}
+                  className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#085952] disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{busy ? t('export.generating') : `${t('export.downloadPng')} ${pngDpi}`}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Editorial TIFF 300 / 600 DPI */}
+            <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-slate-900">TIFF 6.0</span>
+                <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px] tabular-nums">
+                  {([300, 600] as const).map((dpi) => (
+                    <button
+                      key={dpi}
+                      type="button"
+                      onClick={() => setTiffDpi(dpi)}
+                      className={`sf-focus rounded-md px-1.5 py-0.5 font-medium ${
+                        tiffDpi === dpi ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {dpi} DPI
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="mt-1 text-[10px] text-slate-500">
+                {locale === 'en' ? 'RGB uncompressed with DPI tags (Nature/Elsevier)' : 'RGB sem perdas com metadados DPI (periódicos)'}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleTiff()}
+                className="sf-focus mt-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50/70 px-2.5 py-1.5 text-[11px] font-medium text-teal-900 hover:bg-teal-100 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{locale === 'en' ? `Download TIFF ${tiffDpi}` : `Baixar TIFF ${tiffDpi}`}</span>
+              </button>
+            </div>
+
+            {/* Editorial EPS (CMYK / RGB) */}
+            <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-slate-900">EPS</span>
+                <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]">
+                  {(['cmyk', 'rgb'] as const).map((cm) => (
+                    <button
+                      key={cm}
+                      type="button"
+                      onClick={() => setEpsColorMode(cm)}
+                      className={`sf-focus rounded-md px-1.5 py-0.5 font-medium uppercase ${
+                        epsColorMode === cm ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {cm}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="mt-1 text-[10px] text-slate-500">
+                {locale === 'en' ? 'PostScript Level 3 (300 DPI) for print/LaTeX' : 'PostScript Level 3 (300 DPI) p/ gráfica e LaTeX'}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleEps()}
+                className="sf-focus mt-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50/70 px-2.5 py-1.5 text-[11px] font-medium text-teal-900 hover:bg-teal-100 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{locale === 'en' ? `Download EPS (${epsColorMode.toUpperCase()})` : `Baixar EPS (${epsColorMode.toUpperCase()})`}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleCopyPng()}
+              className="sf-focus flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50/70 px-3 py-2 text-xs font-medium text-teal-900 transition-colors hover:bg-teal-100 disabled:opacity-50"
+            >
+              {copiedAsset === 'png' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+              <span>{copiedAsset === 'png' ? (locale === 'en' ? 'PNG Copied!' : 'PNG Copiado!') : locale === 'en' ? 'Copy PNG (300 DPI)' : 'Copiar PNG (300 DPI)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopySvg()}
+              className="sf-focus flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-teal-400 hover:bg-teal-50/40"
+            >
+              {copiedAsset === 'svg' ? <Check className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+              <span>{copiedAsset === 'svg' ? (locale === 'en' ? 'SVG Copied!' : 'SVG Copiado!') : locale === 'en' ? 'Copy SVG code' : 'Copiar código SVG'}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleScifig}
+            className="sf-focus flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100"
+          >
+            <span className="flex items-center gap-2">
+              <FileJson className="h-4 w-4 text-slate-600" aria-hidden="true" />
+              {t('export.saveScifig')}
+            </span>
+            <span className="text-[10px] text-slate-500">JSON v1</span>
+          </button>
+
+          {/* Auto-generated Credits & Citations */}
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800">
+                {t('export.creditsTitle')} ({credits.entries.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="sf-focus flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {copied ? <Check className="h-2.5 w-2.5 text-teal-700" /> : <Copy className="h-2.5 w-2.5" />}
+                  {copied ? t('common.copied') : t('common.copy')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadCredits}
+                  className="sf-focus flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-medium text-teal-800 hover:bg-teal-100"
+                >
+                  <Download className="h-2.5 w-2.5" />
+                  .{selectedStyleMeta?.fileExt ?? 'txt'}
+                </button>
+              </div>
+            </div>
+
+            <select
+              aria-label={t('export.citationFormat')}
+              value={citationStyle}
+              onChange={(e) => setCitationStyle(e.target.value as CitationStyle)}
+              className="sf-focus w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-800 hover:border-teal-400"
+            >
+              {(['Legenda pronta', 'Normas acadêmicas', 'Gerenciadores & Texto'] as const).map((group) => {
+                const groupLabel =
+                  locale === 'en'
+                    ? group === 'Legenda pronta'
+                      ? 'Ready-to-use legend'
+                      : group === 'Normas acadêmicas'
+                      ? 'Academic styles'
+                      : 'Managers & Text'
+                    : group;
+                return (
+                  <optgroup key={group} label={groupLabel}>
+                    {CITATION_STYLES.filter((s) => s.group === group).map((s) => {
+                      const optLabel =
+                        locale === 'en'
+                          ? s.id === 'legend-pt'
+                            ? 'Figure legend (PT)'
+                            : s.id === 'apa'
+                            ? 'APA 7th ed.'
+                            : s.id === 'acs'
+                            ? 'ACS (Chemistry)'
+                            : s.id === 'chicago'
+                            ? 'Chicago (Author-Date)'
+                            : s.id === 'mla'
+                            ? 'MLA 9th ed.'
+                            : s.id === 'plain'
+                            ? 'Plain text'
+                            : s.label
+                          : s.label;
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {optLabel}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                );
+              })}
+            </select>
+
+            {shareAlikeWarnings.length > 0 && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] leading-snug text-amber-900">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                <span>
+                  {t('export.saWarningPrefix')} <b>{shareAlikeWarnings.length}</b> {t('export.saWarningSuffix')}
+                </span>
+              </div>
+            )}
+
+            <pre className="sf-scroll max-h-28 overflow-y-auto whitespace-pre-wrap rounded bg-white p-2 text-[10px] leading-relaxed text-slate-600 ring-1 ring-slate-200/70">
+              {formattedCredits}
+            </pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

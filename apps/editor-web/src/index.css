@@ -1,0 +1,286 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --sf-surface: #ffffff;
+  --sf-surface-subtle: #f8fafc;
+  --sf-canvas-bg: #eef2f5;
+  --sf-canvas-dot: #cfd8e3;
+  --sf-border: #e2e8f0;
+  --sf-border-strong: #cbd5e1;
+  --sf-ink: #0f172a;
+  --sf-muted: #526277;
+  --sf-accent: #0b6e66;
+  --sf-accent-hover: #085952;
+  --sf-accent-soft: #e6f4f2;
+  --sf-warn-bg: #fffbeb;
+  --sf-warn-border: #fcd34d;
+  --sf-warn-ink: #78350f;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: "Inter", "Segoe UI Variable", "Segoe UI", "Liberation Sans", system-ui, -apple-system, sans-serif;
+  background: var(--sf-canvas-bg);
+  color: var(--sf-ink);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: #ccebe7;
+  color: #063d39;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle drafting-table dot grid behind the artboard */
+.sf-canvas-grid {
+  background-color: var(--sf-canvas-bg);
+  background-image: radial-gradient(var(--sf-canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Refined thin scrollbars matching studio palette */
+.sf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+.sf-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.sf-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sf-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+.sf-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Consistent focus ring for keyboard accessibility */
+.sf-focus:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #0b6e66;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+/* =====================================================================
+   Night / Dark Mode Theme (data-theme="dark")
+   Keeps the scientific canvas artboard crisp white while dimming all
+   studio chrome, sidebars, modals, inputs, and landing page surfaces.
+   ===================================================================== */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sf-surface: #111827;
+  --sf-surface-subtle: #182234;
+  --sf-canvas-bg: #0b1120;
+  --sf-canvas-dot: #1f2d45;
+  --sf-border: #243248;
+  --sf-border-strong: #334663;
+  --sf-ink: #e2e8f0;
+  --sf-muted: #94a3b8;
+  --sf-accent: #14b8a6;
+  --sf-accent-hover: #0d9488;
+  --sf-accent-soft: #13313a;
+}
+
+:root[data-theme="dark"] body {
+  background: var(--sf-canvas-bg);
+  color: var(--sf-ink);
+}
+
+:root[data-theme="dark"] ::selection {
+  background: #115e59;
+  color: #f0fdfa;
+}
+
+:root[data-theme="dark"] .sf-scroll {
+  scrollbar-color: #334663 transparent;
+}
+:root[data-theme="dark"] .sf-scroll::-webkit-scrollbar-thumb {
+  background: #334663;
+}
+:root[data-theme="dark"] .sf-scroll::-webkit-scrollbar-thumb:hover {
+  background: #475f82;
+}
+
+:root[data-theme="dark"] .sf-focus:focus-visible {
+  box-shadow: 0 0 0 2px #111827, 0 0 0 4px #14b8a6;
+}
+
+/* Studio surfaces */
+:root[data-theme="dark"] .bg-white,
+:root[data-theme="dark"] .bg-white\/95,
+:root[data-theme="dark"] .bg-white\/90 {
+  background-color: #111827 !important;
+}
+
+:root[data-theme="dark"] .bg-\[\#f7f9fb\],
+:root[data-theme="dark"] .bg-\[\#eef2f5\] {
+  background-color: #0b1120 !important;
+}
+
+:root[data-theme="dark"] .bg-slate-50,
+:root[data-theme="dark"] .bg-slate-50\/80,
+:root[data-theme="dark"] .bg-slate-50\/70,
+:root[data-theme="dark"] .bg-slate-50\/30 {
+  background-color: #182234 !important;
+}
+
+:root[data-theme="dark"] .bg-slate-100,
+:root[data-theme="dark"] .bg-slate-100\/80,
+:root[data-theme="dark"] .hover\:bg-slate-50:hover,
+:root[data-theme="dark"] .hover\:bg-slate-100:hover,
+:root[data-theme="dark"] .hover\:bg-slate-100\/80:hover,
+:root[data-theme="dark"] .hover\:bg-slate-200\/60:hover,
+:root[data-theme="dark"] .hover\:bg-slate-200\/70:hover {
+  background-color: #1f2d45 !important;
+}
+
+/* Preserve white thumbnail wells behind dark-line SVG/ChEMBL icons */
+:root[data-theme="dark"] .bg-slate-50\/90 {
+  background-color: #f8fafc !important;
+}
+
+/* Borders */
+:root[data-theme="dark"] .border-slate-100,
+:root[data-theme="dark"] .border-slate-200,
+:root[data-theme="dark"] .border-slate-200\/80,
+:root[data-theme="dark"] .border-slate-300,
+:root[data-theme="dark"] .border-slate-300\/70 {
+  border-color: #26354d !important;
+}
+
+:root[data-theme="dark"] .bg-slate-200 {
+  background-color: #26354d !important;
+}
+
+:root[data-theme="dark"] .ring-slate-200 {
+  --tw-ring-color: #2c3e59 !important;
+}
+
+/* Typography */
+:root[data-theme="dark"] .text-slate-950,
+:root[data-theme="dark"] .text-slate-900,
+:root[data-theme="dark"] .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+:root[data-theme="dark"] .text-slate-700,
+:root[data-theme="dark"] .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme="dark"] .text-slate-500,
+:root[data-theme="dark"] .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+:root[data-theme="dark"] .hover\:text-slate-900:hover,
+:root[data-theme="dark"] .hover\:text-slate-800:hover {
+  color: #f8fafc !important;
+}
+
+/* Accent soft surfaces */
+:root[data-theme="dark"] .bg-teal-50,
+:root[data-theme="dark"] .bg-teal-50\/80,
+:root[data-theme="dark"] .bg-teal-50\/70,
+:root[data-theme="dark"] .bg-teal-50\/50,
+:root[data-theme="dark"] .bg-teal-50\/40,
+:root[data-theme="dark"] .bg-teal-100,
+:root[data-theme="dark"] .hover\:bg-teal-50:hover,
+:root[data-theme="dark"] .hover\:bg-teal-100:hover {
+  background-color: #13313a !important;
+}
+
+:root[data-theme="dark"] .text-teal-950,
+:root[data-theme="dark"] .text-teal-900,
+:root[data-theme="dark"] .text-teal-800,
+:root[data-theme="dark"] .text-teal-700,
+:root[data-theme="dark"] .hover\:text-teal-800:hover {
+  color: #5eead4 !important;
+}
+
+:root[data-theme="dark"] .border-teal-200,
+:root[data-theme="dark"] .border-teal-300,
+:root[data-theme="dark"] .border-teal-400 {
+  border-color: #115e59 !important;
+}
+
+/* Amber warning / favorite soft surfaces */
+:root[data-theme="dark"] .bg-amber-50,
+:root[data-theme="dark"] .bg-amber-50\/40,
+:root[data-theme="dark"] .hover\:bg-amber-50:hover,
+:root[data-theme="dark"] .hover\:bg-amber-100\/60:hover {
+  background-color: #2f2310 !important;
+}
+
+:root[data-theme="dark"] .text-amber-950,
+:root[data-theme="dark"] .text-amber-900,
+:root[data-theme="dark"] .text-amber-900\/90,
+:root[data-theme="dark"] .text-amber-800,
+:root[data-theme="dark"] .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+:root[data-theme="dark"] .border-amber-200,
+:root[data-theme="dark"] .border-amber-200\/80 {
+  border-color: #78350f !important;
+}
+
+/* Form controls */
+:root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #334663 !important;
+}
+
+:root[data-theme="dark"] input::placeholder,
+:root[data-theme="dark"] textarea::placeholder {
+  color: #64748b !important;
+}
+
+:root[data-theme="dark"] .sf-wordmark-accent {
+  color: #5eead4 !important;
+}
+
+:root[data-theme="dark"] .sf-canvas-grid {
+  background-color: #0b1120;
+  background-image: radial-gradient(#1e2c44 1px, transparent 1px);
+}

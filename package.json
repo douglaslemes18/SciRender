@@ -1,0 +1,27 @@
+{
+  "name": "scifig-platform",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "build:web": "npm run build --workspace=@scifig/editor-core && npm run build --workspace=@scifig/editor-web",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "schemas": "tsx packages/asset-pipeline/src/cli.ts export-schemas",
+    "ingest": "node --use-system-ca --import tsx packages/asset-pipeline/src/cli.ts ingest",
+    "export:static-catalog": "node --import tsx packages/asset-pipeline/src/export-static.ts",
+    "api": "node --use-system-ca --import tsx apps/catalog-api/src/server.ts",
+    "dev": "npm run dev --workspace=@scifig/editor-web"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}
