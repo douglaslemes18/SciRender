@@ -15,6 +15,9 @@ const ALLOWED_HOSTS = new Set([
   'reactome.org',
   'smart.servier.com',
   'zenodo.org',
+  'api.zenodo.org',
+  'files.zenodo.org',
+  'upload.wikimedia.org',
   'bioicons.com',
   'scidraw.io',
   'www.scidraw.io'
@@ -50,6 +53,7 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
 
   try {
     const upstream = await fetch(parsed.toString(), {
+      redirect: 'follow',
       headers: {
         'User-Agent': 'SciRender/1.0 (Open Scientific Illustration Studio)',
         Accept: 'image/svg+xml, image/png, */*'
@@ -62,13 +66,22 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
       });
     }
 
-    const ct = upstream.headers.get('content-type') || 'image/svg+xml; charset=utf-8';
     const body = await upstream.arrayBuffer();
+    const rawCt = (upstream.headers.get('content-type') ?? '').toLowerCase();
+    const looksLikeSvgPath = /\.svg(\/content)?$/i.test(parsed.pathname);
+    let contentType = upstream.headers.get('content-type') || 'image/svg+xml; charset=utf-8';
+    if (looksLikeSvgPath || rawCt.includes('text/plain')) {
+      const head = new TextDecoder('utf-8').decode(body.slice(0, 256)).trimStart().toLowerCase();
+      if (looksLikeSvgPath || head.startsWith('<svg') || head.startsWith('<?xml')) {
+        contentType = 'image/svg+xml; charset=utf-8';
+      }
+    }
+
     return new Response(body, {
       status: 200,
       headers: {
         ...CORS_HEADERS,
-        'Content-Type': ct,
+        'Content-Type': contentType,
         'Cache-Control': 'public, max-age=86400',
         'X-Content-Type-Options': 'nosniff'
       }

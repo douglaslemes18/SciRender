@@ -33,10 +33,7 @@ function fold(s: string): string {
 }
 
 const CORS_FRIENDLY_HOSTS = new Set([
-  'raw.githubusercontent.com',
-  'api.phylopic.org',
-  'images.phylopic.org',
-  'www.ebi.ac.uk'
+  'raw.githubusercontent.com'
 ]);
 
 function resolveStaticSvgUrl(remoteSvgUrl: string): string {
