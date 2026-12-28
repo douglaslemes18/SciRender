@@ -157,6 +157,14 @@ export function HybridViewport() {
   const [draggingEndpoint, setDraggingEndpoint] = useState<{ connId: string; end: 'source' | 'target' } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextVal, setEditingTextVal] = useState('');
+  const [resizeHud, setResizeHud] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    matchedH: Array<{ x: number; y: number; h: number }>;
+    matchedW: Array<{ x: number; y: number; w: number }>;
+  } | null>(null);
 
   const interactionRef = useRef<
     | { kind: 'pan'; startClientX: number; startClientY: number; startCamX: number; startCamY: number }
@@ -840,6 +848,58 @@ export function HybridViewport() {
         if (act.corner.includes('n')) ny = act.startY + (act.startH - nextH);
         nh = nextH;
       }
+
+      // Canva-style matching height & width smart snapping guides
+      const matchedH: Array<{ x: number; y: number; h: number }> = [];
+      const matchedW: Array<{ x: number; y: number; w: number }> = [];
+      if (snapEnabled && !e.altKey) {
+        const tol = 6 / camera.zoom;
+        const others = doc.nodeOrder
+          .filter((id) => id !== act.nodeId)
+          .map((id) => doc.nodes[id])
+          .filter((n): n is SceneNode => Boolean(n && n.visible && n.type !== 'connector'));
+
+        if (!e.shiftKey) {
+          let bestHDiff = tol;
+          let targetH: number | null = null;
+          for (const o of others) {
+            const diff = Math.abs(nh - o.height);
+            if (diff <= bestHDiff) {
+              bestHDiff = diff;
+              targetH = o.height;
+            }
+          }
+          if (targetH !== null) {
+            if (act.corner.includes('n')) ny = act.startY + (act.startH - targetH);
+            nh = targetH;
+          }
+
+          let bestWDiff = tol;
+          let targetW: number | null = null;
+          for (const o of others) {
+            const diff = Math.abs(nw - o.width);
+            if (diff <= bestWDiff) {
+              bestWDiff = diff;
+              targetW = o.width;
+            }
+          }
+          if (targetW !== null) {
+            if (act.corner.includes('w')) nx = act.startX + (act.startW - targetW);
+            nw = targetW;
+          }
+        }
+
+        for (const o of others) {
+          if (Math.abs(nh - o.height) <= 0.8) {
+            matchedH.push({ x: o.x + o.width + 6 / camera.zoom, y: o.y, h: o.height });
+          }
+          if (Math.abs(nw - o.width) <= 0.8) {
+            matchedW.push({ x: o.x, y: o.y + o.height + 6 / camera.zoom, w: o.width });
+          }
+        }
+      }
+
+      setResizeHud({ x: nx, y: ny, w: nw, h: nh, matchedH, matchedW });
       resizeTo(act.nodeId, nx, ny, nw, nh);
       return;
     }
@@ -873,7 +933,10 @@ export function HybridViewport() {
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const act = interactionRef.current;
     if (!act) return;
-    if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') endDrag();
+    if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') {
+      setResizeHud(null);
+      endDrag();
+    }
     if (act.kind === 'drag-endpoint') {
       endDrag();
       setDraggingEndpoint(null);
@@ -1221,6 +1284,90 @@ export function HybridViewport() {
               );
             });
           })}
+
+        {/* Canva-style matching height/width bracket guides & live size badge */}
+        {resizeHud && (
+          <div>
+            {resizeHud.matchedH.map((m, i) => (
+              <div
+                key={`mh-${i}`}
+                style={{
+                  position: 'absolute',
+                  left: m.x,
+                  top: m.y,
+                  width: 6 / camera.zoom,
+                  height: m.h,
+                  borderRight: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderTop: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderBottom: `${1.8 / camera.zoom}px solid #e11d48`
+                }}
+              />
+            ))}
+            {resizeHud.matchedH.length > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: resizeHud.x + resizeHud.w + 6 / camera.zoom,
+                  top: resizeHud.y,
+                  width: 6 / camera.zoom,
+                  height: resizeHud.h,
+                  borderRight: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderTop: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderBottom: `${1.8 / camera.zoom}px solid #e11d48`
+                }}
+              />
+            )}
+            {resizeHud.matchedW.map((m, i) => (
+              <div
+                key={`mw-${i}`}
+                style={{
+                  position: 'absolute',
+                  left: m.x,
+                  top: m.y,
+                  width: m.w,
+                  height: 6 / camera.zoom,
+                  borderBottom: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderLeft: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderRight: `${1.8 / camera.zoom}px solid #e11d48`
+                }}
+              />
+            ))}
+            {resizeHud.matchedW.length > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: resizeHud.x,
+                  top: resizeHud.y + resizeHud.h + 6 / camera.zoom,
+                  width: resizeHud.w,
+                  height: 6 / camera.zoom,
+                  borderBottom: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderLeft: `${1.8 / camera.zoom}px solid #e11d48`,
+                  borderRight: `${1.8 / camera.zoom}px solid #e11d48`
+                }}
+              />
+            )}
+            <div
+              style={{
+                position: 'absolute',
+                left: resizeHud.x + resizeHud.w / 2,
+                top: resizeHud.y + resizeHud.h + 14 / camera.zoom,
+                transform: 'translateX(-50%)',
+                background: resizeHud.matchedH.length > 0 || resizeHud.matchedW.length > 0 ? '#e11d48' : '#0f172a',
+                color: '#ffffff',
+                fontSize: 10 / camera.zoom,
+                fontWeight: 600,
+                padding: `${2 / camera.zoom}px ${7 / camera.zoom}px`,
+                borderRadius: 999 / camera.zoom,
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 6px rgba(15,23,42,0.2)'
+              }}
+            >
+              {`${fromCssPx(resizeHud.w, 'mm').toFixed(1)} × ${fromCssPx(resizeHud.h, 'mm').toFixed(1)} mm`}
+              {resizeHud.matchedH.length > 0 ? (en ? ' · =H' : ' · =A') : ''}
+              {resizeHud.matchedW.length > 0 ? (en ? ' · =W' : ' · =L') : ''}
+            </div>
+          </div>
+        )}
 
         {/* Draft preview line while dragging a new connector */}
         {draftConnector && (
