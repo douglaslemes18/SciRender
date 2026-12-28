@@ -28,6 +28,7 @@ import { ExportModal } from './components/ExportModal.js';
 import { ImageBgRemoverModal } from './components/ImageBgRemoverModal.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
 import { LeftSidebar } from './components/LeftSidebar.js';
+import { NewFigureModal, SKIP_WELCOME_KEY } from './components/NewFigureModal.js';
 import { PanelResizeHandle } from './components/PanelResizeHandle.js';
 import { ProjectsModal } from './components/ProjectsModal.js';
 import { SciRenderLogo, SciRenderWordmark } from './components/SciRenderLogo.js';
@@ -95,7 +96,6 @@ export function App({ onBackToLanding }: AppProps) {
 
   const hydrateWorkspace = useEditorStore((s) => s.hydrateWorkspace);
   const flushAutoSave = useEditorStore((s) => s.flushAutoSave);
-  const resetNewDocument = useEditorStore((s) => s.resetNewDocument);
   const loadScifigDocument = useEditorStore((s) => s.loadScifigDocument);
   const updateDocumentMeta = useEditorStore((s) => s.updateDocumentMeta);
   const fetchSources = useEditorStore((s) => s.fetchSources);
@@ -120,6 +120,8 @@ export function App({ onBackToLanding }: AppProps) {
 
   const [exportOpen, setExportOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [newFigureOpen, setNewFigureOpen] = useState(false);
+  const [newFigureIsWelcome, setNewFigureIsWelcome] = useState(false);
   const [brushMenuOpen, setBrushMenuOpen] = useState(false);
   const [exportReport, setExportReport] = useState<string | null>(null);
   const [layout, setLayout] = useState<PanelLayoutState>(loadLayout);
@@ -207,7 +209,18 @@ export function App({ onBackToLanding }: AppProps) {
 
   useEffect(() => {
     void fetchSources();
-    void hydrateWorkspace();
+    void hydrateWorkspace().then(() => {
+      try {
+        const skip = localStorage.getItem(SKIP_WELCOME_KEY) === '1';
+        const state = useEditorStore.getState();
+        if (!skip && state.doc.nodeOrder.length === 0) {
+          setNewFigureIsWelcome(true);
+          setNewFigureOpen(true);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
   }, [fetchSources, hydrateWorkspace]);
 
   // Flush any pending autosave when closing or reloading the tab
@@ -567,7 +580,10 @@ export function App({ onBackToLanding }: AppProps) {
 
           <button
             type="button"
-            onClick={() => void resetNewDocument()}
+            onClick={() => {
+              setNewFigureIsWelcome(false);
+              setNewFigureOpen(true);
+            }}
             aria-label={t('topbar.newFigure')}
             title={t('topbar.newFigure')}
             className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -750,6 +766,12 @@ export function App({ onBackToLanding }: AppProps) {
       </footer>
 
       <ProjectsModal open={projectsOpen} onClose={() => setProjectsOpen(false)} />
+
+      <NewFigureModal
+        open={newFigureOpen}
+        isWelcome={newFigureIsWelcome}
+        onClose={() => setNewFigureOpen(false)}
+      />
 
       <ExportModal
         open={exportOpen}
