@@ -33,6 +33,7 @@ import { PanelResizeHandle } from './components/PanelResizeHandle.js';
 import { ProjectsModal } from './components/ProjectsModal.js';
 import { SciRenderLogo, SciRenderWordmark } from './components/SciRenderLogo.js';
 import { readScifigFile } from './export/exporters.js';
+import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
 import { ThemeToggle } from './lib/theme.js';
 import { processUploadedImageFile, processUploadedSvgFile } from './lib/upload-sanitizer.js';
@@ -208,6 +209,7 @@ export function App({ onBackToLanding }: AppProps) {
   }, [layout]);
 
   useEffect(() => {
+    void hydrateCustomFonts();
     void fetchSources();
     void hydrateWorkspace().then(() => {
       try {

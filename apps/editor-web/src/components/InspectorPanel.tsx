@@ -1,13 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignLeft,
+  AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
   AlertTriangle,
   ArrowRight,
+  Bold,
   Check,
   Copy,
   Eye,
@@ -15,6 +19,7 @@ import {
   FlipVertical2,
   Group,
   History,
+  Italic,
   Link2,
   MessageSquare,
   Palette,
@@ -26,6 +31,7 @@ import {
   Type,
   Ungroup,
   Unlink2,
+  Upload,
   Waves
 } from 'lucide-react';
 import {
@@ -46,6 +52,14 @@ import {
   type ShapeNode,
   type TextNode
 } from '@scifig/editor-core';
+import {
+  deleteCustomFont,
+  importCustomFontFile,
+  listCustomFonts,
+  loadGoogleFontIfNeeded,
+  SCIENTIFIC_FONT_PRESETS,
+  type CustomFontRecord
+} from '../lib/fonts.js';
 import { useI18n } from '../lib/i18n.js';
 import { useEditorStore } from '../store/editor-store.js';
 
@@ -85,6 +99,36 @@ export function InspectorPanel() {
 
   const [copiedCredits, setCopiedCredits] = useState(false);
   const [showSymbols, setShowSymbols] = useState(false);
+  const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
+  const [fontMsg, setFontMsg] = useState<string | null>(null);
+  const fontInputRef = useRef<HTMLInputElement | null>(null);
+  const bumpBitmapVersion = useEditorStore((s) => s.bumpBitmapVersion);
+
+  useEffect(() => {
+    void listCustomFonts().then(setCustomFonts);
+  }, []);
+
+  const handleImportFont = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedNode || selectedNode.type !== 'text') return;
+    try {
+      const rec = await importCustomFontFile(file);
+      setCustomFonts((prev) => [...prev.filter((f) => f.id !== rec.id), rec].sort((a, b) => a.name.localeCompare(b.name)));
+      updateNode(
+        selectedNode.id,
+        (n) => {
+          if (n.type === 'text') n.fontFamily = rec.family;
+        },
+        'Aplicar fonte importada'
+      );
+      bumpBitmapVersion();
+      setFontMsg(en ? `Font "${rec.name}" imported!` : `Fonte “${rec.name}” importada!`);
+      setTimeout(() => setFontMsg(null), 2400);
+    } catch (err) {
+      setFontMsg(String(err));
+    }
+  };
 
   const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] ?? null : null;
   const credits = useMemo(() => buildCreditsReport(doc), [doc]);
@@ -624,6 +668,151 @@ export function InspectorPanel() {
                       ))}
                     </div>
                   )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-medium text-slate-600">
+                        {en ? 'Typography' : 'Tipografia'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => fontInputRef.current?.click()}
+                        className="sf-focus flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-teal-700 hover:border-teal-400 hover:bg-teal-50"
+                      >
+                        <Upload className="h-2.5 w-2.5" aria-hidden="true" />
+                        {en ? 'Import font' : 'Importar fonte'}
+                      </button>
+                      <input
+                        ref={fontInputRef}
+                        type="file"
+                        accept=".ttf,.otf,.woff,.woff2"
+                        onChange={(e) => void handleImportFont(e)}
+                        className="hidden"
+                      />
+                    </div>
+
+                    <select
+                      aria-label={en ? 'Font family' : 'Família da fonte'}
+                      value={(selectedNode as TextNode).fontFamily}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        loadGoogleFontIfNeeded(val);
+                        updateNode(selectedNode.id, (n) => { if (n.type === 'text') n.fontFamily = val; }, 'Trocar tipografia');
+                        setTimeout(() => bumpBitmapVersion(), 250);
+                      }}
+                      className="sf-focus w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800"
+                    >
+                      {customFonts.length > 0 && (
+                        <optgroup label={en ? 'Imported fonts (local)' : 'Fontes importadas (locais)'}>
+                          {customFonts.map((f) => (
+                            <option key={f.id} value={f.family}>{f.name}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Sans-serif">
+                        {SCIENTIFIC_FONT_PRESETS.filter((p) => p.group === 'sans').map((p) => (
+                          <option key={p.family} value={p.family}>{p.label}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Serif">
+                        {SCIENTIFIC_FONT_PRESETS.filter((p) => p.group === 'serif').map((p) => (
+                          <option key={p.family} value={p.family}>{p.label}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label={en ? 'Monospace (Sequences)' : 'Monoespaçada (Sequências)'}>
+                        {SCIENTIFIC_FONT_PRESETS.filter((p) => p.group === 'mono').map((p) => (
+                          <option key={p.family} value={p.family}>{p.label}</option>
+                        ))}
+                      </optgroup>
+                    </select>
+
+                    {fontMsg && (
+                      <div className="rounded bg-teal-50 px-2 py-0.5 text-[10px] text-teal-800">{fontMsg}</div>
+                    )}
+
+                    {customFonts.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {customFonts.map((f) => (
+                          <span
+                            key={f.id}
+                            className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-700"
+                          >
+                            {f.name}
+                            <button
+                              type="button"
+                              title={en ? 'Remove imported font' : 'Remover fonte importada'}
+                              onClick={() => {
+                                void deleteCustomFont(f.id).then(() =>
+                                  setCustomFonts((prev) => prev.filter((x) => x.id !== f.id))
+                                );
+                              }}
+                              className="text-slate-400 hover:text-red-600"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateNode(selectedNode.id, (n) => {
+                            if (n.type === 'text') n.fontWeight = n.fontWeight === 'bold' ? 'normal' : 'bold';
+                          }, 'Negrito')}
+                          aria-label={en ? 'Bold' : 'Negrito'}
+                          className={`sf-focus rounded border p-1 ${
+                            (selectedNode as TextNode).fontWeight === 'bold'
+                              ? 'border-teal-400 bg-teal-50 text-teal-800'
+                              : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Bold className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateNode(selectedNode.id, (n) => {
+                            if (n.type === 'text') n.fontStyle = n.fontStyle === 'italic' ? 'normal' : 'italic';
+                          }, 'Itálico')}
+                          aria-label={en ? 'Italic' : 'Itálico'}
+                          className={`sf-focus rounded border p-1 ${
+                            (selectedNode as TextNode).fontStyle === 'italic'
+                              ? 'border-teal-400 bg-teal-50 text-teal-800'
+                              : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Italic className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <div className="flex gap-1">
+                        {(
+                          [
+                            { id: 'left', Icon: AlignLeft, label: en ? 'Left' : 'Esquerda' },
+                            { id: 'center', Icon: AlignCenter, label: en ? 'Center' : 'Centro' },
+                            { id: 'right', Icon: AlignRight, label: en ? 'Right' : 'Direita' }
+                          ] as const
+                        ).map(({ id: alignId, Icon, label }) => (
+                          <button
+                            key={alignId}
+                            type="button"
+                            title={label}
+                            onClick={() => updateNode(selectedNode.id, (n) => {
+                              if (n.type === 'text') n.textAlign = alignId;
+                            }, 'Alinhamento')}
+                            className={`sf-focus rounded border p-1 ${
+                              (selectedNode as TextNode).textAlign === alignId
+                                ? 'border-teal-400 bg-teal-50 text-teal-800'
+                                : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-600">{en ? 'Font (pt)' : 'Fonte (pt)'}</span>
