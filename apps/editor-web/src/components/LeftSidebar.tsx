@@ -49,8 +49,8 @@ const CATEGORY_GROUPS: ReadonlyArray<{ group: string; groupEn: string; items: re
     group: 'Química & Analítica',
     groupEn: 'Chemistry & Analytical',
     items: [
-      { id: 'cat:analitica', label: 'Química Analítica & HPLC', labelEn: 'Analytical Chemistry & HPLC', category: 'Química Analítica' },
-      { id: 'q:hplc', label: 'HPLC, GC & Cromatografia', labelEn: 'HPLC, GC & Chromatography', query: 'hplc | gc | chromatograph | column | vial | syringe' },
+      { id: 'cat:analitica', label: 'Química Analítica & HPLC', labelEn: 'Analytical Chemistry & HPLC', query: 'hplc | gc | chromatograph | agilent | column | analytical | spectrometer | burette | titration | vial | syringe' },
+      { id: 'q:hplc', label: 'HPLC, GC & Cromatografia', labelEn: 'HPLC, GC & Chromatography', query: 'hplc | gc | chromatograph | agilent | column | vial | syringe' },
       { id: 'cat:moleculas', label: 'Moléculas Químicas 2D (ChEMBL)', labelEn: '2D Chemical Molecules (ChEMBL)', category: 'Moléculas Químicas' },
       { id: 'cat:farmacos', label: 'Fármacos Aprovados (ChEMBL)', labelEn: 'Approved Drugs (ChEMBL)', category: 'Fármacos Aprovados (ChEMBL)' },
       { id: 'cat:quimica', label: 'Química Geral', labelEn: 'General Chemistry', category: 'Química' },
@@ -470,7 +470,10 @@ export function LeftSidebar() {
   const activePresets = ALL_CATEGORY_PRESETS.filter((p) => selectedCategoryPresets.includes(p.id));
   const selectedCats = activePresets.map((p) => p.category).filter((c): c is string => Boolean(c));
   const selectedPresetQueries = activePresets.map((p) => p.query).filter((q): q is string => Boolean(q));
-  const effectiveCategory = selectedCats.length > 0 ? selectedCats.join('|') : 'all';
+  // When mixing query-based topic presets (e.g. HPLC/Analytical) with category presets,
+  // avoid intersecting them so cross-source equipment (like Agilent HPLC in Bioicons) isn't hidden.
+  const effectiveCategory =
+    selectedCats.length > 0 && selectedPresetQueries.length === 0 ? selectedCats.join('|') : 'all';
   const effectiveQuery = query.trim()
     ? query.trim()
     : selectedPresetQueries.length > 0
