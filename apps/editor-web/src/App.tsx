@@ -107,6 +107,9 @@ export function App({ onBackToLanding }: AppProps) {
   const addDemoPathBrush = useEditorStore((s) => s.addDemoPathBrush);
   const addScaleBar = useEditorStore((s) => s.addScaleBar);
   const duplicateSelected = useEditorStore((s) => s.duplicateSelected);
+  const copySelected = useEditorStore((s) => s.copySelected);
+  const pasteClipboard = useEditorStore((s) => s.pasteClipboard);
+  const nudgeSelection = useEditorStore((s) => s.nudgeSelection);
   const groupSelected = useEditorStore((s) => s.groupSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const undo = useEditorStore((s) => s.undo);
@@ -181,6 +184,12 @@ export function App({ onBackToLanding }: AppProps) {
           return;
         }
       }
+      // Also support Ctrl+V paste of internal copied nodes (including magnetic arrows!)
+      if (useEditorStore.getState().clipboardNodes.length > 0 && !dt.types.includes('Files')) {
+        e.preventDefault();
+        pasteClipboard();
+        return;
+      }
       // Also support pasting raw SVG markup when not typing in an input
       if (
         e.target instanceof HTMLInputElement ||
@@ -247,12 +256,24 @@ export function App({ onBackToLanding }: AppProps) {
       } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {
         e.preventDefault();
         redo();
+      } else if (mod && key === 'c') {
+        if (useEditorStore.getState().selectedNodeIds.length > 0) {
+          copySelected();
+        }
       } else if (mod && key === 'd') {
         e.preventDefault();
         duplicateSelected();
       } else if (mod && key === 'g') {
         e.preventDefault();
         groupSelected();
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const step = e.shiftKey ? 10 : 2;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        if (useEditorStore.getState().selectedNodeIds.length > 0 || useEditorStore.getState().activeEndpoint) {
+          e.preventDefault();
+          nudgeSelection(dx, dy);
+        }
       } else if (key === 'v') {
         setTool('select');
       } else if (key === 'h') {
@@ -266,7 +287,7 @@ export function App({ onBackToLanding }: AppProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, duplicateSelected, groupSelected, setTool, deleteSelected]);
+  }, [undo, redo, copySelected, duplicateSelected, nudgeSelection, groupSelected, setTool, deleteSelected]);
 
   const handleOpenScifig = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

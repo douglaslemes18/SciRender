@@ -92,10 +92,10 @@ function makeBaseDoc(): SceneGraph {
 }
 
 describe('Fase 2 Local — magnetic connectors', () => {
-  it('computes 4 cardinal ports and snaps to nearest port within threshold', () => {
+  it('computes 8 magnetic ports (cardinal + corners) and snaps to nearest port within threshold', () => {
     const doc = makeBaseDoc();
     const ports = getNodePorts(doc.nodes.boxA!);
-    expect(ports).toHaveLength(4);
+    expect(ports).toHaveLength(8);
     expect(ports.find((p) => p.side === 'right')).toMatchObject({ x: 110, y: 50 });
 
     const snapped = findNearestAnchorPort(114, 52, doc, new Set(), 18);

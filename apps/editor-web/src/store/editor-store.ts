@@ -166,6 +166,8 @@ interface EditorStore {
   } | null;
   selectedNodeId: string | null;
   selectedNodeIds: string[];
+  activeEndpoint: { connId: string; end: 'source' | 'target' } | null;
+  clipboardNodes: SceneNode[];
   camera: CameraState;
   mode: ScenePresetMode;
   enableCache: boolean;
@@ -193,6 +195,10 @@ interface EditorStore {
   setActiveBrushKind: (kind: PathBrushKind) => void;
   setCvdMode: (mode: CvdMode) => void;
   selectNode: (id: string | null, additive?: boolean) => void;
+  setActiveEndpoint: (ep: { connId: string; end: 'source' | 'target' } | null) => void;
+  nudgeSelection: (dx: number, dy: number) => void;
+  copySelected: () => void;
+  pasteClipboard: () => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
   setEnableCache: (enabled: boolean) => void;
   setEnableCulling: (enabled: boolean) => void;
@@ -321,6 +327,8 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     bgEditor: null,
     selectedNodeId: null,
     selectedNodeIds: [],
+    activeEndpoint: null,
+    clipboardNodes: [],
     camera: { x: 64, y: 44, zoom: 1 },
     mode: 'workspace',
     enableCache: true,
@@ -371,16 +379,127 @@ export const useEditorStore = create<EditorStore>((set, get) => {
 
     selectNode: (id, additive = false) => {
       if (!id) {
-        set({ selectedNodeId: null, selectedNodeIds: [] });
+        set({ selectedNodeId: null, selectedNodeIds: [], activeEndpoint: null });
         return;
       }
       if (!additive) {
-        set({ selectedNodeId: id, selectedNodeIds: [id] });
+        const prevEp = get().activeEndpoint;
+        set({
+          selectedNodeId: id,
+          selectedNodeIds: [id],
+          activeEndpoint: prevEp && prevEp.connId === id ? prevEp : null
+        });
         return;
       }
       const prev = get().selectedNodeIds;
       const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      set({ selectedNodeIds: next, selectedNodeId: next[next.length - 1] ?? null });
+      set({ selectedNodeIds: next, selectedNodeId: next[next.length - 1] ?? null, activeEndpoint: null });
+    },
+
+    setActiveEndpoint: (activeEndpoint) => set({ activeEndpoint }),
+
+    nudgeSelection: (dx, dy) => {
+      const { activeEndpoint, selectedNodeIds } = get();
+      if (activeEndpoint) {
+        const next = get().commandManager.execute('Mover ponta da seta', (draft) => {
+          const n = draft.nodes[activeEndpoint.connId];
+          if (!n || n.type !== 'connector' || n.locked) return;
+          const anchor = activeEndpoint.end === 'source' ? n.sourceAnchor : n.targetAnchor;
+          anchor.nodeId = null;
+          anchor.side = 'custom';
+          anchor.x = Math.round((anchor.x + dx) * 10) / 10;
+          anchor.y = Math.round((anchor.y + dy) * 10) / 10;
+          recomputeConnectorBounds(n);
+        });
+        commitDoc(next);
+        return;
+      }
+      if (selectedNodeIds.length === 0) return;
+      const next = get().commandManager.execute('Mover elemento(s)', (draft) => {
+        const moved = new Set<string>();
+        for (const id of selectedNodeIds) {
+          const n = draft.nodes[id];
+          if (!n || n.locked) continue;
+          n.x = Math.round((n.x + dx) * 10) / 10;
+          n.y = Math.round((n.y + dy) * 10) / 10;
+          if (n.type === 'connector') {
+            n.sourceAnchor.nodeId = null;
+            n.sourceAnchor.x += dx;
+            n.sourceAnchor.y += dy;
+            n.targetAnchor.nodeId = null;
+            n.targetAnchor.x += dx;
+            n.targetAnchor.y += dy;
+            n.controlPoints = n.controlPoints.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+          } else if (n.type === 'pathBrush') {
+            n.points = n.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+          }
+          moved.add(id);
+        }
+        syncAnchoredConnectors(draft, moved);
+      });
+      commitDoc(next);
+    },
+
+    copySelected: () => {
+      const { doc, selectedNodeIds } = get();
+      if (selectedNodeIds.length === 0) return;
+      const copied = selectedNodeIds
+        .map((id) => doc.nodes[id])
+        .filter((n): n is SceneNode => Boolean(n))
+        .map((n) => JSON.parse(JSON.stringify(n)) as SceneNode);
+      if (copied.length > 0) {
+        set({
+          clipboardNodes: copied,
+          statusMessage: isEnglishLocale()
+            ? `Copied ${copied.length} element(s). Press Ctrl+V to paste.`
+            : `${copied.length} elemento(s) copiado(s). Pressione Ctrl+V para colar.`
+        });
+      }
+    },
+
+    pasteClipboard: () => {
+      const { clipboardNodes } = get();
+      if (clipboardNodes.length === 0) return;
+      const newIds: string[] = [];
+      const next = get().commandManager.execute('Colar elemento(s)', (draft) => {
+        const uid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        const idMap = new Map<string, string>();
+        clipboardNodes.forEach((orig, idx) => {
+          idMap.set(orig.id, `${orig.type}_${uid}_${idx}`);
+        });
+
+        clipboardNodes.forEach((orig) => {
+          const copy = JSON.parse(JSON.stringify(orig)) as SceneNode;
+          const nid = idMap.get(orig.id)!;
+          copy.id = nid;
+          copy.x = Math.round((copy.x + 24) * 10) / 10;
+          copy.y = Math.round((copy.y + 24) * 10) / 10;
+          if (copy.type === 'connector') {
+            copy.sourceAnchor.x = Math.round((copy.sourceAnchor.x + 24) * 10) / 10;
+            copy.sourceAnchor.y = Math.round((copy.sourceAnchor.y + 24) * 10) / 10;
+            copy.targetAnchor.x = Math.round((copy.targetAnchor.x + 24) * 10) / 10;
+            copy.targetAnchor.y = Math.round((copy.targetAnchor.y + 24) * 10) / 10;
+            copy.sourceAnchor.nodeId = copy.sourceAnchor.nodeId
+              ? idMap.get(copy.sourceAnchor.nodeId) ?? null
+              : null;
+            copy.targetAnchor.nodeId = copy.targetAnchor.nodeId
+              ? idMap.get(copy.targetAnchor.nodeId) ?? null
+              : null;
+            copy.controlPoints = copy.controlPoints.map((p) => ({ x: p.x + 24, y: p.y + 24 }));
+            recomputeConnectorBounds(copy);
+          } else if (copy.type === 'pathBrush') {
+            copy.points = copy.points.map((p) => ({ x: p.x + 24, y: p.y + 24 }));
+          }
+          draft.nodes[nid] = copy;
+          draft.nodeOrder.push(nid);
+          newIds.push(nid);
+        });
+      });
+      commitDoc(next, {
+        selectedNodeId: newIds[newIds.length - 1] ?? null,
+        selectedNodeIds: newIds,
+        activeEndpoint: null
+      });
     },
 
     scheduleAutoSave: () => {

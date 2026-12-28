@@ -127,6 +127,8 @@ export function HybridViewport() {
   const dragTo = useEditorStore((s) => s.dragTo);
   const resizeTo = useEditorStore((s) => s.resizeTo);
   const endDrag = useEditorStore((s) => s.endDrag);
+  const activeEndpoint = useEditorStore((s) => s.activeEndpoint);
+  const setActiveEndpoint = useEditorStore((s) => s.setActiveEndpoint);
   const updateNode = useEditorStore((s) => s.updateNode);
   const showAnnotations = useEditorStore((s) => s.showAnnotations);
   const activeAnnotationId = useEditorStore((s) => s.activeAnnotationId);
@@ -724,14 +726,16 @@ export function HybridViewport() {
     if (selectedNodeIds.length === 1) {
       const sel = doc.nodes[selectedNodeIds[0]!];
       if (sel && sel.type === 'connector' && !sel.locked) {
-        const hitR = 12 / camera.zoom;
+        const hitR = 14 / camera.zoom;
         if (Math.hypot(sel.sourceAnchor.x - worldX, sel.sourceAnchor.y - worldY) <= hitR) {
+          setActiveEndpoint({ connId: sel.id, end: 'source' });
           commandManager.beginTransaction('Mover origem da seta');
           setDraggingEndpoint({ connId: sel.id, end: 'source' });
           interactionRef.current = { kind: 'drag-endpoint', connId: sel.id, end: 'source' };
           return;
         }
         if (Math.hypot(sel.targetAnchor.x - worldX, sel.targetAnchor.y - worldY) <= hitR) {
+          setActiveEndpoint({ connId: sel.id, end: 'target' });
           commandManager.beginTransaction('Mover destino da seta');
           setDraggingEndpoint({ connId: sel.id, end: 'target' });
           interactionRef.current = { kind: 'drag-endpoint', connId: sel.id, end: 'target' };
@@ -784,7 +788,7 @@ export function HybridViewport() {
     if (act.kind === 'drag-endpoint' && rect) {
       const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
       const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
-      const port = findNearestAnchorPort(wx, wy, doc, new Set([act.connId]), 22 / camera.zoom);
+      const port = findNearestAnchorPort(wx, wy, doc, new Set([act.connId]), 15 / camera.zoom);
       setHoveredPort(port);
       const anchor: ConnectorAnchor = port
         ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
@@ -1061,10 +1065,31 @@ export function HybridViewport() {
                 {(['source', 'target'] as const).map((end) => {
                   const anchor = end === 'source' ? n.sourceAnchor : n.targetAnchor;
                   const anchored = Boolean(anchor.nodeId);
-                  const r = 6 / camera.zoom;
+                  const isActiveEp = activeEndpoint?.connId === n.id && activeEndpoint?.end === end;
+                  const r = (isActiveEp ? 8 : 7) / camera.zoom;
                   return (
                     <div
                       key={end}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        attachConnectorEndpoint(n.id, end, {
+                          nodeId: null,
+                          side: 'custom',
+                          relX: 0.5,
+                          relY: 0.5,
+                          x: anchor.x + (end === 'source' ? -12 : 12),
+                          y: anchor.y
+                        });
+                      }}
+                      title={
+                        anchored
+                          ? en
+                            ? 'Drag to detach · Double-click to unplug · Arrow keys nudge'
+                            : 'Arraste para desplugar · Duplo clique desancora · Setas do teclado movem'
+                          : en
+                          ? 'Drag onto element dot · Arrow keys nudge'
+                          : 'Arraste sobre um ponto · Setas do teclado movem'
+                      }
                       style={{
                         position: 'absolute',
                         left: anchor.x - r,
@@ -1073,8 +1098,20 @@ export function HybridViewport() {
                         height: r * 2,
                         borderRadius: '9999px',
                         background: anchored ? '#f59e0b' : '#ffffff',
-                        border: `${2 / camera.zoom}px solid ${anchored ? '#b45309' : '#0b6e66'}`,
-                        boxShadow: `0 0 0 ${1.5 / camera.zoom}px rgba(255,255,255,0.9)`
+                        border: `${2.2 / camera.zoom}px solid ${anchored ? '#b45309' : '#0b6e66'}`,
+                        boxShadow: isActiveEp
+                          ? `0 0 0 ${3.5 / camera.zoom}px rgba(14,165,233,0.45)`
+                          : `0 0 0 ${1.5 / camera.zoom}px rgba(255,255,255,0.9)`,
+                        pointerEvents: 'auto',
+                        cursor: 'grab'
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        setActiveEndpoint({ connId: n.id, end });
+                        commandManager.beginTransaction(end === 'source' ? 'Mover origem da seta' : 'Mover destino da seta');
+                        setDraggingEndpoint({ connId: n.id, end });
+                        interactionRef.current = { kind: 'drag-endpoint', connId: n.id, end };
+                        containerRef.current?.setPointerCapture(e.pointerId);
                       }}
                     />
                   );

@@ -8,21 +8,25 @@ import type { Point2D } from './geometry.js';
 
 export type AnchorSide = ConnectorAnchor['side'];
 
-const CARDINAL_SIDES: ReadonlyArray<'top' | 'right' | 'bottom' | 'left'> = [
-  'top',
-  'right',
-  'bottom',
-  'left'
-];
-
 export interface AnchorPort {
   nodeId: string;
-  side: 'top' | 'right' | 'bottom' | 'left';
+  side: AnchorSide;
   relX: number;
   relY: number;
   x: number;
   y: number;
 }
+
+const EIGHT_PORTS: ReadonlyArray<{ side: AnchorSide; relX: number; relY: number }> = [
+  { side: 'top', relX: 0.5, relY: 0 },
+  { side: 'right', relX: 1, relY: 0.5 },
+  { side: 'bottom', relX: 0.5, relY: 1 },
+  { side: 'left', relX: 0, relY: 0.5 },
+  { side: 'custom', relX: 0, relY: 0 },
+  { side: 'custom', relX: 1, relY: 0 },
+  { side: 'custom', relX: 1, relY: 1 },
+  { side: 'custom', relX: 0, relY: 1 }
+];
 
 function sideToRelative(side: AnchorSide, relX = 0.5, relY = 0.5): { rx: number; ry: number } {
   switch (side) {
@@ -71,18 +75,17 @@ export function getNodeAnchorPoint(
 }
 
 /**
- * Returns the 4 cardinal magnetic attachment ports for a connectable node.
+ * Returns 8 magnetic attachment ports (4 cardinal midpoints + 4 corners) for a connectable node.
  */
 export function getNodePorts(node: SceneNode): AnchorPort[] {
   if (node.type === 'connector' || !node.visible) return [];
-  return CARDINAL_SIDES.map((side) => {
-    const { rx, ry } = sideToRelative(side);
-    const pt = getNodeAnchorPoint(node, side, rx, ry);
+  return EIGHT_PORTS.map(({ side, relX, relY }) => {
+    const pt = getNodeAnchorPoint(node, side, relX, relY);
     return {
       nodeId: node.id,
       side,
-      relX: rx,
-      relY: ry,
+      relX,
+      relY,
       x: Math.round(pt.x * 10) / 10,
       y: Math.round(pt.y * 10) / 10
     };
