@@ -1,6 +1,12 @@
-# SciRender — Estúdio de Ilustração Científica (Local-First)
+<p align="center">
+  <img src="docs/scirender-logo.svg" alt="SciRender Logo" width="96" height="96" />
+</p>
 
-Plataforma web **100% local e gratuita** de ilustração científica (sem login obrigatório e sem servidor pago), voltada para pesquisadores, estudantes e profissionais de ciências criarem figuras com qualidade editorial direto no navegador.
+<h1 align="center">SciRender — Estúdio de Ilustração Científica (Local-First)</h1>
+
+<p align="center">
+  Plataforma web <strong>100% local e gratuita</strong> de ilustração científica (sem login obrigatório e sem servidor pago), voltada para pesquisadores, estudantes e profissionais de ciências criarem figuras com qualidade editorial direto no navegador.
+</p>
 
 ## Principais Recursos
 
