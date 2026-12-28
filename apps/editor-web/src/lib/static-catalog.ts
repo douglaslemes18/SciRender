@@ -17,10 +17,12 @@ type CompactCatalogTuple = [
 
 interface IndexedStaticItem {
   tuple: CompactCatalogTuple;
+  titleEnFold: string;
+  titlePtFold: string;
   titleFold: string;
   tagsFold: string;
-  searchFold: string;
   catFold: string;
+  searchFold: string;
 }
 
 let cachedSources: SourceStatus[] | null = null;
@@ -34,9 +36,96 @@ function fold(s: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-const CORS_FRIENDLY_HOSTS = new Set([
-  'raw.githubusercontent.com'
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const STOP_WORDS = new Set([
+  'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'para', 'com', 'por',
+  'the', 'of', 'and', 'for', 'in', 'to', 'with', 'on', 'a', 'an'
 ]);
+
+/**
+ * Bidirectional scientific synonym groups so searching or filtering in PT or EN
+ * automatically discovers matching items across ALL 12 sources regardless of how
+ * each upstream repository categorized or named them.
+ */
+const SCIENTIFIC_SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
+  ['hplc', 'uhplc', 'cromatografia', 'chromatograph', 'chromatography', 'agilent', 'coluna', 'column'],
+  ['gc', 'gas chromatograph', 'cromatografia gasosa', 'capillary'],
+  ['espectrometro', 'spectrometer', 'spectrophotometer', 'mass spec', 'ms', 'uv-vis', 'uv'],
+  ['pcr', 'qpcr', 'rt-pcr', 'thermocycler', 'termociclador'],
+  ['dna', 'rna', 'mrna', 'plasmid', 'plasmideo', 'helix', 'helice', 'gene', 'nucleic'],
+  ['celula', 'cell', 'organela', 'organelle', 'cytoplasm', 'nucleus', 'nucleo'],
+  ['mitocondria', 'mitochondria', 'mitochondrion'],
+  ['membrana', 'membrane', 'bilayer', 'bicamada', 'phospholipid', 'fosfolipidio'],
+  ['proteina', 'protein', 'enzyme', 'enzima', 'receptor', 'antibody', 'anticorpo', 'igG'],
+  ['virus', 'viral', 'bacteria', 'bacterium', 'pathogen', 'microbe', 'microbio'],
+  ['neuronio', 'neuron', 'brain', 'cerebro', 'axon', 'synapse', 'sinapse', 'neural'],
+  ['coracao', 'heart', 'cardiac', 'cardio', 'vascular', 'vessel', 'vaso'],
+  ['pulmao', 'lung', 'pulmonary', 'airway', 'alvei', 'bronch', 'respiratory', 'respiratorio'],
+  ['figado', 'liver', 'hepatic', 'hepato'],
+  ['rim', 'kidney', 'renal', 'nephron'],
+  ['sangue', 'blood', 'erythrocyte', 'hemacia', 'platelet', 'leukocyte', 'neutrophil'],
+  ['camundongo', 'mouse', 'mice', 'rato', 'rat', 'rodent'],
+  ['seringa', 'syringe', 'needle', 'agulha'],
+  ['bequer', 'beaker', 'flask', 'erlenmeyer', 'balao', 'funil', 'funnel', 'burette', 'bureta', 'pipette', 'pipeta'],
+  ['microscopio', 'microscope', 'centrifuga', 'centrifuge', 'vortex', 'incubator', 'incubadora'],
+  ['reprodutivo', 'reproductive', 'ovary', 'ovario', 'uterus', 'utero', 'testis', 'testiculo', 'sperm', 'embryo', 'embriao'],
+  ['eletrodo', 'electrode', 'voltammetry', 'voltametria', 'sensor', 'biosensor'],
+  ['farmaco', 'drug', 'medicine', 'compound', 'composto', 'molecule', 'molecula', 'chemical', 'quimica']
+];
+
+const SYNONYM_MAP = new Map<string, readonly string[]>();
+for (const group of SCIENTIFIC_SYNONYM_GROUPS) {
+  for (const term of group) {
+    const key = fold(term);
+    if (!SYNONYM_MAP.has(key)) {
+      SYNONYM_MAP.set(key, group.map(fold));
+    }
+  }
+}
+
+function expandTokenWithSynonyms(token: string): string[] {
+  const f = fold(token);
+  const syn = SYNONYM_MAP.get(f);
+  if (!syn) return [f];
+  return syn.includes(f) ? [...syn] : [f, ...syn];
+}
+
+function extractCategoryKeywords(catRaw: string): string[] {
+  const f = fold(catRaw);
+  const tokens = f
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !STOP_WORDS.has(t));
+  const expanded = new Set<string>(tokens);
+  for (const tok of tokens) {
+    const syns = SYNONYM_MAP.get(tok);
+    if (syns) {
+      for (const s of syns) expanded.add(s);
+    }
+  }
+  return [...expanded];
+}
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 3) return 99;
+  const prev = Array.from({ length: n + 1 }, (_, i) => i);
+  const curr = new Array<number>(n + 1);
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1]! + 1, prev[j]! + 1, prev[j - 1]! + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j]!;
+  }
+  return prev[n]!;
+}
+
+const CORS_FRIENDLY_HOSTS = new Set(['raw.githubusercontent.com']);
 
 function resolveStaticSvgUrl(remoteSvgUrl: string): string {
   if (!remoteSvgUrl) return '';
@@ -70,11 +159,15 @@ async function ensureStaticItems(): Promise<IndexedStaticItem[]> {
       })
       .then((data) => {
         const indexed: IndexedStaticItem[] = (data.items ?? []).map((tuple) => {
-          const titleFold = fold(`${tuple[1]} ${tuple[2]}`);
+          const titleEnFold = fold(tuple[1]);
+          const titlePtFold = fold(tuple[2]);
+          const titleFold = `${titleEnFold} ${titlePtFold}`;
           const tagsFold = fold(tuple[8]);
           const catFold = fold(tuple[7]);
           return {
             tuple,
+            titleEnFold,
+            titlePtFold,
             titleFold,
             tagsFold,
             catFold,
@@ -115,6 +208,18 @@ function tupleToCatalogItem(t: CompactCatalogTuple): CatalogItem {
   };
 }
 
+function scoreTokenMatch(entry: IndexedStaticItem, tok: string): number {
+  if (!tok) return 0;
+  if (entry.titleEnFold === tok || entry.titlePtFold === tok) return 120;
+  if (entry.titleEnFold.startsWith(tok) || entry.titlePtFold.startsWith(tok)) return 75;
+  const wordRe = new RegExp(`\\b${escapeRe(tok)}\\b`);
+  if (wordRe.test(entry.titleFold)) return 55;
+  if (entry.titleFold.includes(tok)) return 32;
+  if (entry.tagsFold.includes(tok)) return 10;
+  if (entry.catFold.includes(tok)) return 4;
+  return 0;
+}
+
 export async function searchStaticCatalog(params: {
   q?: string;
   source?: string;
@@ -138,15 +243,18 @@ export async function searchStaticCatalog(params: {
   } = params;
 
   const excludedSet = new Set(excludeSources);
+  const licFold = license && license !== 'all' ? license.toLowerCase() : '';
+
   const catOptions =
     category && category !== 'all'
       ? category
           .split('|')
-          .map((c) => fold(c.trim()))
+          .map((c) => c.trim())
           .filter(Boolean)
+          .map((raw) => ({ rawFold: fold(raw), keywords: extractCategoryKeywords(raw) }))
       : [];
 
-  const orTerms = q.trim()
+  const orGroups = q.trim()
     ? q
         .split(/\s*\|\s*|\s+OR\s+/i)
         .map((grp) =>
@@ -157,9 +265,8 @@ export async function searchStaticCatalog(params: {
         .filter((arr) => arr.length > 0)
     : [];
 
-  const licFold = license && license !== 'all' ? license.toLowerCase() : '';
-
   const matched: Array<{ tuple: CompactCatalogTuple; score: number }> = [];
+
   for (let i = 0; i < all.length; i++) {
     const entry = all[i]!;
     const t = entry.tuple;
@@ -168,52 +275,86 @@ export async function searchStaticCatalog(params: {
     if (excludeShareAlike && t[6] === 1) continue;
     if (licFold && !t[5].toLowerCase().includes(licFold)) continue;
 
+    // Smart cross-source category matching: matches upstream categoryPath
+    // OR title/tags containing the category's bilingual scientific keywords.
+    let catScore = 0;
     if (catOptions.length > 0) {
-      let catHit = false;
-      for (const c of catOptions) {
-        if (entry.catFold.includes(c)) {
-          catHit = true;
-          break;
-        }
-      }
-      if (!catHit) continue;
-    }
-
-    let score = 0;
-    if (orTerms.length > 0) {
-      let qHit = false;
-      for (const andTokens of orTerms) {
-        if (andTokens.every((tok) => entry.searchFold.includes(tok))) {
-          qHit = true;
-          const tEn = fold(t[1]);
-          const tPt = fold(t[2]);
-          let groupScore = 0;
-          for (const tok of andTokens) {
-            if (tEn === tok || tPt === tok) groupScore += 120;
-            else if (tEn.startsWith(tok) || tPt.startsWith(tok)) groupScore += 70;
-            else if (
-              new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(entry.titleFold)
-            ) {
-              groupScore += 50;
-            } else if (entry.titleFold.includes(tok)) {
-              groupScore += 30;
-            } else if (entry.tagsFold.includes(tok)) {
-              groupScore += 8;
-            } else {
-              groupScore += 2;
+      let bestCat = 0;
+      for (const opt of catOptions) {
+        if (entry.catFold.includes(opt.rawFold)) {
+          bestCat = Math.max(bestCat, 30);
+        } else {
+          for (const kw of opt.keywords) {
+            if (kw.length >= 3 && (entry.titleFold.includes(kw) || entry.tagsFold.includes(kw))) {
+              bestCat = Math.max(bestCat, entry.titleFold.includes(kw) ? 24 : 8);
+              break;
             }
           }
-          if (groupScore > score) score = groupScore;
         }
       }
-      if (!qHit) continue;
-      score -= Math.min(20, t[1].length * 0.08);
+      if (bestCat === 0) continue;
+      catScore = bestCat;
     }
 
-    matched.push({ tuple: t, score });
+    // Smart bilingual query matching with synonym expansion & relevance scoring
+    let qScore = 0;
+    if (orGroups.length > 0) {
+      let bestGroup = 0;
+      for (const andTokens of orGroups) {
+        let groupHit = true;
+        let groupScore = 0;
+        for (const tok of andTokens) {
+          const candidates = expandTokenWithSynonyms(tok);
+          let bestTokScore = 0;
+          for (const cand of candidates) {
+            const s = scoreTokenMatch(entry, cand);
+            // Slight preference for the exact term the user typed over synonyms
+            const weighted = cand === tok ? s : s * 0.8;
+            if (weighted > bestTokScore) bestTokScore = weighted;
+          }
+          if (bestTokScore === 0) {
+            groupHit = false;
+            break;
+          }
+          groupScore += bestTokScore;
+        }
+        if (groupHit && groupScore > bestGroup) {
+          bestGroup = groupScore;
+        }
+      }
+      if (bestGroup === 0) continue;
+      qScore = bestGroup;
+    }
+
+    const totalScore =
+      qScore + catScore - (orGroups.length > 0 || catOptions.length > 0 ? Math.min(18, t[1].length * 0.06) : 0);
+    matched.push({ tuple: t, score: totalScore });
   }
 
-  if (orTerms.length > 0) {
+  // Automatic fuzzy typo-tolerant fallback if user typed a single/short query with 0 exact hits
+  if (matched.length === 0 && orGroups.length === 1 && orGroups[0]!.length === 1) {
+    const queryTok = orGroups[0]![0]!;
+    if (queryTok.length >= 4) {
+      for (let i = 0; i < all.length; i++) {
+        const entry = all[i]!;
+        const t = entry.tuple;
+        if (source && source !== 'all' && t[3] !== source) continue;
+        if (excludedSet.size > 0 && excludedSet.has(t[3])) continue;
+        if (excludeShareAlike && t[6] === 1) continue;
+        const words = entry.titleFold.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+        let bestDist = 3;
+        for (const w of words) {
+          const d = levenshtein(queryTok, w);
+          if (d < bestDist) bestDist = d;
+        }
+        if (bestDist <= 2) {
+          matched.push({ tuple: t, score: (3 - bestDist) * 20 - t[1].length * 0.05 });
+        }
+      }
+    }
+  }
+
+  if (orGroups.length > 0 || catOptions.length > 0) {
     matched.sort((a, b) => b.score - a.score || a.tuple[1].localeCompare(b.tuple[1]));
   }
 
