@@ -190,6 +190,15 @@ export function HybridViewport() {
     matchedH: Array<{ x: number; y: number; h: number }>;
     matchedW: Array<{ x: number; y: number; w: number }>;
   } | null>(null);
+  const [endpointHud, setEndpointHud] = useState<{
+    x: number;
+    y: number;
+    lengthMm: number;
+    angleDeg: number;
+    guideX: number | null;
+    guideY: number | null;
+    matchedLen: boolean;
+  } | null>(null);
 
   const interactionRef = useRef<
     | { kind: 'pan'; startClientX: number; startClientY: number; startCamX: number; startCamY: number }
@@ -820,10 +829,92 @@ export function HybridViewport() {
       return;
     }
     if (act.kind === 'drag-endpoint' && rect) {
-      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
-      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
-      const port = findNearestAnchorPort(wx, wy, doc, new Set([act.connId]), 15 / camera.zoom);
+      let wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      let wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      const conn = doc.nodes[act.connId] as ConnectorNode | undefined;
+      const otherAnchor = conn ? (act.end === 'source' ? conn.targetAnchor : conn.sourceAnchor) : null;
+
+      // Priority 1: Magnetic port snap (unless Alt is held)
+      const port = !e.altKey
+        ? findNearestAnchorPort(wx, wy, doc, new Set([act.connId]), 15 / camera.zoom)
+        : null;
       setHoveredPort(port);
+
+      let guideX: number | null = null;
+      let guideY: number | null = null;
+      let matchedLen = false;
+
+      if (port) {
+        wx = port.x;
+        wy = port.y;
+      } else if (snapEnabled && !e.altKey && otherAnchor) {
+        const tol = 6 / camera.zoom;
+        // Snap perfectly horizontal/vertical with the arrow's own opposite endpoint
+        if (Math.abs(wx - otherAnchor.x) <= tol) {
+          wx = otherAnchor.x;
+          guideX = otherAnchor.x;
+        }
+        if (Math.abs(wy - otherAnchor.y) <= tol) {
+          wy = otherAnchor.y;
+          guideY = otherAnchor.y;
+        }
+        // Also snap to edges/centers of other elements and other connector endpoints
+        for (const oid of doc.nodeOrder) {
+          if (oid === act.connId) continue;
+          const o = doc.nodes[oid];
+          if (!o || !o.visible) continue;
+          if (o.type === 'connector') {
+            if (guideX === null && Math.abs(wx - o.sourceAnchor.x) <= tol) {
+              wx = o.sourceAnchor.x;
+              guideX = o.sourceAnchor.x;
+            }
+            if (guideX === null && Math.abs(wx - o.targetAnchor.x) <= tol) {
+              wx = o.targetAnchor.x;
+              guideX = o.targetAnchor.x;
+            }
+            if (guideY === null && Math.abs(wy - o.sourceAnchor.y) <= tol) {
+              wy = o.sourceAnchor.y;
+              guideY = o.sourceAnchor.y;
+            }
+            if (guideY === null && Math.abs(wy - o.targetAnchor.y) <= tol) {
+              wy = o.targetAnchor.y;
+              guideY = o.targetAnchor.y;
+            }
+            // Match arrow length with another connector (visual indicator)
+            const curLen = Math.hypot(wx - otherAnchor.x, wy - otherAnchor.y);
+            const oLen = Math.hypot(o.targetAnchor.x - o.sourceAnchor.x, o.targetAnchor.y - o.sourceAnchor.y);
+            if (Math.abs(curLen - oLen) <= tol) {
+              matchedLen = true;
+            }
+          } else {
+            const xs = [o.x, o.x + o.width / 2, o.x + o.width];
+            const ys = [o.y, o.y + o.height / 2, o.y + o.height];
+            if (guideX === null) {
+              const hitX = xs.find((v) => Math.abs(wx - v) <= tol);
+              if (hitX !== undefined) {
+                wx = hitX;
+                guideX = hitX;
+              }
+            }
+            if (guideY === null) {
+              const hitY = ys.find((v) => Math.abs(wy - v) <= tol);
+              if (hitY !== undefined) {
+                wy = hitY;
+                guideY = hitY;
+              }
+            }
+          }
+        }
+      }
+
+      if (otherAnchor) {
+        const dxL = wx - otherAnchor.x;
+        const dyL = wy - otherAnchor.y;
+        const lengthMm = fromCssPx(Math.hypot(dxL, dyL), 'mm');
+        const angleDeg = Math.round(((Math.atan2(dyL, dxL) * 180) / Math.PI + 360) % 360);
+        setEndpointHud({ x: wx, y: wy, lengthMm, angleDeg, guideX, guideY, matchedLen });
+      }
+
       const anchor: ConnectorAnchor = port
         ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
         : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(wx * 10) / 10, y: Math.round(wy * 10) / 10 };
@@ -883,7 +974,7 @@ export function HybridViewport() {
         const others = doc.nodeOrder
           .filter((id) => id !== act.nodeId)
           .map((id) => doc.nodes[id])
-          .filter((n): n is SceneNode => Boolean(n && n.visible && n.type !== 'connector'));
+          .filter((n): n is SceneNode => Boolean(n && n.visible));
 
         if (!e.shiftKey) {
           let bestHDiff = tol;
@@ -943,7 +1034,7 @@ export function HybridViewport() {
         const targets = doc.nodeOrder
           .filter((id) => id !== act.nodeId)
           .map((id) => doc.nodes[id])
-          .filter((n): n is SceneNode => Boolean(n && n.visible && n.type !== 'connector'))
+          .filter((n): n is SceneNode => Boolean(n && n.visible))
           .map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
         const snap = computeSmartSnap({ x: nextX, y: nextY, width: moving.width, height: moving.height }, targets, boardW, boardH, 6 / camera.zoom);
         nextX += snap.dx;
@@ -961,9 +1052,12 @@ export function HybridViewport() {
     if (!act) return;
     if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') {
       setResizeHud(null);
+      setEndpointHud(null);
       endDrag();
     }
     if (act.kind === 'drag-endpoint') {
+      setEndpointHud(null);
+      setResizeHud(null);
       endDrag();
       setDraggingEndpoint(null);
       setHoveredPort(null);
@@ -1070,6 +1164,13 @@ export function HybridViewport() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        setResizeHud(null);
+        setEndpointHud(null);
+        setHoveredPort(null);
+        setSnapGuides([]);
+        interactionRef.current = null;
+      }}
       onDoubleClick={onDoubleClick}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('application/x-scirender-icon')) {
@@ -1310,6 +1411,60 @@ export function HybridViewport() {
               );
             });
           })}
+
+        {/* Arrow endpoint alignment guides & live length/angle pill */}
+        {endpointHud && (
+          <div>
+            {endpointHud.guideX !== null && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: endpointHud.guideX,
+                  top: -2000,
+                  width: 1.2 / camera.zoom,
+                  height: 4000,
+                  background: '#e11d48',
+                  opacity: 0.85
+                }}
+              />
+            )}
+            {endpointHud.guideY !== null && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: endpointHud.guideY,
+                  left: -2000,
+                  height: 1.2 / camera.zoom,
+                  width: 4000,
+                  background: '#e11d48',
+                  opacity: 0.85
+                }}
+              />
+            )}
+            <div
+              style={{
+                position: 'absolute',
+                left: endpointHud.x,
+                top: endpointHud.y + 14 / camera.zoom,
+                transform: 'translateX(-50%)',
+                background:
+                  endpointHud.guideX !== null || endpointHud.guideY !== null || endpointHud.matchedLen
+                    ? '#e11d48'
+                    : '#0f172a',
+                color: '#ffffff',
+                fontSize: 10 / camera.zoom,
+                fontWeight: 600,
+                padding: `${2 / camera.zoom}px ${7 / camera.zoom}px`,
+                borderRadius: 999 / camera.zoom,
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 6px rgba(15,23,42,0.2)'
+              }}
+            >
+              {`${endpointHud.lengthMm.toFixed(1)} mm · ${endpointHud.angleDeg}°`}
+              {endpointHud.matchedLen ? (en ? ' · =Len' : ' · =Comp.') : ''}
+            </div>
+          </div>
+        )}
 
         {/* Canva-style matching height/width bracket guides & live size badge */}
         {resizeHud && (
