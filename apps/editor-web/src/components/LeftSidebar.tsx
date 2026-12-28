@@ -1507,9 +1507,14 @@ export function LeftSidebar() {
               <button
                 key={item.id}
                 type="button"
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('application/x-scirender-icon', JSON.stringify(item));
+                  e.dataTransfer.effectAllowed = 'copy';
+                }}
                 onClick={() => void addIconToCanvas(item)}
                 title={`${item.titlePt}\n${item.source} · ${item.author} · ${item.license}`}
-                className="sf-focus group relative flex flex-col rounded-xl border border-slate-200/90 bg-white p-2 text-left transition-[color,border-color,box-shadow] hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)]"
+                className="sf-focus group relative flex cursor-grab flex-col rounded-xl border border-slate-200/90 bg-white p-2 text-left transition-[color,border-color,box-shadow] hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)] active:cursor-grabbing"
               >
                 <div className="relative flex h-[72px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
                   <img

@@ -139,6 +139,7 @@ export function HybridViewport() {
   const bumpBitmapVersion = useEditorStore((s) => s.bumpBitmapVersion);
   const addText = useEditorStore((s) => s.addText);
   const addShape = useEditorStore((s) => s.addShape);
+  const addIconToCanvas = useEditorStore((s) => s.addIconToCanvas);
   const createConnectorBetween = useEditorStore((s) => s.createConnectorBetween);
   const attachConnectorEndpoint = useEditorStore((s) => s.attachConnectorEndpoint);
   const addPathBrush = useEditorStore((s) => s.addPathBrush);
@@ -977,6 +978,28 @@ export function HybridViewport() {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onDoubleClick={onDoubleClick}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('application/x-scirender-icon')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        const raw = e.dataTransfer.getData('application/x-scirender-icon');
+        if (!raw) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+        const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+        try {
+          const item = JSON.parse(raw);
+          void addIconToCanvas(item, wx, wy);
+        } catch {
+          // Ignore invalid drop payload
+        }
+      }}
     >
       {/* Hidden SVG filter definition for zero-latency CVD colorblind simulation */}
       {activeCvdSpec?.matrix && (

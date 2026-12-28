@@ -231,7 +231,7 @@ interface EditorStore {
   }) => Promise<void>;
   loadingMoreCatalog: boolean;
   fetchNormalizedSvg: (asset: CatalogItem) => Promise<string>;
-  addIconToCanvas: (asset: CatalogItem) => Promise<void>;
+  addIconToCanvas: (asset: CatalogItem, dropX?: number, dropY?: number) => Promise<void>;
   addUserUpload: (upload: ProcessedUserUpload, opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean }) => void;
   insertSavedUserUpload: (record: SavedUserUploadRecord) => void;
   deleteSavedUserUpload: (assetId: string) => Promise<void>;
@@ -659,7 +659,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       return sanitized;
     },
 
-    addIconToCanvas: async (asset) => {
+    addIconToCanvas: async (asset, dropX, dropY) => {
       try {
         set({ statusMessage: `Inserindo “${asset.titlePt}”…` });
         await get().fetchNormalizedSvg(asset);
@@ -674,8 +674,10 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         const w = aspect >= 1 ? size : Math.round(size * aspect);
         const h = aspect >= 1 ? Math.round(size / aspect) : size;
         const offset = (doc.nodeOrder.length % 5) * 14;
-        const cx = firstPanel ? firstPanel.x + firstPanel.width / 2 : boardW / 2;
-        const cy = firstPanel ? firstPanel.y + firstPanel.height / 2 : boardH / 2;
+        const cx = dropX ?? (firstPanel ? firstPanel.x + firstPanel.width / 2 : boardW / 2);
+        const cy = dropY ?? (firstPanel ? firstPanel.y + firstPanel.height / 2 : boardH / 2);
+        const x = dropX !== undefined ? Math.round(cx - w / 2) : Math.round(cx - w / 2 + offset - 20);
+        const y = dropY !== undefined ? Math.round(cy - h / 2) : Math.round(cy - h / 2 + offset - 20);
 
         const node: IconNode = {
           id,
@@ -683,8 +685,8 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           type: 'icon',
           assetId: asset.id,
           parentId: null,
-          x: Math.round(cx - w / 2 + offset - 20),
-          y: Math.round(cy - h / 2 + offset - 20),
+          x,
+          y,
           width: w,
           height: h,
           rotation: 0,
