@@ -214,8 +214,7 @@ export function App({ onBackToLanding }: AppProps) {
     void hydrateWorkspace().then(() => {
       try {
         const skip = localStorage.getItem(SKIP_WELCOME_KEY) === '1';
-        const state = useEditorStore.getState();
-        if (!skip && state.doc.nodeOrder.length === 0) {
+        if (!skip) {
           setNewFigureIsWelcome(true);
           setNewFigureOpen(true);
         }

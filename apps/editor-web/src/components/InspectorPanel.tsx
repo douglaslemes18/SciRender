@@ -61,6 +61,7 @@ import {
   type CustomFontRecord
 } from '../lib/fonts.js';
 import { useI18n } from '../lib/i18n.js';
+import { SKIP_WELCOME_KEY } from './NewFigureModal.js';
 import { useEditorStore } from '../store/editor-store.js';
 
 export function InspectorPanel() {
@@ -101,6 +102,13 @@ export function InspectorPanel() {
   const [showSymbols, setShowSymbols] = useState(false);
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [fontMsg, setFontMsg] = useState<string | null>(null);
+  const [showWelcomeOnStart, setShowWelcomeOnStart] = useState(() => {
+    try {
+      return localStorage.getItem(SKIP_WELCOME_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const fontInputRef = useRef<HTMLInputElement | null>(null);
   const bumpBitmapVersion = useEditorStore((s) => s.bumpBitmapVersion);
 
@@ -322,6 +330,24 @@ export function InspectorPanel() {
                 <label className="flex cursor-pointer items-center justify-between text-slate-700">
                   <span>{t('inspector.snapping')}</span>
                   <input type="checkbox" checked={snapEnabled} onChange={(e) => setSnapEnabled(e.target.checked)} className="accent-teal-700" />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between text-slate-700">
+                  <span>{en ? 'Startup menu on open' : 'Menu inicial ao abrir'}</span>
+                  <input
+                    type="checkbox"
+                    checked={showWelcomeOnStart}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setShowWelcomeOnStart(next);
+                      try {
+                        if (next) localStorage.removeItem(SKIP_WELCOME_KEY);
+                        else localStorage.setItem(SKIP_WELCOME_KEY, '1');
+                      } catch {
+                        // Ignore storage errors
+                      }
+                    }}
+                    className="accent-teal-700"
+                  />
                 </label>
               </div>
 

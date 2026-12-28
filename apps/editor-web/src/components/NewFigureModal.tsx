@@ -41,6 +41,8 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
   const en = locale === 'en';
 
   const loadScifigDocument = useEditorStore((s) => s.loadScifigDocument);
+  const currentNodeCount = useEditorStore((s) => s.doc.nodeOrder.length);
+  const currentDocTitle = useEditorStore((s) => s.doc.document.title);
   const setStatus = useEditorStore((s) => s.setStatus);
 
   const [tab, setTab] = useState<'blank' | 'templates'>('blank');
@@ -330,14 +332,26 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
           )}
 
           {tab === 'blank' && (
-            <button
-              type="button"
-              onClick={handleCreateBlank}
-              className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#085952]"
-            >
-              <span>{en ? 'Create figure' : 'Criar figura'}</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-2">
+              {isWelcome && currentNodeCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title={currentDocTitle}
+                  className="sf-focus rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:border-teal-400 hover:text-teal-800"
+                >
+                  {en ? `Continue (${currentNodeCount})` : `Continuar atual (${currentNodeCount})`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCreateBlank}
+                className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#085952]"
+              >
+                <span>{en ? 'Create figure' : 'Criar figura'}</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           )}
         </div>
       </div>
