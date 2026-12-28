@@ -1319,8 +1319,27 @@ export function HybridViewport() {
           const n = doc.nodes[id];
           if (!n) return null;
           if (n.type === 'connector') {
+            const pad = 6 / camera.zoom;
+            const bx = Math.min(n.sourceAnchor.x, n.targetAnchor.x) - pad;
+            const by = Math.min(n.sourceAnchor.y, n.targetAnchor.y) - pad;
+            const bw = Math.max(12 / camera.zoom, Math.abs(n.targetAnchor.x - n.sourceAnchor.x) + pad * 2);
+            const bh = Math.max(12 / camera.zoom, Math.abs(n.targetAnchor.y - n.sourceAnchor.y) + pad * 2);
             return (
               <div key={id}>
+                {/* Dashed orientation frame always shown on selected arrows (anchored or free) */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: bx,
+                    top: by,
+                    width: bw,
+                    height: bh,
+                    border: `${1.3 / camera.zoom}px dashed #0b6e66`,
+                    borderRadius: 4 / camera.zoom,
+                    background: 'rgba(11, 110, 102, 0.04)',
+                    pointerEvents: 'none'
+                  }}
+                />
                 {(['source', 'target'] as const).map((end) => {
                   const anchor = end === 'source' ? n.sourceAnchor : n.targetAnchor;
                   const anchored = Boolean(anchor.nodeId);
