@@ -840,26 +840,66 @@ export function InspectorPanel() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-600">{en ? 'Font (pt)' : 'Fonte (pt)'}</span>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={2}
-                        max={96}
-                        step={0.5}
-                        value={(selectedNode as TextNode).fontSizePt}
-                        onChange={(e) => updateTextFontSizePt(selectedNode.id, parseFloat(e.target.value) || 8)}
-                        className="sf-focus w-16 rounded border border-slate-300 px-1.5 py-0.5 text-right tabular-nums"
-                      />
-                      <input
-                        type="color"
-                        aria-label={en ? 'Text color' : 'Cor do texto'}
-                        value={(selectedNode as TextNode).fill}
-                        onChange={(e) => updateNode(selectedNode.id, (n) => { if (n.type === 'text') n.fill = e.target.value; }, 'Cor do texto')}
-                        className="h-6 w-7 cursor-pointer rounded border border-slate-200"
-                      />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-slate-600">{en ? 'Size (pt)' : 'Tamanho (pt)'}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTextFontSizePt(
+                              selectedNode.id,
+                              (selectedNode as TextNode).fontSizePt - ((selectedNode as TextNode).fontSizePt <= 8 ? 0.5 : 1)
+                            )
+                          }
+                          aria-label={en ? 'Decrease font size' : 'Diminuir tamanho da letra'}
+                          title={en ? 'Decrease font size' : 'Diminuir letra'}
+                          className="sf-focus flex h-6 w-7 items-center justify-center rounded border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+                        >
+                          A−
+                        </button>
+                        <input
+                          type="number"
+                          min={2}
+                          max={96}
+                          step={0.5}
+                          value={(selectedNode as TextNode).fontSizePt}
+                          onChange={(e) => updateTextFontSizePt(selectedNode.id, parseFloat(e.target.value) || 8)}
+                          className="sf-focus h-6 w-14 rounded border border-slate-300 px-1 text-center text-[11px] font-semibold tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTextFontSizePt(
+                              selectedNode.id,
+                              (selectedNode as TextNode).fontSizePt + ((selectedNode as TextNode).fontSizePt < 8 ? 0.5 : 1)
+                            )
+                          }
+                          aria-label={en ? 'Increase font size' : 'Aumentar tamanho da letra'}
+                          title={en ? 'Increase font size' : 'Aumentar letra'}
+                          className="sf-focus flex h-6 w-7 items-center justify-center rounded border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+                        >
+                          A+
+                        </button>
+                        <input
+                          type="color"
+                          aria-label={en ? 'Text color' : 'Cor do texto'}
+                          value={(selectedNode as TextNode).fill}
+                          onChange={(e) => updateNode(selectedNode.id, (n) => { if (n.type === 'text') n.fill = e.target.value; }, 'Cor do texto')}
+                          className="h-6 w-7 cursor-pointer rounded border border-slate-200"
+                        />
+                      </div>
                     </div>
+                    <input
+                      type="range"
+                      aria-label={en ? 'Font size slider' : 'Controle deslizante do tamanho da letra'}
+                      min={4}
+                      max={48}
+                      step={0.5}
+                      value={Math.min(48, Math.max(4, (selectedNode as TextNode).fontSizePt))}
+                      onChange={(e) => updateTextFontSizePt(selectedNode.id, parseFloat(e.target.value))}
+                      className="w-full accent-teal-700"
+                    />
                   </div>
                   {(selectedNode as TextNode).fontSizePt < 6 && (
                     <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-900">

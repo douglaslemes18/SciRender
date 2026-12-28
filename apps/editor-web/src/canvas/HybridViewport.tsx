@@ -387,6 +387,7 @@ export function HybridViewport() {
             fill: t.fill,
             align: t.textAlign,
             lineHeight: t.lineHeight,
+            wrap: 'word',
             rotation: t.rotation,
             opacity: t.opacity
           })

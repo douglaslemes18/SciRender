@@ -9,8 +9,10 @@ import {
   detachDeletedNodeAnchors,
   duplicatePanelStage,
   groupNodes,
+  parseScientificRuns,
   PATH_BRUSH_DEFAULTS,
   pruneUnusedAssets,
+  ptToCssPx,
   recomputeConnectorBounds,
   syncAnchoredConnectors,
   toCssPx,
@@ -106,6 +108,41 @@ function findCascadeOffset(doc: SceneGraph, baseX: number, baseY: number): { x: 
     y += 18;
   }
   return { x, y };
+}
+
+function estimateTextBoxHeight(node: TextNode): number {
+  const fontSizePx = ptToCssPx(node.fontSizePt);
+  const lineH = fontSizePx * node.lineHeight;
+  const avgCharW = fontSizePx * (node.fontWeight === 'bold' ? 0.58 : 0.54);
+  const charsPerLine = Math.max(4, Math.floor((node.width - 4) / Math.max(3, avgCharW)));
+  const rawLines = node.text.split(/\r?\n/);
+  let totalLines = 0;
+  for (const raw of rawLines) {
+    const plain = parseScientificRuns(raw).map((r) => r.text).join('');
+    if (!plain) {
+      totalLines += 1;
+      continue;
+    }
+    const words = plain.split(/\s+/);
+    let curLen = 0;
+    let wrapped = 1;
+    for (const w of words) {
+      if (curLen === 0) {
+        curLen = w.length;
+        while (curLen > charsPerLine) {
+          wrapped += 1;
+          curLen -= charsPerLine;
+        }
+      } else if (curLen + 1 + w.length <= charsPerLine) {
+        curLen += 1 + w.length;
+      } else {
+        wrapped += 1;
+        curLen = w.length;
+      }
+    }
+    totalLines += wrapped;
+  }
+  return Math.max(Math.ceil(lineH + 6), Math.ceil(totalLines * lineH + 8));
 }
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -1548,6 +1585,9 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             node.width = b.width;
             node.height = b.height;
           } else {
+            if (node.type === 'text') {
+              node.height = estimateTextBoxHeight(node);
+            }
             syncAnchoredConnectors(draft, new Set([nodeId]));
           }
         }
@@ -1960,7 +2000,10 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         node.x = Math.round(x * 10) / 10;
         node.y = Math.round(y * 10) / 10;
         node.width = Math.max(16, Math.round(width * 10) / 10);
-        node.height = Math.max(12, Math.round(height * 10) / 10);
+        node.height =
+          node.type === 'text'
+            ? Math.max(estimateTextBoxHeight(node), Math.round(height * 10) / 10)
+            : Math.max(12, Math.round(height * 10) / 10);
         syncAnchoredConnectors(draft, new Set([nodeId]));
       });
       set({ doc: next, history: get().commandManager.getHistoryInfo() });
@@ -2002,7 +2045,11 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     updateTextFontSizePt: (nodeId, fontSizePt) => {
       const next = get().commandManager.execute('Ajustar fonte', (draft) => {
         const node = draft.nodes[nodeId];
-        if (node && node.type === 'text') node.fontSizePt = Math.max(2, Math.min(96, fontSizePt));
+        if (node && node.type === 'text') {
+          node.fontSizePt = Math.max(2, Math.min(96, Math.round(fontSizePt * 2) / 2));
+          node.height = estimateTextBoxHeight(node);
+          syncAnchoredConnectors(draft, new Set([nodeId]));
+        }
       });
       commitDoc(next);
     },
