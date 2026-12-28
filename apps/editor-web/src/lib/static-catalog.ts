@@ -17,6 +17,8 @@ type CompactCatalogTuple = [
 
 interface IndexedStaticItem {
   tuple: CompactCatalogTuple;
+  titleFold: string;
+  tagsFold: string;
   searchFold: string;
   catFold: string;
 }
@@ -67,11 +69,18 @@ async function ensureStaticItems(): Promise<IndexedStaticItem[]> {
         return res.json() as Promise<{ items: CompactCatalogTuple[] }>;
       })
       .then((data) => {
-        const indexed: IndexedStaticItem[] = (data.items ?? []).map((tuple) => ({
-          tuple,
-          searchFold: fold(`${tuple[1]} ${tuple[2]} ${tuple[7]} ${tuple[8]} ${tuple[3]}`),
-          catFold: fold(tuple[7])
-        }));
+        const indexed: IndexedStaticItem[] = (data.items ?? []).map((tuple) => {
+          const titleFold = fold(`${tuple[1]} ${tuple[2]}`);
+          const tagsFold = fold(tuple[8]);
+          const catFold = fold(tuple[7]);
+          return {
+            tuple,
+            titleFold,
+            tagsFold,
+            catFold,
+            searchFold: `${titleFold} ${tagsFold} ${catFold} ${fold(tuple[3])}`
+          };
+        });
         cachedItems = indexed;
         return indexed;
       })
@@ -150,7 +159,7 @@ export async function searchStaticCatalog(params: {
 
   const licFold = license && license !== 'all' ? license.toLowerCase() : '';
 
-  const matched: CompactCatalogTuple[] = [];
+  const matched: Array<{ tuple: CompactCatalogTuple; score: number }> = [];
   for (let i = 0; i < all.length; i++) {
     const entry = all[i]!;
     const t = entry.tuple;
@@ -170,20 +179,44 @@ export async function searchStaticCatalog(params: {
       if (!catHit) continue;
     }
 
+    let score = 0;
     if (orTerms.length > 0) {
       let qHit = false;
       for (const andTokens of orTerms) {
         if (andTokens.every((tok) => entry.searchFold.includes(tok))) {
           qHit = true;
-          break;
+          const tEn = fold(t[1]);
+          const tPt = fold(t[2]);
+          let groupScore = 0;
+          for (const tok of andTokens) {
+            if (tEn === tok || tPt === tok) groupScore += 120;
+            else if (tEn.startsWith(tok) || tPt.startsWith(tok)) groupScore += 70;
+            else if (
+              new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(entry.titleFold)
+            ) {
+              groupScore += 50;
+            } else if (entry.titleFold.includes(tok)) {
+              groupScore += 30;
+            } else if (entry.tagsFold.includes(tok)) {
+              groupScore += 8;
+            } else {
+              groupScore += 2;
+            }
+          }
+          if (groupScore > score) score = groupScore;
         }
       }
       if (!qHit) continue;
+      score -= Math.min(20, t[1].length * 0.08);
     }
 
-    matched.push(t);
+    matched.push({ tuple: t, score });
   }
 
-  const slice = matched.slice(offset, offset + limit).map(tupleToCatalogItem);
+  if (orTerms.length > 0) {
+    matched.sort((a, b) => b.score - a.score || a.tuple[1].localeCompare(b.tuple[1]));
+  }
+
+  const slice = matched.slice(offset, offset + limit).map((m) => tupleToCatalogItem(m.tuple));
   return { total: matched.length, items: slice };
 }
