@@ -10,6 +10,7 @@ import {
   Maximize2,
   Minus,
   Plus,
+  Ruler,
   SlidersHorizontal,
   Trash2
 } from 'lucide-react';
@@ -141,6 +142,7 @@ export function HybridViewport() {
   const setSnapGuides = useEditorStore((s) => s.setSnapGuides);
   const setEnableCache = useEditorStore((s) => s.setEnableCache);
   const setEnableCulling = useEditorStore((s) => s.setEnableCulling);
+  const setShowRulers = useEditorStore((s) => s.setShowRulers);
   const beginDrag = useEditorStore((s) => s.beginDrag);
   const dragTo = useEditorStore((s) => s.dragTo);
   const resizeTo = useEditorStore((s) => s.resizeTo);
@@ -2024,6 +2026,18 @@ export function HybridViewport() {
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <div className="mx-0.5 h-4 w-px bg-slate-200" />
+        <button
+          type="button"
+          onClick={() => setShowRulers(!showRulers)}
+          aria-pressed={showRulers}
+          aria-label={showRulers ? (en ? 'Hide rulers' : 'Ocultar régua') : en ? 'Show rulers' : 'Mostrar régua'}
+          title={showRulers ? (en ? 'Hide rulers' : 'Ocultar régua') : en ? 'Show rulers' : 'Mostrar régua'}
+          className={`sf-focus flex h-6 w-6 items-center justify-center rounded-full ${
+            showRulers ? 'bg-teal-50 text-teal-800' : 'text-slate-500 hover:bg-slate-100'
+          }`}
+        >
+          <Ruler className="h-3 w-3" aria-hidden="true" />
+        </button>
         <button
           type="button"
           onClick={fitToView}
