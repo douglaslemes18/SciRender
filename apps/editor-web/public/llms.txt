@@ -1,0 +1,17 @@
+# SciRender
+
+> Alternativa 100% gratuita, sem login e local-first ao BioRender para criar ilustrações e figuras científicas diretamente no navegador.
+
+## Principais recursos
+- +20.086 ícones, silhuetas biológicas e moléculas químicas de 12 fontes abertas auditadas (PhyloPic, ChEMBL, Reactome, Bioicons, Servier Medical Art, Health Icons, SciDraw/Zenodo, Colony-Care, Analytical & Lab/HPLC/GC, SBOL Visual, GHS & ADR, SciSVG).
+- 12 templates científicos prontos (Via RTK/MAPK, HPLC-UV, GC-MS, ELISA, RT-qPCR, Western Blot, ICH Q2, Terapia Inalatória, Microambiente Vascular, Ciclo Celular, Controle vs. Tratamento, Graphical Abstract 16:9).
+- Setas magnéticas ancoradas (8 pontos), pincéis paramétricos (bicamada lipídica, DNA, RNA, vaso sanguíneo, cadeia), tipografia científica (sub/sobrescrito e importação de fontes .ttf/.otf/.woff2).
+- Acessibilidade: paletas Okabe-Ito, Viridis, Tol Bright, Escala de cinza e simulador de daltonismo em tempo real.
+- Exportação editorial: SVG vetorial, PNG (150/300/600 DPI), TIFF 6.0 (300/600 DPI), EPS (CMYK/RGB), PDF vetorial e projeto nativo .scifig.
+- Citações automáticas em 15 formatos (Legenda PT/EN, ABNT, APA 7, Vancouver, Nature, ACS, IEEE, Chicago, Harvard, MLA 9, BibTeX, RIS, Markdown).
+- Privacidade: 100% local-first no navegador via IndexedDB.
+
+## Links
+- App: https://scirender.pages.dev/
+- Editor: https://scirender.pages.dev/editor
+- Código-fonte (MIT): https://github.com/douglaslemes18/SciRender

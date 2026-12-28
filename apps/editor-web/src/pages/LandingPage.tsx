@@ -346,18 +346,87 @@ export function LandingPage({ onOpenEditor }: LandingPageProps) {
             </div>
           </div>
         </section>
+
+        {/* Visible FAQ matching JSON-LD FAQPage schema */}
+        <section id="faq" className="border-t border-slate-200 bg-white py-14">
+          <div className="mx-auto max-w-4xl px-6">
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-950">
+              {en ? 'Frequently asked questions' : 'Perguntas frequentes'}
+            </h2>
+            <div className="mt-6 space-y-3">
+              {(en
+                ? [
+                    {
+                      q: 'Is SciRender really free?',
+                      a: 'Yes. SciRender is 100% free and open source (MIT license), with no watermark and no export limits.'
+                    },
+                    {
+                      q: 'Is SciRender a BioRender alternative?',
+                      a: 'Yes. It offers real-millimeter A/B/C panels, 20,000+ open icons and chemical molecules, magnetic arrows, parametric DNA/membrane/vessel brushes, and editorial SVG, PNG 600 DPI, TIFF, EPS, and PDF exports.'
+                    },
+                    {
+                      q: 'Do I need to create an account or log in?',
+                      a: 'No. Everything runs local-first in your browser (IndexedDB), keeping your projects and uploads private on your device.'
+                    },
+                    {
+                      q: 'Can I use SciRender figures in scientific papers?',
+                      a: 'Yes. Every icon tracks its source, author, and license, and SciRender generates ready citations in 15 styles (ABNT, APA 7, Vancouver, Nature, ACS, IEEE, BibTeX, RIS, and more).'
+                    }
+                  ]
+                : [
+                    {
+                      q: 'O SciRender é realmente gratuito?',
+                      a: 'Sim. O SciRender é 100% gratuito e de código aberto (licença MIT), sem marca d’água e sem limite de exportações.'
+                    },
+                    {
+                      q: 'O SciRender é uma alternativa ao BioRender?',
+                      a: 'Sim. Oferece painéis A/B/C em milímetros reais, mais de 20.000 ícones e moléculas de 12 fontes abertas, setas magnéticas, pincéis paramétricos de DNA/membrana/vasos e exportação SVG, PNG 600 DPI, TIFF, EPS e PDF.'
+                    },
+                    {
+                      q: 'Preciso criar conta ou fazer login?',
+                      a: 'Não. Tudo funciona em modo local-first no seu navegador (IndexedDB), mantendo projetos e uploads privados no seu dispositivo.'
+                    },
+                    {
+                      q: 'Posso usar as figuras criadas em artigos científicos?',
+                      a: 'Sim. Cada ícone mantém origem, autor e licença rastreáveis, com geração automática de citações em 15 padrões (ABNT, APA 7, Vancouver, Nature, ACS, IEEE, BibTeX, RIS e outros).'
+                    }
+                  ]
+              ).map((item) => (
+                <details
+                  key={item.q}
+                  className="group rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 open:bg-white"
+                >
+                  <summary className="sf-focus cursor-pointer text-sm font-semibold text-slate-900">
+                    {item.q}
+                  </summary>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-600">{item.a}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 text-xs text-slate-500">
           <span>{t('landing.footer.tagline')}</span>
-          <button
-            type="button"
-            onClick={onOpenEditor}
-            className="sf-focus rounded font-medium text-teal-700 hover:underline"
-          >
-            {t('landing.footer.openDirect')}
-          </button>
+          <div className="flex items-center gap-4">
+            <a
+              href="https://github.com/douglaslemes18/SciRender"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sf-focus rounded hover:text-slate-900"
+            >
+              GitHub (MIT)
+            </a>
+            <button
+              type="button"
+              onClick={onOpenEditor}
+              className="sf-focus rounded font-medium text-teal-700 hover:underline"
+            >
+              {t('landing.footer.openDirect')}
+            </button>
+          </div>
         </div>
       </footer>
     </div>

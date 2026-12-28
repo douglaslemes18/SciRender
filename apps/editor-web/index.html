@@ -11,11 +11,14 @@
     />
     <meta
       name="keywords"
-      content="SciRender, alternativa gratuita ao BioRender, BioRender gratis, ilustracao cientifica, figuras cientificas, free scientific illustration, ChEMBL, HPLC, biologia, quimica analitica, graphical abstract, SVG, TIFF 600 DPI"
+      content="SciRender, alternativa gratuita ao BioRender, BioRender gratis, ilustracao cientifica, figuras cientificas, free scientific illustration, ChEMBL, HPLC, biologia, quimica analitica, graphical abstract, SVG, TIFF 600 DPI, criar figura para artigo"
     />
     <meta name="author" content="SciRender" />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <link rel="canonical" href="https://scirender.pages.dev/" />
+    <link rel="alternate" hreflang="pt-BR" href="https://scirender.pages.dev/" />
+    <link rel="alternate" hreflang="en" href="https://scirender.pages.dev/" />
+    <link rel="alternate" hreflang="x-default" href="https://scirender.pages.dev/" />
 
     <!-- Open Graph (LinkedIn, WhatsApp, Discord, Facebook) -->
     <meta property="og:type" content="website" />
@@ -43,22 +46,74 @@
     />
     <meta name="twitter:image" content="https://scirender.pages.dev/og-preview.png" />
 
-    <!-- Structured Data (Schema.org SoftwareApplication) -->
+    <!-- Structured Data: SoftwareApplication -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "SciRender",
+        "alternateName": "SciRender Studio",
         "applicationCategory": "DesignApplication",
         "operatingSystem": "Web Browser",
         "url": "https://scirender.pages.dev/",
+        "image": "https://scirender.pages.dev/og-preview.png",
         "description": "Alternativa 100% gratuita e de codigo aberto ao BioRender para criar figuras cientificas profissionais direto no navegador, com mais de 20.000 icones e moleculas de 12 fontes abertas.",
         "offers": {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "BRL"
         },
+        "featureList": [
+          "Mais de 20.000 icones e moleculas cientificas abertas",
+          "12 templates cientificos prontos",
+          "Setas magneticas ancoradas em 8 pontos",
+          "Pinceis parametricos (membrana, DNA, RNA, vaso, cadeia)",
+          "Exportacao SVG, PNG 600 DPI, TIFF 6.0, EPS CMYK/RGB e PDF vetorial",
+          "Geracao automatica de creditos e citacoes em 15 formatos"
+        ],
         "inLanguage": ["pt-BR", "en"]
+      }
+    </script>
+
+    <!-- Structured Data: FAQPage (rich snippets in Google Search) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "O SciRender é realmente gratuito?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. O SciRender é 100% gratuito, de código aberto (licença MIT), sem marca d'água e sem limite de exportações."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "O SciRender é uma alternativa ao BioRender?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. O SciRender oferece painéis A/B/C em milímetros reais, mais de 20.000 ícones e moléculas químicas de 12 fontes abertas, setas magnéticas, pincéis paramétricos de DNA/membrana/vasos e exportação editorial SVG, PNG 600 DPI, TIFF, EPS e PDF."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Preciso criar conta ou fazer login?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Não. O editor funciona em modo local-first: seus projetos, uploads e preferências ficam salvos diretamente no seu navegador via IndexedDB."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Posso usar as figuras criadas no SciRender em artigos científicos?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sim. Cada ícone possui fonte, autor e licença rastreáveis, e o SciRender gera automaticamente a lista de créditos e citações em 15 padrões (ABNT, APA 7, Vancouver, Nature, ACS, IEEE, BibTeX, RIS e outros)."
+            }
+          }
+        ]
       }
     </script>
 
@@ -70,6 +125,20 @@
   </head>
   <body class="bg-[#eef2f5] text-slate-900 antialiased overflow-hidden">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:40px auto;padding:24px;font-family:system-ui,sans-serif;line-height:1.6">
+        <h1>SciRender — Alternativa 100% Gratuita ao BioRender</h1>
+        <p>Estúdio web local-first de ilustração científica para criar figuras de artigos, dissertações, teses e apresentações diretamente no navegador, sem login e sem marca d'água.</p>
+        <h2>Recursos principais</h2>
+        <ul>
+          <li>+20.000 ícones, estruturas e moléculas de 12 fontes abertas (PhyloPic, ChEMBL, Reactome, Bioicons, Servier Medical Art, Health Icons, SciDraw/Zenodo, Colony-Care, HPLC/GC/Lab, SBOL Visual, GHS e SciSVG).</li>
+          <li>12 templates científicos prontos (RTK/MAPK, HPLC-UV, GC-MS, ELISA, RT-qPCR, Western Blot, ICH Q2, Terapia Inalatória e Graphical Abstract 16:9).</li>
+          <li>Exportação editorial: SVG vetorial, PNG 150/300/600 DPI, TIFF 6.0, EPS CMYK/RGB e PDF vetorial.</li>
+          <li>Citações automáticas em ABNT, APA 7, Vancouver, Nature, ACS, IEEE, BibTeX e RIS.</li>
+        </ul>
+        <p><a href="https://scirender.pages.dev/editor">Abrir o editor SciRender</a> · <a href="https://github.com/douglaslemes18/SciRender">Código-fonte no GitHub</a></p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
