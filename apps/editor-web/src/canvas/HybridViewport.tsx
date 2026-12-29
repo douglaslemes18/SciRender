@@ -2843,7 +2843,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
 
       {/* Collapsible Diagnostics Pill (desktop/tablet; hidden on phones to keep canvas uncluttered) */}
       <div
-        className={`pointer-events-auto absolute bottom-3 left-3 flex-col items-start gap-2 sm:left-7 ${
+        className={`pointer-events-auto absolute bottom-3 left-3 z-30 flex-col items-start gap-2 sm:left-7 ${
           compactMobile ? 'hidden' : 'hidden sm:flex'
         }`}
         onPointerDown={(e) => e.stopPropagation()}

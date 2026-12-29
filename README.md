@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://scirender.pages.dev/"><strong>Launch SciRender</strong></a> ·
   <a href="https://github.com/douglaslemes18/SciRender/releases"><strong>Releases</strong></a> ·
-  <a href="CHANGELOG.md"><strong>Changelog (v0.2.3)</strong></a> ·
+  <a href="CHANGELOG.md"><strong>Changelog (v0.2.4)</strong></a> ·
   <a href="LICENSE"><strong>MIT License</strong></a>
 </p>
 

@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes do **SciRender** são documentadas neste arquivo, seguindo [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.2.4] - 2026-12-29
+
+### Correções e Polimento Visual
+- **Botão de seta unificado (`→ ⌄`):** removida a divisória vertical na toolbar desktop (`App.tsx`) para parecer uma única ferramenta com opções extras (estilo Figma/Canva/BioRender).
+- **Menu de auto-conexão no celular (long-press):** corrigido o fechamento instantâneo causado por `contextmenu`/`click` sintético após segurar o botão de seta em `FloatingQuickToolbar.tsx` e `App.tsx`, com proteção de `650 ms` e `WebkitTouchCallout: 'none'`.
+- **Diagnóstico do Motor (`HybridViewport.tsx`):** adicionado `z-30` ao popover para não ficar coberto pela faixa *"Prancheta vazia — comece por aqui"*.
+
 ## [0.2.3] - 2026-12-29
 
 ### Novidades e Melhorias

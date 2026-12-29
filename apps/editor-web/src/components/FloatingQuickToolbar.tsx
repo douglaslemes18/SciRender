@@ -214,6 +214,7 @@ export function FloatingQuickToolbar({
   const [dragging, setDragging] = useState(false);
   const arrowPressTimerRef = useRef<number | null>(null);
   const arrowLongPressedRef = useRef(false);
+  const arrowOpenedAtRef = useRef(0);
   const [barSize, setBarSize] = useState<{ w: number; h: number }>({ w: 46, h: 310 });
   const [boundsSize, setBoundsSize] = useState<{ w: number; h: number }>({
     w: typeof window !== 'undefined' ? window.innerWidth : 1024,
@@ -573,7 +574,7 @@ export function FloatingQuickToolbar({
               key={id}
               type="button"
               onClick={() => {
-                if (isArrows && arrowLongPressedRef.current) {
+                if (isArrows && (arrowLongPressedRef.current || Date.now() - arrowOpenedAtRef.current < 650)) {
                   arrowLongPressedRef.current = false;
                   return;
                 }
@@ -583,8 +584,10 @@ export function FloatingQuickToolbar({
                 isArrows
                   ? (e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       setConfigOpen(false);
-                      setArrowMenuOpen((v) => !v);
+                      arrowOpenedAtRef.current = Date.now();
+                      setArrowMenuOpen(true);
                     }
                   : undefined
               }
@@ -596,12 +599,14 @@ export function FloatingQuickToolbar({
                       if (arrowPressTimerRef.current) window.clearTimeout(arrowPressTimerRef.current);
                       arrowPressTimerRef.current = window.setTimeout(() => {
                         arrowLongPressedRef.current = true;
+                        arrowOpenedAtRef.current = Date.now();
                         setConfigOpen(false);
                         setArrowMenuOpen(true);
                       }, 380);
                     }
                   : undefined
               }
+              style={isArrows ? { WebkitTouchCallout: 'none', userSelect: 'none' } : undefined}
               onPointerUp={
                 isArrows
                   ? () => {

@@ -221,6 +221,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const arrowMenuRef = useRef<HTMLDivElement | null>(null);
   const arrowPressTimerRef = useRef<number | null>(null);
   const arrowLongPressedRef = useRef(false);
+  const arrowOpenedAtRef = useRef(0);
 
   useEffect(() => {
     if (!arrowMenuOpen) return;
@@ -823,11 +824,18 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             >
               <Type className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
-            <div ref={arrowMenuRef} className="relative flex items-center">
+            <div
+              ref={arrowMenuRef}
+              className={`relative flex items-center rounded-md transition-colors ${
+                tool === 'connector' || arrowMenuOpen
+                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-400'
+                  : 'text-slate-600 hover:bg-white hover:text-teal-800'
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => {
-                  if (arrowLongPressedRef.current) {
+                  if (arrowLongPressedRef.current || Date.now() - arrowOpenedAtRef.current < 650) {
                     arrowLongPressedRef.current = false;
                     return;
                   }
@@ -835,7 +843,9 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setArrowMenuOpen((v) => !v);
+                  e.stopPropagation();
+                  arrowOpenedAtRef.current = Date.now();
+                  setArrowMenuOpen(true);
                 }}
                 onPointerDown={(e) => {
                   if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -843,9 +853,11 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                   if (arrowPressTimerRef.current) window.clearTimeout(arrowPressTimerRef.current);
                   arrowPressTimerRef.current = window.setTimeout(() => {
                     arrowLongPressedRef.current = true;
+                    arrowOpenedAtRef.current = Date.now();
                     setArrowMenuOpen(true);
                   }, 380);
                 }}
+                style={{ WebkitTouchCallout: 'none', userSelect: 'none' }}
                 onPointerUp={() => {
                   if (arrowPressTimerRef.current) {
                     window.clearTimeout(arrowPressTimerRef.current);
@@ -871,11 +883,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                     ? 'Arrow · Hold or right-click for auto-connect (horizontal, vertical, circular…)'
                     : 'Seta · Segure ou botão direito p/ auto-conectar SVGs (horizontal, vertical, circular…)'
                 }
-                className={`sf-focus flex h-7 w-7 items-center justify-center rounded-l-md ${
-                  tool === 'connector' || arrowMenuOpen
-                    ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-400'
-                    : 'text-slate-600 hover:bg-white hover:text-teal-800'
-                }`}
+                className="sf-focus flex h-7 w-6 items-center justify-center rounded-l-md pl-1"
               >
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -885,13 +893,9 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                 aria-label={locale === 'en' ? 'More arrow & auto-connect options' : 'Mais opções de seta e auto-conexão'}
                 title={locale === 'en' ? 'Auto-connect arrows (horizontal, vertical, circular…)' : 'Auto-conectar setas (horizontal, vertical, circular…)'}
                 aria-expanded={arrowMenuOpen}
-                className={`sf-focus flex h-7 w-5 items-center justify-center rounded-r-md border-l border-slate-200/80 transition-colors ${
-                  arrowMenuOpen
-                    ? 'bg-teal-50 text-teal-800'
-                    : 'text-slate-500 hover:bg-white hover:text-teal-800'
-                }`}
+                className="sf-focus flex h-7 w-3.5 items-center justify-center rounded-r-md pr-0.5 text-current opacity-70 hover:opacity-100"
               >
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                <ChevronDown className="h-2.5 w-2.5 stroke-[2.5]" aria-hidden="true" />
               </button>
 
               {arrowMenuOpen && (
