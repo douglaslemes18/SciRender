@@ -233,8 +233,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         break;
       }
 
-      // Only retry with next model when the model name is missing/deprecated (404)
-      if (upstream.status !== 404) {
+      // Retry with next model when the model name is missing/deprecated (404) or temporarily overloaded (500/503)
+      if (upstream.status !== 404 && upstream.status !== 500 && upstream.status !== 503) {
         break;
       }
     }
