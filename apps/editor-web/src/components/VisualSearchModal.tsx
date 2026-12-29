@@ -54,7 +54,9 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
   })();
   const cloudProviderName = visualConn
     ? visualConn.label || BYOK_PROVIDERS[visualConn.provider].shortLabel
-    : 'Gemini';
+    : en
+    ? 'Cloud'
+    : 'Nuvem';
 
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState('');
@@ -441,7 +443,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
               </h2>
               <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
-                  ? 'Upload or photograph lab equipment, molecules, or cells — local SigLIP or instant 0-MB Gemini Cloud AI.'
+                  ? 'Upload or photograph lab equipment, molecules, or cells — local SigLIP or instant 0-MB Cloud AI.'
                   : 'Envie ou fotografe equipamentos, moléculas ou células — SigLIP local ou IA na Nuvem (0 MB download).'}
               </p>
             </div>
@@ -867,7 +869,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                     </span>
                     <span className="rounded-full bg-white px-2 py-0.5 text-[9.5px] font-medium text-slate-600 ring-1 ring-slate-200">
                       {output.engine === 'cloud-gemini'
-                        ? 'Gemini · 0 MB'
+                        ? `${cloudProviderName} · 0 MB`
                         : output.engine === 'siglip-webgpu'
                         ? 'SigLIP + DB · WebGPU'
                         : output.engine === 'siglip-wasm'

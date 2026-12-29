@@ -802,8 +802,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                 }}
                 title={
                   en
-                    ? 'Optional Gemini Flash-Lite (0 MB, PT/EN). Sends only the pasted text.'
-                    : 'Gemini Flash-Lite opcional (0 MB, PT/EN). Envia apenas o texto colado.'
+                    ? 'Optional Cloud AI (0 MB, PT/EN). Sends only the pasted text.'
+                    : 'IA na Nuvem opcional (0 MB, PT/EN). Envia apenas o texto colado.'
                 }
                 className={`sf-focus inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-45 ${
                   cloudPlan && cloudSourceText === text.trim()

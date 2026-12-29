@@ -577,8 +577,8 @@ export function AiSvgStudioModal({
                       <>
                         <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                         {en
-                          ? `Generate SVG with ${byokCfg ? BYOK_PROVIDERS[byokCfg.provider].shortLabel : 'Gemini'}`
-                          : `Gerar SVG com ${byokCfg ? BYOK_PROVIDERS[byokCfg.provider].shortLabel : 'Gemini'}`}
+                          ? `Generate SVG with ${byokCfg ? BYOK_PROVIDERS[byokCfg.provider].shortLabel : 'AI'}`
+                          : `Gerar SVG com ${byokCfg ? BYOK_PROVIDERS[byokCfg.provider].shortLabel : 'IA'}`}
                       </>
                     )}
                   </button>
