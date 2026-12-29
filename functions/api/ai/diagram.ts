@@ -31,6 +31,32 @@ interface DiagramEdgeOut {
 const VALID_CAT_HINTS = new Set(['instrument', 'cell', 'molecule', 'assay', 'organism', 'general']);
 const VALID_EDGE_KINDS = new Set(['activate', 'inhibit', 'convert', 'process']);
 const MAX_TEXT_LEN = 4000;
+const MAX_SVG_PROMPT_LEN = 500;
+const MAX_SVG_OUT_LEN = 64 * 1024;
+const VALID_SVG_STYLES = new Set(['flat', 'lineart', 'isometric', 'schematic']);
+
+function sanitizeGeneratedSvgServer(raw: string): string | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:svg|xml|html)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  const match = /<svg[\s\S]*?<\/svg>/i.exec(cleaned);
+  if (!match) return null;
+  let svg = match[0];
+  if (svg.length > MAX_SVG_OUT_LEN) return null;
+  // Strip executable/embedding/external elements defensively on the server too
+  svg = svg
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<(?:iframe|object|embed|image|style|link|meta)\b[\s\S]*?(?:\/>|<\/(?:iframe|object|embed|image|style|link|meta)>)/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*')/gi, '')
+    .replace(/javascript:/gi, '')
+    .replace(/url\s*\(\s*['"]?(?!#)[^)]+\)/gi, 'none');
+  if (!/^<svg\b/i.test(svg) || !/<\/svg>$/i.test(svg)) return null;
+  return svg;
+}
 
 const MAX_BASE64_LEN = 4 * 1024 * 1024; // ~3 MB binary image cap
 const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -148,16 +174,16 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown };
+  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown; style?: unknown };
   try {
     const raw = await request.text();
-    if (raw.length > MAX_BASE64_LEN + 2048) {
-      return new Response(JSON.stringify({ ok: false, error: 'Imagem muito grande (máx. 3 MB).' }), {
+    if (raw.length > MAX_BASE64_LEN + 8192) {
+      return new Response(JSON.stringify({ ok: false, error: 'Payload muito grande (máx. 3 MB).' }), {
         status: 413,
         headers
       });
     }
-    body = JSON.parse(raw) as { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown };
+    body = JSON.parse(raw) as { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown; style?: unknown };
   } catch {
     return new Response(JSON.stringify({ ok: false, error: 'JSON inválido.' }), {
       status: 400,
@@ -165,10 +191,72 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  const mode = body.mode === 'visual' ? 'visual' : body.mode === 'text' ? 'text' : 'diagram';
+  const mode =
+    body.mode === 'visual'
+      ? 'visual'
+      : body.mode === 'text'
+      ? 'text'
+      : body.mode === 'svg'
+      ? 'svg'
+      : 'diagram';
   let requestParts: Array<Record<string, unknown>>;
 
-  if (mode === 'text') {
+  if (mode === 'svg') {
+    const userPrompt =
+      typeof body.text === 'string' ? body.text.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
+    const hasRefImg = typeof body.mimeType === 'string' && typeof body.dataBase64 === 'string' && body.dataBase64.length > 0;
+    if (userPrompt.length < 3 && !hasRefImg) {
+      return new Response(JSON.stringify({ ok: false, error: 'Descreva o ícone ou envie uma imagem de referência.' }), {
+        status: 400,
+        headers
+      });
+    }
+    if (userPrompt.length > MAX_SVG_PROMPT_LEN) {
+      return new Response(JSON.stringify({ ok: false, error: `Descrição muito longa (máx. ${MAX_SVG_PROMPT_LEN} caracteres).` }), {
+        status: 400,
+        headers
+      });
+    }
+    const styleKey = typeof body.style === 'string' && VALID_SVG_STYLES.has(body.style) ? body.style : 'flat';
+    const styleDesc =
+      styleKey === 'lineart'
+        ? 'clean crisp monochrome scientific line-art vector icon (slate #0f172a strokes, stroke-width 2, transparent/white fills, rounded caps/joins)'
+        : styleKey === 'isometric'
+        ? 'clean 2.5D isometric flat scientific illustration with soft teal/slate/blue shading facets and crisp outlines'
+        : styleKey === 'schematic'
+        ? 'minimalist textbook schematic diagram icon with geometric primitives, clean labels only if needed, and high contrast'
+        : 'clean modern BioRender-inspired flat scientific vector icon with smooth shapes, soft harmonious teal/sky/amber/slate palette, subtle dark outlines (#1e293b, stroke-width 1.6), and crisp geometric highlights';
+
+    const svgPrompt = [
+      'You are an expert scientific vector illustrator.',
+      `Create a single, clean, publication-ready standalone SVG icon in the style of: ${styleDesc}.`,
+      userPrompt ? `Subject: ${userPrompt}` : 'Subject: recreate the main scientific object/equipment shown in the reference image as a clean vector icon.',
+      'STRICT RULES:',
+      '- Use exactly xmlns="http://www.w3.org/2000/svg" and viewBox="0 0 120 120" with balanced padding (object fits inside x:10..110, y:10..110).',
+      '- Use ONLY pure vector primitives (<path>, <circle>, <ellipse>, <rect>, <polygon>, <polyline>, <line>, <g>, <defs>, <linearGradient>, <stop>, <clipPath>).',
+      '- Do NOT include <script>, <foreignObject>, <image>, <style>, external URLs, comments, or event handlers.',
+      '- Return ONLY valid JSON: {"title":"short name","svg":"<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 120 120\\">...</svg>"}'
+    ].join('\n');
+
+    requestParts = [{ text: svgPrompt }];
+    if (hasRefImg) {
+      const mimeType = (body.mimeType as string).toLowerCase();
+      const dataBase64 = (body.dataBase64 as string).replace(/\s+/g, '');
+      if (!ALLOWED_MIMES.has(mimeType)) {
+        return new Response(JSON.stringify({ ok: false, error: 'Formato de referência inválido (use PNG/JPG/WebP).' }), {
+          status: 400,
+          headers
+        });
+      }
+      if (dataBase64.length > MAX_BASE64_LEN || !/^[A-Za-z0-9+/=]+$/.test(dataBase64)) {
+        return new Response(JSON.stringify({ ok: false, error: 'Imagem de referência inválida.' }), {
+          status: 400,
+          headers
+        });
+      }
+      requestParts.push({ inline_data: { mime_type: mimeType, data: dataBase64 } });
+    }
+  } else if (mode === 'text') {
     const cleanedText =
       typeof body.text === 'string' ? body.text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ').trim() : '';
     if (cleanedText.length < 10) {
@@ -320,6 +408,27 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
       .trim()
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/, '');
+
+    if (mode === 'svg') {
+      let title = 'AI Icon';
+      let svgCandidate = rawText;
+      try {
+        const parsedSvg = JSON.parse(rawText) as { title?: unknown; svg?: unknown };
+        if (typeof parsedSvg.title === 'string') title = sanitizeText(parsedSvg.title, 48) || title;
+        if (typeof parsedSvg.svg === 'string') svgCandidate = parsedSvg.svg;
+      } catch {
+        // Fallback: model may have emitted raw <svg>...</svg> directly
+      }
+      const safeSvg = sanitizeGeneratedSvgServer(svgCandidate);
+      if (!safeSvg) {
+        return new Response(
+          JSON.stringify({ ok: false, code: 'INVALID_SVG', error: 'A IA não retornou um SVG válido. Tente simplificar o pedido.' }),
+          { status: 502, headers }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, title, svg: safeSvg }), { status: 200, headers });
+    }
+
     const parsed = JSON.parse(rawText) as { nodes?: unknown[]; edges?: unknown[] };
 
     const nodes: DiagramNodeOut[] = [];

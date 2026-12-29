@@ -36,6 +36,7 @@ import {
   Table2,
   Type,
   Undo2,
+  Wand2,
   Waves
 } from 'lucide-react';
 import { PATH_BRUSH_DEFAULTS, SCIENTIFIC_TEMPLATES, type PathBrushKind, type ScientificChartType } from '@scifig/editor-core';
@@ -99,6 +100,9 @@ const FontPickerModal = lazy(() =>
 );
 const ScientificElementsModal = lazy(() =>
   import('./components/ScientificElementsModal.js').then((m) => ({ default: m.ScientificElementsModal }))
+);
+const AiSvgStudioModal = lazy(() =>
+  import('./components/AiSvgStudioModal.js').then((m) => ({ default: m.AiSvgStudioModal }))
 );
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
@@ -262,6 +266,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const [plateOpen, setPlateOpen] = useState(false);
   const [polishOpen, setPolishOpen] = useState(false);
   const [textDraftOpen, setTextDraftOpen] = useState(false);
+  const [svgStudioOpen, setSvgStudioOpen] = useState(false);
   const [digitizerOpen, setDigitizerOpen] = useState(false);
   const [ocrOpen, setOcrOpen] = useState(false);
   const [fontPickerOpen, setFontPickerOpen] = useState(false);
@@ -493,6 +498,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     const onOpenPlate = () => setPlateOpen(true);
     const onOpenPolish = () => setPolishOpen(true);
     const onOpenTextDraft = () => setTextDraftOpen(true);
+    const onOpenSvgStudio = () => setSvgStudioOpen(true);
     const onOpenDigitizer = () => setDigitizerOpen(true);
     const onOpenOcr = () => setOcrOpen(true);
     const onOpenFontPicker = (e: Event) => {
@@ -515,6 +521,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     window.addEventListener('scirender:open-microplate', onOpenPlate);
     window.addEventListener('scirender:open-polish', onOpenPolish);
     window.addEventListener('scirender:open-text-draft', onOpenTextDraft);
+    window.addEventListener('scirender:open-svg-studio', onOpenSvgStudio);
     window.addEventListener('scirender:open-digitizer', onOpenDigitizer);
     window.addEventListener('scirender:open-ocr', onOpenOcr);
     window.addEventListener('scirender:open-font-picker', onOpenFontPicker);
@@ -530,6 +537,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       window.removeEventListener('scirender:open-microplate', onOpenPlate);
       window.removeEventListener('scirender:open-polish', onOpenPolish);
       window.removeEventListener('scirender:open-text-draft', onOpenTextDraft);
+      window.removeEventListener('scirender:open-svg-studio', onOpenSvgStudio);
       window.removeEventListener('scirender:open-digitizer', onOpenDigitizer);
       window.removeEventListener('scirender:open-ocr', onOpenOcr);
       window.removeEventListener('scirender:open-font-picker', onOpenFontPicker);
@@ -554,7 +562,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
         setPaletteOpen((v) => !v);
         return;
       }
-      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || digitizerOpen || ocrOpen || fontPickerOpen || sciElemOpen || bgEditor?.open) {
+      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || svgStudioOpen || digitizerOpen || ocrOpen || fontPickerOpen || sciElemOpen || bgEditor?.open) {
         return;
       }
       if (isEditable) {
@@ -670,6 +678,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     plateOpen,
     polishOpen,
     textDraftOpen,
+    svgStudioOpen,
     digitizerOpen,
     ocrOpen,
     fontPickerOpen,
@@ -1150,6 +1159,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                       { label: en ? 'Photo Visual Search' : 'Busca visual por foto', sub: en ? 'Find similar icons from image' : 'Achar ícones similares por imagem', Icon: ScanSearch, run: () => setVisualSearchOpen(true) },
                       { label: en ? 'Polish layout' : 'Polir layout', sub: en ? 'Fix overlaps & alignment' : 'Corrigir sobreposição e alinhar', Icon: Sparkles, run: () => setPolishOpen(true) },
                       { label: en ? 'Text → Figure draft' : 'Texto → Rascunho de figura', sub: en ? 'Methods / Abstract (no LLM)' : 'Methods / Abstract (sem LLM)', Icon: FileText, run: () => setTextDraftOpen(true) },
+                      { label: en ? 'SVG Studio (AI + Local)' : 'Estúdio SVG (IA + Local)', sub: en ? 'Generate SVG or vectorize 0 MB' : 'Gerar SVG ou vetorizar 0 MB', Icon: Wand2, run: () => setSvgStudioOpen(true) },
                       { label: en ? 'Plot Digitizer' : 'Digitalizar gráfico', sub: en ? 'PNG/JPG curve → CSV/SVG' : 'Imagem PNG/JPG → CSV/SVG', Icon: ScanLine, run: () => setDigitizerOpen(true) }
                     ] as const
                   ).map(({ label, sub, Icon, run }) => (
@@ -1690,6 +1700,13 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
           <TextToDraftModal
             open={textDraftOpen}
             onClose={() => setTextDraftOpen(false)}
+          />
+        )}
+
+        {svgStudioOpen && (
+          <AiSvgStudioModal
+            open={svgStudioOpen}
+            onClose={() => setSvgStudioOpen(false)}
           />
         )}
 

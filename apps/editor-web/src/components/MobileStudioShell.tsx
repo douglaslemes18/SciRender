@@ -36,6 +36,7 @@ import {
   Table2,
   Type,
   Upload,
+  Wand2,
   Waves,
   X
 } from 'lucide-react';
@@ -286,6 +287,7 @@ export function MobileStudioShell({
                 { label: en ? 'Photo search' : 'Busca por foto', Icon: ScanSearch, run: () => onOpenVisualSearch() },
                 { label: en ? 'Polish layout' : 'Polir layout', Icon: Sparkles, run: () => window.dispatchEvent(new CustomEvent('scirender:open-polish')) },
                 { label: en ? 'Text → Figure' : 'Texto → Figura', Icon: FileText, run: () => window.dispatchEvent(new CustomEvent('scirender:open-text-draft')) },
+                { label: en ? 'SVG Studio' : 'Estúdio SVG', Icon: Wand2, run: () => window.dispatchEvent(new CustomEvent('scirender:open-svg-studio')) },
                 { label: en ? 'Plot digitizer' : 'Ler gráfico', Icon: ScanLine, run: () => window.dispatchEvent(new CustomEvent('scirender:open-digitizer')) },
                 { label: en ? 'Local OCR' : 'OCR local', Icon: ScanText, run: () => window.dispatchEvent(new CustomEvent('scirender:open-ocr')) },
                 {
@@ -532,6 +534,7 @@ export function MobileStudioShell({
                         [
                           { label: en ? 'Polish layout' : 'Polir layout', sub: en ? '0 MB · auto-fix' : '0 MB · revisar', Icon: Sparkles, evt: 'scirender:open-polish' },
                           { label: en ? 'Text → Figure' : 'Texto → Figura', sub: en ? '0 MB · no LLM' : '0 MB · sem LLM', Icon: FileText, evt: 'scirender:open-text-draft' },
+                          { label: en ? 'SVG Studio' : 'Estúdio SVG', sub: en ? 'AI + 0 MB vector' : 'IA + vetor local', Icon: Wand2, evt: 'scirender:open-svg-studio' },
                           { label: en ? 'Plot Digitizer' : 'Ler gráfico', sub: en ? '0 MB · CSV/SVG' : '0 MB · CSV/SVG', Icon: ScanLine, evt: 'scirender:open-digitizer' },
                           { label: en ? 'Local OCR' : 'OCR local', sub: '~10–14 MB opt.', Icon: ScanText, evt: 'scirender:open-ocr' }
                         ] as const

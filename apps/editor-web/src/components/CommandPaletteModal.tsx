@@ -23,6 +23,7 @@ import {
   Sparkles,
   Sun,
   Type,
+  Wand2,
   Waves
 } from 'lucide-react';
 import { PATH_BRUSH_DEFAULTS, SCIENTIFIC_TEMPLATES, type CatalogItem, type PathBrushKind } from '@scifig/editor-core';
@@ -203,6 +204,13 @@ export function CommandPaletteModal({
         group: en ? 'AI & Automation' : 'IA e Automação',
         icon: FileText,
         run: () => window.dispatchEvent(new CustomEvent('scirender:open-text-draft'))
+      },
+      {
+        id: 'act-svg-studio',
+        label: en ? 'SVG Studio: AI icon generator & local vectorizer' : 'Estúdio SVG: gerador IA e vetorizador local (0 MB)',
+        group: en ? 'AI & Automation' : 'IA e Automação',
+        icon: Wand2,
+        run: () => window.dispatchEvent(new CustomEvent('scirender:open-svg-studio'))
       },
       {
         id: 'act-digitizer',
