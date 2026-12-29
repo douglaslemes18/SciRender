@@ -69,6 +69,7 @@ export const BaseNodeSchema = z.object({
   flipY: z.boolean().default(false),
   visible: z.boolean().default(true),
   locked: z.boolean().default(false),
+  sizeLocked: z.boolean().optional(),
   opacity: z.number().finite().min(0).max(1).default(1)
 });
 export type BaseNode = z.infer<typeof BaseNodeSchema>;

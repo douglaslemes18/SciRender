@@ -278,6 +278,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   const [placement, setPlacement] = useState<DraftPlacement>(hasExistingNodes ? 'below' : 'replace');
   // By default only SVG icons are active; "Both" is off unless user explicitly toggles both cards/button
   const [insertMode, setInsertMode] = useState<InsertMode>('iconsOnly');
+  const [autoArrowsForIcons, setAutoArrowsForIcons] = useState<boolean>(true);
   const [building, setBuilding] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -515,11 +516,23 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   }, [plan, includedEntIds]);
 
   const effectivePlan = useMemo<ScientificDraftPlan>(() => {
-    if (insertMode === 'iconsOnly') {
+    if (insertMode === 'iconsOnly' && !autoArrowsForIcons) {
       return { entities: previewPlan.entities, relations: [] };
     }
+    if (insertMode === 'iconsOnly' && autoArrowsForIcons && previewPlan.relations.length === 0 && previewPlan.entities.length >= 2) {
+      return {
+        entities: previewPlan.entities,
+        relations: previewPlan.entities.slice(0, -1).map((e, i) => ({
+          id: `seq_${i}`,
+          fromId: e.id,
+          toId: previewPlan.entities[i + 1]!.id,
+          kind: 'activates' as const,
+          label: ''
+        }))
+      };
+    }
     return previewPlan;
-  }, [previewPlan, insertMode]);
+  }, [previewPlan, insertMode, autoArrowsForIcons]);
 
   const chosenIconMap = useMemo(() => {
     const m = new Map<string, CatalogItem | null>();
@@ -539,7 +552,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
 
   const useIcons = insertMode !== 'schematicOnly';
   const useSchematic = insertMode !== 'iconsOnly';
-  const includeArrows = useSchematic;
+  const includeArrows = useSchematic || autoArrowsForIcons;
 
   const handleGenerate = async () => {
     if (effectivePlan.entities.length === 0 || building) return;
@@ -647,16 +660,16 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
         className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <FileText className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="text-draft-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="text-draft-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'Methods / Abstract → Figure Draft' : 'Texto (Methods / Abstract) → Rascunho de Figura'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Live dual preview (real SVGs + flow) · Pick icons & choose exactly what to insert.'
                   : 'Pré-visualização dupla ao vivo (SVGs reais + esquema) · Escolha os ícones e o que inserir.'}
@@ -667,14 +680,14 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="sf-scroll flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+        <div className="sf-modal-body sf-scroll space-y-3 p-3.5 sm:p-5">
           {errorMsg && (
             <div
               role="alert"
@@ -922,18 +935,40 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                       : 'border-slate-200 bg-slate-50/70 opacity-75 hover:border-teal-300 hover:opacity-100'
                   }`}
                 >
-                  <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+                  <div className="flex items-center justify-between gap-2 px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
                     <span>{en ? '1. Real SVG icons preview' : '1. Ícones SVG reais'}</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[9px] font-semibold normal-case ${
-                        useIcons ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {useIcons ? (en ? '✓ Selected' : '✓ Ativo') : (en ? 'Click to add' : 'Clique p/ ativar')}
-                    </span>
+                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {insertMode === 'iconsOnly' && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={autoArrowsForIcons}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAutoArrowsForIcons((v) => !v);
+                          }}
+                          title={en ? 'Connect SVG icons with automatic magnetic arrows' : 'Conectar ícones SVG com setas magnéticas automáticas'}
+                          className={`sf-focus inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-semibold normal-case transition-colors ${
+                            autoArrowsForIcons
+                              ? 'border-teal-500 bg-teal-50 text-teal-800'
+                              : 'border-slate-300 bg-white text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          <span>{en ? 'Auto arrows' : 'Setas auto.'}</span>
+                          <span>{autoArrowsForIcons ? 'ON' : 'OFF'}</span>
+                        </button>
+                      )}
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[9px] font-semibold normal-case ${
+                          useIcons ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {useIcons ? (en ? '✓ Selected' : '✓ Ativo') : (en ? 'Click to add' : 'Clique p/ ativar')}
+                      </span>
+                    </div>
                   </div>
                   <DraftSchematicPreview
-                    plan={previewPlan}
+                    plan={insertMode === 'iconsOnly' && autoArrowsForIcons ? effectivePlan : previewPlan}
                     layout={layout}
                     showArrows={includeArrows}
                     iconByEntId={chosenIconMap}
@@ -1113,11 +1148,11 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+        <div className="sf-modal-footer justify-between bg-slate-50">
           <button
             type="button"
             onClick={onClose}
-            className="sf-focus shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="sf-focus min-h-9 shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-100"
           >
             {en ? 'Cancel' : 'Cancelar'}
           </button>
@@ -1125,10 +1160,10 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
             type="button"
             disabled={effectivePlan.entities.length === 0 || building}
             onClick={() => void handleGenerate()}
-            className="sf-focus inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0b6e66] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#085952] disabled:opacity-45"
+            className="sf-focus inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#085952] disabled:opacity-45"
           >
-            {building ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            <span>{building ? (en ? 'Inserting…' : 'Inserindo…') : insertButtonLabel}</span>
+            {building ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Plus className="h-3.5 w-3.5 shrink-0" />}
+            <span className="truncate">{building ? (en ? 'Inserting…' : 'Inserindo…') : insertButtonLabel}</span>
           </button>
         </div>
       </div>

@@ -49,8 +49,8 @@ const DICT = {
   'topbar.toggleInspector': { 'pt-BR': 'Mostrar/encolher painel Inspetor', en: 'Toggle Inspector sidebar' },
   'drop.title': { 'pt-BR': 'Solte sua imagem ou projeto aqui', en: 'Drop your image or project here' },
   'drop.subtitle': {
-    'pt-BR': 'PNG, JPG, WebP (abre removedor de fundo), SVG (sanitizado) ou .scifig',
-    en: 'PNG, JPG, WebP (opens background remover), SVG (sanitized), or .scifig'
+    'pt-BR': 'PNG, JPG, WebP, SVG (sanitizado) ou .scifig',
+    en: 'PNG, JPG, WebP, SVG (sanitized), or .scifig'
   },
 
   // Left Sidebar
@@ -296,6 +296,14 @@ function loadInitialLocale(): Locale {
   return detectLocaleFromEnvironment({ search, saved, languages, timeZone });
 }
 
+export function getCurrentLocale(): Locale {
+  if (typeof document !== 'undefined' && document.documentElement.dataset.langSynced === '1') {
+    const lang = document.documentElement.lang;
+    if (lang === 'en' || lang === 'pt-BR') return lang;
+  }
+  return loadInitialLocale();
+}
+
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(loadInitialLocale);
 
@@ -310,6 +318,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale;
+    document.documentElement.dataset.langSynced = '1';
     const isEditor = window.location.pathname.startsWith('/editor');
     if (isEditor) {
       document.title =
@@ -345,33 +354,44 @@ export function useI18n(): I18nContextValue {
   return ctx;
 }
 
-export function LanguageToggle() {
+export function LanguageToggle({ variant = 'compact' }: { variant?: 'compact' | 'full' } = {}) {
   const { locale, setLocale } = useI18n();
+  const isFull = variant === 'full';
   return (
     <div
       role="group"
       aria-label="Language / Idioma"
-      className="flex shrink-0 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-semibold"
+      className={`flex shrink-0 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 font-semibold ${
+        isFull ? 'gap-0.5 text-[11px]' : 'text-[10px]'
+      }`}
     >
       <button
         type="button"
         onClick={() => setLocale('pt-BR')}
         aria-pressed={locale === 'pt-BR'}
-        className={`sf-focus rounded px-1.5 py-0.5 transition-colors ${
-          locale === 'pt-BR' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+        className={`sf-focus rounded transition-colors whitespace-nowrap ${
+          isFull ? 'px-2.5 py-1.5 min-h-[34px]' : 'px-1.5 py-0.5'
+        } ${
+          locale === 'pt-BR'
+            ? 'bg-teal-700 text-white shadow-xs'
+            : 'text-slate-600 hover:bg-white hover:text-slate-900'
         }`}
       >
-        PT
+        {isFull ? 'Português' : 'PT'}
       </button>
       <button
         type="button"
         onClick={() => setLocale('en')}
         aria-pressed={locale === 'en'}
-        className={`sf-focus rounded px-1.5 py-0.5 transition-colors ${
-          locale === 'en' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+        className={`sf-focus rounded transition-colors whitespace-nowrap ${
+          isFull ? 'px-2.5 py-1.5 min-h-[34px]' : 'px-1.5 py-0.5'
+        } ${
+          locale === 'en'
+            ? 'bg-teal-700 text-white shadow-xs'
+            : 'text-slate-600 hover:bg-white hover:text-slate-900'
         }`}
       >
-        EN
+        {isFull ? 'English' : 'EN'}
       </button>
     </div>
   );

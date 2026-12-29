@@ -242,18 +242,18 @@ export function PlotDigitizerModal({ open, onClose, onSendToChartBuilder }: Plot
         aria-modal="true"
         aria-labelledby="digitizer-title"
         tabIndex={-1}
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <ScanLine className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="digitizer-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="digitizer-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'Plot Digitizer (Image → Vector Chart)' : 'Digitalizador de Gráficos (Imagem → Vetor)'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Zero-download pixel reader (0 MB) — calibrate X/Y, sample color, export straight to editable SVG chart.'
                   : 'Leitura local de pixels (0 MB) — calibre X/Y, clique na cor da curva e envie para o gerador vetorial.'}
@@ -264,13 +264,13 @@ export function PlotDigitizerModal({ open, onClose, onSendToChartBuilder }: Plot
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[1fr_296px]">
+        <div className="sf-modal-body grid grid-cols-1 md:grid-cols-[1fr_296px] md:overflow-hidden">
           {/* Left: Chart Image Canvas */}
           <div className="flex min-h-[280px] flex-col gap-2 bg-slate-100 p-4">
             {!dataUrl ? (

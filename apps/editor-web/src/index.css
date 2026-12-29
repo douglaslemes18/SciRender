@@ -159,6 +159,97 @@ input[type="color"]::-moz-color-swatch {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+.sf-scroll-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* Reusable mobile-friendly modal layout primitives (in @layer components so Tailwind v4 utilities always win) */
+@layer components {
+  .sf-modal-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-bottom: 1px solid var(--sf-border);
+    padding: 0.625rem 0.875rem;
+  }
+  @media (min-width: 640px) {
+    .sf-modal-header {
+      padding: 0.875rem 1.25rem;
+    }
+  }
+
+  .sf-modal-chips {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.375rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    border-bottom: 1px solid var(--sf-border);
+    background: var(--sf-surface-subtle);
+    padding: 0.375rem 0.875rem;
+    scrollbar-width: none;
+  }
+  .sf-modal-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .sf-modal-chips > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  @media (min-width: 640px) {
+    .sf-modal-chips {
+      flex-wrap: wrap;
+      overflow-x: visible;
+      padding: 0.5rem 1.25rem;
+    }
+  }
+
+  .sf-modal-body {
+    min-height: 0;
+    flex: 1 1 0%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .sf-modal-footer {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    border-top: 1px solid var(--sf-border);
+    padding: 0.625rem 0.875rem calc(0.625rem + env(safe-area-inset-bottom, 0px));
+  }
+  @media (min-width: 640px) {
+    .sf-modal-footer {
+      padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+}
+
+/* Subtle glass surface for draggable FloatingQuickToolbar */
+.sf-floating-bar {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(203, 213, 225, 0.85);
+  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.14), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+}
+:root[data-theme="dark"] .sf-floating-bar {
+  background: rgba(17, 24, 39, 0.86);
+  border-color: rgba(51, 70, 99, 0.85);
+  box-shadow: 0 10px 28px -6px rgba(0, 0, 0, 0.45), 0 2px 6px -1px rgba(0, 0, 0, 0.25);
+}
+
 button,
 a,
 [role="button"] {
@@ -188,15 +279,15 @@ a,
   }
 
   /* Native full-height mobile modal sheets without clipped footers or keyboard overflow */
-  [role="dialog"][aria-modal="true"] {
+  [role="dialog"][aria-modal="true"]:not(.sf-bottom-sheet) {
     max-height: 94dvh !important;
     width: 100% !important;
   }
 }
 
-/* Extra-compact height handling for landscape phones (e.g. 844×390) */
-@media (max-height: 500px) and (max-width: 900px) {
-  [role="dialog"][aria-modal="true"] {
+/* Extra-compact height handling for landscape phones (e.g. 844×390, 932×430) */
+@media (max-height: 500px) and (max-width: 960px) {
+  [role="dialog"][aria-modal="true"]:not(.sf-bottom-sheet) {
     max-height: 96dvh !important;
     border-radius: 12px !important;
   }
@@ -253,9 +344,31 @@ a,
   background-color: #111827 !important;
 }
 
-/* Keep scientific SVG paper previews crisp white even in dark mode (black skeletal bonds/axes) */
+/* Keep scientific SVG paper previews crisp white with dark ink even in dark mode */
 :root[data-theme="dark"] .sf-paper-preview {
   background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+:root[data-theme="dark"] .sf-paper-preview .text-slate-950,
+:root[data-theme="dark"] .sf-paper-preview .text-slate-900,
+:root[data-theme="dark"] .sf-paper-preview .text-slate-800 {
+  color: #0f172a !important;
+}
+:root[data-theme="dark"] .sf-paper-preview .text-slate-700,
+:root[data-theme="dark"] .sf-paper-preview .text-slate-600 {
+  color: #334155 !important;
+}
+:root[data-theme="dark"] .sf-paper-preview .text-slate-500,
+:root[data-theme="dark"] .sf-paper-preview .text-slate-400 {
+  color: #64748b !important;
+}
+:root[data-theme="dark"] .sf-paper-preview .border-slate-100,
+:root[data-theme="dark"] .sf-paper-preview .border-slate-200 {
+  border-color: #e2e8f0 !important;
+}
+:root[data-theme="dark"] .sf-paper-preview .bg-slate-50\/70,
+:root[data-theme="dark"] .sf-paper-preview .bg-slate-50 {
+  background-color: #f8fafc !important;
 }
 
 :root[data-theme="dark"] .bg-\[\#f7f9fb\],

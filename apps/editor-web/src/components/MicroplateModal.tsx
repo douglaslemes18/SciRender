@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -181,6 +181,17 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
 
   const filledCount = Object.keys(spec.wells).length;
 
+  useEffect(() => {
+    if (!painting) return;
+    const stop = () => setPainting(false);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    return () => {
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+  }, [painting]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-[2px] sm:p-5"
@@ -195,19 +206,19 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
         aria-modal="true"
         aria-labelledby="microplate-modal-title"
         tabIndex={-1}
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <Grid3X3 className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="microplate-modal-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="microplate-modal-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'Microplate & Assay Designer (6–96 wells)' : 'Designer de Microplacas & Ensaios (6–96 poços)'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Click/drag wells, click row/column headers to fill, or paint 1:2 serial dilution gradients.'
                   : 'Clique/arraste nos poços, clique na letra/número para preencher linha/coluna ou pinte gradiente 1:2.'}
@@ -218,15 +229,15 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Presets Bar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/70 px-5 py-2">
-          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+        {/* Presets Bar (single scrollable row on mobile) */}
+        <div className="sf-modal-chips">
+          <span className="mr-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
             {en ? 'Presets:' : 'Modelos:'}
           </span>
           {MICROPLATE_PRESETS.map((p) => (
@@ -246,7 +257,7 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
         </div>
 
         {/* Body */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[minmax(280px,330px)_1fr]">
+        <div className="sf-modal-body grid grid-cols-1 md:grid-cols-[minmax(280px,330px)_1fr] md:overflow-hidden">
           {/* Left: Format & Condition Brushes */}
           <div className="sf-scroll space-y-4 border-b border-slate-200 p-4 md:overflow-y-auto md:border-r md:border-b-0">
             {/* Format selector */}
@@ -496,17 +507,46 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
                 ))}
               </div>
 
-              {/* Live Legend */}
+              {/* Interactive Live Legend: tap swatch to recolor (legend + wells + SVG), tap label to select brush */}
               {spec.showLegend && (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2.5">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 border-t border-slate-100 pt-2.5">
                   {spec.groups.map((g) => (
-                    <span key={g.id} className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-700">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full border border-slate-700"
+                    <div
+                      key={g.id}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        activeGroupId === g.id
+                          ? 'border-teal-400 bg-teal-50/70 text-teal-950'
+                          : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-teal-300'
+                      }`}
+                    >
+                      <label
+                        title={en ? `Change color for ${g.name}` : `Alterar cor de ${g.name}`}
+                        className="relative flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-slate-700 shadow-2xs focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-1"
                         style={{ backgroundColor: g.color }}
-                      />
-                      <span>{g.name}</span>
-                    </span>
+                      >
+                        <input
+                          type="color"
+                          aria-label={en ? `Color for ${g.name}` : `Cor de ${g.name}`}
+                          value={g.color}
+                          onChange={(e) => {
+                            const color = e.target.value;
+                            setSpec((prev) => ({
+                              ...prev,
+                              groups: prev.groups.map((x) => (x.id === g.id ? { ...x, color } : x))
+                            }));
+                            setActiveGroupId(g.id);
+                          }}
+                          className="h-6 w-6 shrink-0 cursor-pointer opacity-0"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGroupId(g.id)}
+                        className="sf-focus rounded px-0.5 text-left"
+                      >
+                        {g.name}
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -524,11 +564,11 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-3">
+        <div className="sf-modal-footer bg-white">
           <button
             type="button"
             onClick={() => void handleCopySvg()}
-            className="sf-focus inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+            className="sf-focus inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-teal-700" /> : <Copy className="h-3.5 w-3.5" />}
             {copied ? (en ? 'Copied!' : 'Copiado!') : en ? 'Copy SVG' : 'Copiar SVG'}
@@ -536,17 +576,18 @@ export function MicroplateModal({ open, onClose }: MicroplateModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="sf-focus h-9 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="sf-focus inline-flex min-h-9 items-center justify-center rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50"
           >
             {en ? 'Cancel' : 'Cancelar'}
           </button>
           <button
             type="button"
             onClick={handleInsert}
-            className="sf-focus inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 text-xs font-semibold text-white shadow-xs hover:bg-[#085952]"
+            className="sf-focus inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs hover:bg-[#085952]"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            {en ? 'Insert plate into figure' : 'Inserir placa na figura'}
+            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">{en ? 'Insert plate' : 'Inserir placa'}</span>
+            <span className="hidden sm:inline">{en ? 'Insert plate into figure' : 'Inserir placa na figura'}</span>
           </button>
         </div>
       </div>

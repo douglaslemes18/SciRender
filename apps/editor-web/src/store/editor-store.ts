@@ -20,6 +20,8 @@ import {
   pruneUnusedAssets,
   ptToCssPx,
   recomputeConnectorBounds,
+  bypassAndUnlinkNode,
+  chooseBestAnchorPair,
   splitConnectorWithNode,
   syncAnchoredConnectors,
   toCssPx,
@@ -70,6 +72,7 @@ import {
   type SavedUserTemplateRecord,
   type SavedUserUploadRecord
 } from '../lib/local-db.js';
+import { getCurrentLocale } from '../lib/i18n.js';
 import { sanitizeSvgClient } from '../lib/sanitize-svg.js';
 import { loadStaticSources, searchStaticCatalog } from '../lib/static-catalog.js';
 import type { ProcessedUserUpload } from '../lib/upload-sanitizer.js';
@@ -203,7 +206,7 @@ function persistCatalogList(key: string, items: CatalogItem[]): void {
 
 function isEnglishLocale(): boolean {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem('scirender-lang-v1') === 'en';
+    return getCurrentLocale() === 'en';
   } catch {
     return false;
   }
@@ -365,6 +368,7 @@ interface EditorStore {
   deleteAnnotation: (id: string) => void;
   openBgEditorForUpload: (upload: ProcessedUserUpload, sourceDataUrl: string) => void;
   openBgEditorForNode: (nodeId: string) => void;
+  restoreOriginalImageForNode: (nodeId: string) => void;
   closeBgEditor: () => void;
   keepOriginalFromBgEditor: () => void;
   applyBgEditorResult: (transparentPngDataUrl: string, width: number, height: number, originalDataUrl: string) => void;
@@ -379,6 +383,7 @@ interface EditorStore {
   addText: (initialText?: string, x?: number, y?: number) => void;
   addConnector: (curveStyle?: ConnectorNode['curveStyle'], endMarker?: ConnectorNode['endMarker']) => void;
   createConnectorBetween: (source: ConnectorAnchor, target: ConnectorAnchor, curveStyle?: ConnectorNode['curveStyle']) => void;
+  autoConnectNodes: (direction: 'horizontal' | 'vertical' | 'snake' | 'circular' | 'order') => number;
   attachConnectorEndpoint: (connId: string, end: 'source' | 'target', anchor: ConnectorAnchor, commit?: boolean) => void;
   flipConnectorDirection: (connId: string) => void;
   resetConnectorCurve: (connId: string) => void;
@@ -391,6 +396,7 @@ interface EditorStore {
   renameNode: (nodeId: string, name: string) => void;
   toggleNodeVisibility: (nodeId: string) => void;
   toggleNodeLock: (nodeId: string) => void;
+  toggleNodeSizeLock: (nodeId?: string) => void;
   moveNodeOrder: (nodeId: string, direction: 'up' | 'down' | 'front' | 'back') => void;
   reorderLayer: (draggedId: string, targetId: string, placeAbove: boolean) => void;
   insertProtocolFlowchart: (opts: {
@@ -433,6 +439,7 @@ interface EditorStore {
   resizeTo: (nodeId: string, x: number, y: number, width: number, height: number) => void;
   endDrag: () => void;
   insertNodeIntoConnector: (connId: string, nodeId: string) => boolean;
+  unlinkNodeConnectors: (nodeId: string) => 'reconnected' | 'detached' | 'none';
   setIconColorOverride: (nodeId: string, originalHex: string, replacementHex: string) => void;
   setIconColorOverridesBatch: (nodeId: string, overrides: Record<string, string>) => void;
   resetIconColors: (nodeId: string) => void;
@@ -1210,10 +1217,10 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         autosaveTimer = null;
       }
       set({ saveState: 'saving' });
-      const { doc, svgAssets, activeProjectId } = get();
+      const { doc, svgAssets, originalRasterDataByAsset, activeProjectId } = get();
       try {
         const [savedAt] = await Promise.all([
-          saveWorkspaceLocal(doc, svgAssets),
+          saveWorkspaceLocal(doc, svgAssets, originalRasterDataByAsset),
           activeProjectId
             ? saveProjectLocal(activeProjectId, doc, svgAssets).then((rec) => {
                 set((s) => ({
@@ -1250,12 +1257,27 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         }
         const saved = await loadWorkspaceLocal();
         if (saved && (saved.doc.nodeOrder.length > 0 || saved.doc.panels.length > 0)) {
+          // Do not clobber user edits made before async IndexedDB hydration resolved
+          if (get().doc.nodeOrder.length > 0 || get().history.undoCount > 0) {
+            set((s) => ({
+              svgAssets: { ...saved.userSvgAssets, ...s.svgAssets },
+              originalRasterDataByAsset: {
+                ...(saved.originalRasterDataByAsset ?? {}),
+                ...s.originalRasterDataByAsset
+              }
+            }));
+            return;
+          }
           get().commandManager.reset(saved.doc);
-          const isEn = typeof localStorage !== 'undefined' && localStorage.getItem('scirender-lang-v1') === 'en';
+          const isEn = getCurrentLocale() === 'en';
           set((s) => ({
             doc: get().commandManager.getState(),
             history: get().commandManager.getHistoryInfo(),
-            svgAssets: { ...s.svgAssets, ...saved.userSvgAssets },
+            svgAssets: { ...saved.userSvgAssets, ...s.svgAssets },
+            originalRasterDataByAsset: {
+              ...(saved.originalRasterDataByAsset ?? {}),
+              ...s.originalRasterDataByAsset
+            },
             saveState: 'saved',
             lastSavedAt: saved.savedAt,
             mode: 'workspace',
@@ -1942,12 +1964,61 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             license: 'Upload Local',
             sourceUrl: 'https://local.invalid/upload'
           };
+          pruneUnusedAssets(draft);
         });
         commitDoc(next, {
-          statusMessage: `Fundo de “${editor.title}” atualizado.`
+          statusMessage: isEnglishLocale()
+            ? `Background of “${editor.title}” updated (original preserved).`
+            : `Fundo de “${editor.title}” atualizado (original preservado).`
         });
         state.bumpBitmapVersion();
       }
+    },
+
+    restoreOriginalImageForNode: (nodeId) => {
+      const state = get();
+      const node = state.doc.nodes[nodeId];
+      if (!node || node.type !== 'icon') return;
+      const ic = node as IconNode;
+      const origUrl = state.originalRasterDataByAsset[ic.assetId];
+      if (!origUrl) {
+        set({
+          statusMessage: isEnglishLocale()
+            ? 'No original image saved for this element.'
+            : 'Nenhuma imagem original salva para este elemento.'
+        });
+        return;
+      }
+      const vb = ic.sourceViewBox ?? { x: 0, y: 0, width: ic.width || 200, height: ic.height || 200 };
+      const restoredHash = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}_orig`;
+      const restoredAssetId = `upload_img_${restoredHash}`;
+      const restoredSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vb.width} ${vb.height}"><image href="${origUrl}" width="${vb.width}" height="${vb.height}" preserveAspectRatio="xMidYMid meet"/></svg>`;
+      set((s) => ({
+        svgAssets: { ...s.svgAssets, [restoredAssetId]: restoredSvg },
+        extractedColorsByAsset: { ...s.extractedColorsByAsset, [restoredAssetId]: [] },
+        originalRasterDataByAsset: { ...s.originalRasterDataByAsset, [restoredAssetId]: origUrl }
+      }));
+      const next = state.commandManager.execute('Restaurar imagem original', (draft) => {
+        const n = draft.nodes[nodeId];
+        if (n && n.type === 'icon') {
+          n.assetId = restoredAssetId;
+          n.sourceViewBox = vb;
+        }
+        draft.assetsManifest[restoredAssetId] = {
+          assetId: restoredAssetId,
+          hash: restoredHash,
+          title: ic.name ?? 'Imagem',
+          source: 'user-upload',
+          author: 'Usuário (local)',
+          license: 'Upload Local',
+          sourceUrl: 'https://local.invalid/upload'
+        };
+        pruneUnusedAssets(draft);
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale() ? 'Original image restored.' : 'Imagem original restaurada.'
+      });
+      state.bumpBitmapVersion();
     },
 
     applyJournalPresetAction: (presetId) => {
@@ -2030,6 +2101,158 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         draft.nodeOrder.push(id);
       });
       commitDoc(next, { selectedNodeId: id, selectedNodeIds: [id], tool: 'select' });
+    },
+
+    autoConnectNodes: (direction) => {
+      const state = get();
+      const docNow = state.doc;
+      const isEn = isEnglishLocale();
+
+      // Prefer selected non-connector nodes (when >=2); otherwise all visible icons/shapes on canvas
+      const selValid = state.selectedNodeIds
+        .map((id) => docNow.nodes[id])
+        .filter((n): n is SceneNode => Boolean(n && n.visible && n.type !== 'connector'));
+
+      let targets: SceneNode[] = selValid;
+      if (targets.length < 2) {
+        const primary = docNow.nodeOrder
+          .map((id) => docNow.nodes[id])
+          .filter((n): n is SceneNode => Boolean(n && n.visible && (n.type === 'icon' || n.type === 'shape')));
+        targets =
+          primary.length >= 2
+            ? primary
+            : docNow.nodeOrder
+                .map((id) => docNow.nodes[id])
+                .filter((n): n is SceneNode => Boolean(n && n.visible && n.type !== 'connector'));
+      }
+
+      if (targets.length < 2) {
+        set({
+          statusMessage: isEn
+            ? 'Add at least 2 SVGs/elements to auto-connect arrows.'
+            : 'Adicione pelo menos 2 SVGs/elementos para conectar setas automaticamente.'
+        });
+        return 0;
+      }
+
+      const cx = (n: SceneNode) => n.x + n.width / 2;
+      const cy = (n: SceneNode) => n.y + n.height / 2;
+      const ordered = [...targets];
+
+      if (direction === 'horizontal') {
+        ordered.sort((a, b) => (cx(a) !== cx(b) ? cx(a) - cx(b) : cy(a) - cy(b)));
+      } else if (direction === 'vertical') {
+        ordered.sort((a, b) => (cy(a) !== cy(b) ? cy(a) - cy(b) : cx(a) - cx(b)));
+      } else if (direction === 'snake') {
+        // Cluster into horizontal rows, alternate L→R / R→L per row
+        const avgH = ordered.reduce((acc, n) => acc + n.height, 0) / ordered.length;
+        const rowTol = Math.max(40, avgH * 0.7);
+        const byY = [...ordered].sort((a, b) => cy(a) - cy(b));
+        const rows: SceneNode[][] = [];
+        for (const n of byY) {
+          const lastRow = rows[rows.length - 1];
+          if (!lastRow || Math.abs(cy(n) - cy(lastRow[0]!)) > rowTol) {
+            rows.push([n]);
+          } else {
+            lastRow.push(n);
+          }
+        }
+        ordered.length = 0;
+        rows.forEach((row, rIdx) => {
+          row.sort((a, b) => (rIdx % 2 === 0 ? cx(a) - cx(b) : cx(b) - cx(a)));
+          ordered.push(...row);
+        });
+      } else if (direction === 'circular') {
+        const meanX = ordered.reduce((acc, n) => acc + cx(n), 0) / ordered.length;
+        const meanY = ordered.reduce((acc, n) => acc + cy(n), 0) / ordered.length;
+        ordered.sort((a, b) => Math.atan2(cy(a) - meanY, cx(a) - meanX) - Math.atan2(cy(b) - meanY, cx(b) - meanX));
+      }
+      // direction === 'order' keeps selection / insertion order as-is
+
+      const pairs: Array<[SceneNode, SceneNode]> = [];
+      for (let i = 0; i < ordered.length - 1; i++) {
+        pairs.push([ordered[i]!, ordered[i + 1]!]);
+      }
+      if (direction === 'circular' && ordered.length >= 3) {
+        pairs.push([ordered[ordered.length - 1]!, ordered[0]!]);
+      }
+
+      // Skip any pair that already has an existing connector between them
+      const existingPairs = new Set<string>();
+      for (const id of docNow.nodeOrder) {
+        const n = docNow.nodes[id];
+        if (!n || n.type !== 'connector') continue;
+        const sId = n.sourceAnchor.nodeId;
+        const tId = n.targetAnchor.nodeId;
+        if (sId && tId) existingPairs.add(`${sId}→${tId}`);
+      }
+
+      const toCreate = pairs.filter(([a, b]) => !existingPairs.has(`${a.id}→${b.id}`));
+      if (toCreate.length === 0) {
+        set({
+          statusMessage: isEn
+            ? 'All selected elements are already connected in this direction.'
+            : 'Os elementos já estão conectados nesse sentido.'
+        });
+        return 0;
+      }
+
+      const dirLabel: Record<typeof direction, { pt: string; en: string }> = {
+        horizontal: { pt: 'horizontal', en: 'horizontal' },
+        vertical: { pt: 'vertical', en: 'vertical' },
+        snake: { pt: '2 linhas (serpente)', en: '2 rows (snake)' },
+        circular: { pt: 'circular', en: 'circular' },
+        order: { pt: 'ordem', en: 'order' }
+      };
+
+      const createdIds: string[] = [];
+      const next = get().commandManager.execute(
+        isEn ? `Auto-connect arrows (${dirLabel[direction].en})` : `Auto-conectar setas (${dirLabel[direction].pt})`,
+        (draft) => {
+          for (const [srcNode, tgtNode] of toCreate) {
+            const pair = chooseBestAnchorPair(srcNode, tgtNode);
+            const id = `conn_auto_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+            const conn: ConnectorNode = {
+              id,
+              type: 'connector',
+              name: isEn ? 'Arrow' : 'Seta',
+              parentId: null,
+              x: Math.min(pair.source.x, pair.target.x),
+              y: Math.min(pair.source.y, pair.target.y),
+              width: Math.max(12, Math.abs(pair.target.x - pair.source.x)),
+              height: Math.max(12, Math.abs(pair.target.y - pair.source.y)),
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+              flipX: false,
+              flipY: false,
+              visible: true,
+              locked: false,
+              opacity: 1,
+              sourceAnchor: { ...pair.source },
+              targetAnchor: { ...pair.target },
+              curveStyle: 'straight',
+              stroke: '#0f172a',
+              strokeWidth: 2,
+              strokeStyle: 'solid',
+              startMarker: 'none',
+              endMarker: 'arrow',
+              controlPoints: []
+            };
+            recomputeConnectorBounds(conn);
+            draft.nodes[id] = conn;
+            draft.nodeOrder.push(id);
+            createdIds.push(id);
+          }
+        }
+      );
+
+      commitDoc(next, {
+        statusMessage: isEn
+          ? `Connected ${createdIds.length} automatic arrow(s) (${dirLabel[direction].en} · Ctrl+Z undoes).`
+          : `${createdIds.length} seta(s) automática(s) criada(s) (${dirLabel[direction].pt} · Ctrl+Z desfaz).`
+      });
+      return createdIds.length;
     },
 
     addText: (initialText = 'H_{2}O → Ca^{2+}', x, y) => {
@@ -2328,17 +2551,25 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       const next = get().commandManager.execute(label, (draft) => {
         const node = draft.nodes[nodeId];
         if (node) {
+          const prevW = node.width;
+          const prevH = node.height;
           updater(node);
+          if (node.sizeLocked && node.type !== 'connector') {
+            node.width = prevW;
+            node.height = prevH;
+          }
           if (node.type === 'connector') {
             recomputeConnectorBounds(node);
           } else if (node.type === 'pathBrush') {
-            const b = computePathBrushBounds(node.points, Math.max(18, node.spacing * 1.4));
-            node.x = b.x;
-            node.y = b.y;
-            node.width = b.width;
-            node.height = b.height;
+            if (!node.sizeLocked) {
+              const b = computePathBrushBounds(node.points, Math.max(18, node.spacing * 1.4));
+              node.x = b.x;
+              node.y = b.y;
+              node.width = b.width;
+              node.height = b.height;
+            }
           } else {
-            if (node.type === 'text') {
+            if (node.type === 'text' && !node.sizeLocked) {
               node.height = estimateTextBoxHeight(node);
             }
             syncAnchoredConnectors(draft, new Set([nodeId]));
@@ -2370,6 +2601,39 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         if (n) n.locked = !n.locked;
       });
       commitDoc(next);
+    },
+
+    toggleNodeSizeLock: (nodeId) => {
+      const state = get();
+      const targetIds = nodeId ? [nodeId] : state.selectedNodeIds;
+      const validIds = targetIds.filter((id) => {
+        const n = state.doc.nodes[id];
+        return Boolean(n && n.type !== 'connector');
+      });
+      if (validIds.length === 0) return;
+      const firstNode = state.doc.nodes[validIds[0]!];
+      const nextLocked = !(firstNode && firstNode.sizeLocked);
+      const next = state.commandManager.execute(
+        nextLocked ? 'Travar tamanho' : 'Destravar tamanho',
+        (draft) => {
+          for (const id of validIds) {
+            const n = draft.nodes[id];
+            if (n && n.type !== 'connector') {
+              n.sizeLocked = nextLocked;
+            }
+          }
+        }
+      );
+      const isEn = isEnglishLocale();
+      commitDoc(next, {
+        statusMessage: nextLocked
+          ? isEn
+            ? 'Size locked (object can still move without resizing).'
+            : 'Tamanho travado (você pode mover sem alterar o tamanho).'
+          : isEn
+            ? 'Size unlocked.'
+            : 'Tamanho destravado.'
+      });
     },
 
     moveNodeOrder: (nodeId, direction) => {
@@ -2875,7 +3139,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     resizeTo: (nodeId, x, y, width, height) => {
       const next = get().commandManager.updateTransaction((draft) => {
         const node = draft.nodes[nodeId];
-        if (!node || node.locked || node.type === 'connector') return;
+        if (!node || node.locked || node.sizeLocked || node.type === 'connector') return;
         node.x = Math.round(x * 10) / 10;
         node.y = Math.round(y * 10) / 10;
         node.width = Math.max(16, Math.round(width * 10) / 10);
@@ -2908,6 +3172,26 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         commitDoc(updated, { snapGuides: [] });
       }
       return ok;
+    },
+
+    unlinkNodeConnectors: (nodeId) => {
+      let mode: 'reconnected' | 'detached' | 'none' = 'none';
+      const next = get().commandManager.execute('Desvincular setas do elemento', (draft) => {
+        mode = bypassAndUnlinkNode(draft, nodeId);
+      });
+      if (mode === 'none') return 'none';
+      const en = isEnglishLocale();
+      commitDoc(next, {
+        statusMessage:
+          mode === 'reconnected'
+            ? en
+              ? 'Unlinked from flow (A → C reconnected · Ctrl+Z undoes).'
+              : 'Desvinculado do fluxo (A → C reconectado · Ctrl+Z desfaz).'
+            : en
+              ? 'Unlinked from flow (Ctrl+Z undoes).'
+              : 'Desvinculado do fluxo (Ctrl+Z desfaz).'
+      });
+      return mode;
     },
 
     setIconColorOverride: (nodeId, originalHex, replacementHex) => {
@@ -2943,8 +3227,10 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         const node = draft.nodes[nodeId];
         if (node && node.type === 'text') {
           node.fontSizePt = Math.max(2, Math.min(96, Math.round(fontSizePt * 2) / 2));
-          node.height = estimateTextBoxHeight(node);
-          syncAnchoredConnectors(draft, new Set([nodeId]));
+          if (!node.sizeLocked) {
+            node.height = estimateTextBoxHeight(node);
+            syncAnchoredConnectors(draft, new Set([nodeId]));
+          }
         }
       });
       commitDoc(next);

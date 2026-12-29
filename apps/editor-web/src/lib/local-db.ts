@@ -45,6 +45,7 @@ export interface SavedUserUploadRecord {
 export interface SavedWorkspacePayload {
   doc: SceneGraph;
   userSvgAssets: Record<string, string>;
+  originalRasterDataByAsset?: Record<string, string>;
   savedAt: string;
 }
 
@@ -76,19 +77,31 @@ function openDb(): Promise<IDBDatabase> {
 
 export async function saveWorkspaceLocal(
   doc: SceneGraph,
-  svgAssets: Readonly<Record<string, string>>
+  svgAssets: Readonly<Record<string, string>>,
+  originalRasterDataByAsset?: Readonly<Record<string, string>>
 ): Promise<string> {
   const db = await openDb();
   const savedAt = new Date().toISOString();
-  // Persist SVGs referenced by active nodes so closing/reopening restores offline too
+  // Persist SVGs (and original raster bytes for 1-click restore) referenced by active nodes
   const referenced: Record<string, string> = {};
+  const referencedOriginals: Record<string, string> = {};
   for (const id of doc.nodeOrder) {
     const node = doc.nodes[id];
-    if (node && node.type === 'icon' && svgAssets[node.assetId]) {
-      referenced[node.assetId] = svgAssets[node.assetId]!;
+    if (node && node.type === 'icon') {
+      if (svgAssets[node.assetId]) {
+        referenced[node.assetId] = svgAssets[node.assetId]!;
+      }
+      if (originalRasterDataByAsset && originalRasterDataByAsset[node.assetId]) {
+        referencedOriginals[node.assetId] = originalRasterDataByAsset[node.assetId]!;
+      }
     }
   }
-  const payload: SavedWorkspacePayload = { doc, userSvgAssets: referenced, savedAt };
+  const payload: SavedWorkspacePayload = {
+    doc,
+    userSvgAssets: referenced,
+    originalRasterDataByAsset: referencedOriginals,
+    savedAt
+  };
 
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_WORKSPACE, 'readwrite');
@@ -118,6 +131,7 @@ export async function loadWorkspaceLocal(): Promise<SavedWorkspacePayload | null
     return {
       doc: validDoc,
       userSvgAssets: candidate.userSvgAssets ?? {},
+      originalRasterDataByAsset: candidate.originalRasterDataByAsset ?? {},
       savedAt: typeof candidate.savedAt === 'string' ? candidate.savedAt : new Date().toISOString()
     };
   } catch {

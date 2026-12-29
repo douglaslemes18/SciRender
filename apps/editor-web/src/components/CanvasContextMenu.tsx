@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { ConnectorNode } from '@scifig/editor-core';
 import { useI18n } from '../lib/i18n.js';
+import { formatShortcutLabel, useShortcuts } from '../lib/shortcuts.js';
 import { useEditorStore } from '../store/editor-store.js';
 
 export interface ContextMenuState {
@@ -37,6 +38,7 @@ interface CanvasContextMenuProps {
 export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
   const { locale } = useI18n();
   const en = locale === 'en';
+  const { shortcuts } = useShortcuts();
 
   const doc = useEditorStore((s) => s.doc);
   const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
@@ -49,6 +51,7 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
   const groupSelected = useEditorStore((s) => s.groupSelected);
   const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
   const toggleNodeLock = useEditorStore((s) => s.toggleNodeLock);
+  const toggleNodeSizeLock = useEditorStore((s) => s.toggleNodeSizeLock);
   const updateNode = useEditorStore((s) => s.updateNode);
   const flipConnectorDirection = useEditorStore((s) => s.flipConnectorDirection);
   const selectAll = useEditorStore((s) => s.selectAll);
@@ -72,7 +75,7 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
 
   const node = menu.targetNodeId ? doc.nodes[menu.targetNodeId] : null;
   const left = Math.min(window.innerWidth - 224, Math.max(8, menu.screenX));
-  const top = Math.min(window.innerHeight - 360, Math.max(8, menu.screenY));
+  const top = Math.min(Math.max(8, window.innerHeight - 360), Math.max(8, menu.screenY));
 
   const item = (
     label: string,
@@ -83,6 +86,7 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
     <button
       key={label}
       type="button"
+      role="menuitem"
       disabled={opts?.disabled}
       onClick={() => {
         onClose();
@@ -107,26 +111,26 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
       role="menu"
       style={{ left, top }}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-50 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_40px_rgba(15,23,42,0.22)]"
+      className="sf-scroll fixed z-50 max-h-[calc(100dvh-16px)] w-52 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_40px_rgba(15,23,42,0.22)]"
     >
       {node ? (
         <>
-          {item(en ? 'Duplicate' : 'Duplicar', CopyPlus, duplicateSelected, { shortcut: 'Ctrl+D' })}
-          {item(en ? 'Copy' : 'Copiar', Copy, copySelected, { shortcut: 'Ctrl+C' })}
+          {item(en ? 'Duplicate' : 'Duplicar', CopyPlus, duplicateSelected, { shortcut: formatShortcutLabel(shortcuts.duplicate) })}
+          {item(en ? 'Copy' : 'Copiar', Copy, copySelected, { shortcut: formatShortcutLabel(shortcuts.copy) })}
           {item(en ? 'Paste' : 'Colar', Clipboard, pasteClipboard, {
-            shortcut: 'Ctrl+V',
+            shortcut: formatShortcutLabel(shortcuts.paste),
             disabled: clipboardCount === 0
           })}
           <div className="my-1 h-px bg-slate-100" />
           {item(en ? 'Bring to front' : 'Trazer para frente', ArrowUp, () => moveNodeOrder(node.id, 'front'))}
-          {item(en ? 'Bring forward' : 'Avançar um nível', ArrowUp, () => moveNodeOrder(node.id, 'up'), { shortcut: ']' })}
-          {item(en ? 'Send backward' : 'Recuar um nível', ArrowDown, () => moveNodeOrder(node.id, 'down'), { shortcut: '[' })}
+          {item(en ? 'Bring forward' : 'Avançar um nível', ArrowUp, () => moveNodeOrder(node.id, 'up'), { shortcut: formatShortcutLabel(shortcuts.bringForward) })}
+          {item(en ? 'Send backward' : 'Recuar um nível', ArrowDown, () => moveNodeOrder(node.id, 'down'), { shortcut: formatShortcutLabel(shortcuts.sendBackward) })}
           {item(en ? 'Send to back' : 'Enviar para trás', ArrowDown, () => moveNodeOrder(node.id, 'back'))}
           <div className="my-1 h-px bg-slate-100" />
           {selectedNodeIds.length > 1 &&
-            item(en ? 'Group selection' : 'Agrupar seleção', Group, groupSelected, { shortcut: 'Ctrl+G' })}
+            item(en ? 'Group selection' : 'Agrupar seleção', Group, groupSelected, { shortcut: formatShortcutLabel(shortcuts.group) })}
           {node.type === 'group' &&
-            item(en ? 'Ungroup' : 'Desagrupar', Ungroup, ungroupSelected, { shortcut: 'Ctrl+Shift+G' })}
+            item(en ? 'Ungroup' : 'Desagrupar', Ungroup, ungroupSelected, { shortcut: formatShortcutLabel(shortcuts.ungroup) })}
           {node.type === 'connector' && (
             <>
               {item(en ? 'Reverse arrow direction' : 'Inverter direção da seta', ArrowLeftRight, () =>
@@ -152,20 +156,31 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
           {node.type !== 'connector' && (
             <>
               {item(en ? 'Flip horizontal' : 'Espelhar horizontal', FlipHorizontal2, () =>
-                updateNode(node.id, (n) => { n.flipX = !n.flipX; }, 'Espelhar H')
+                updateNode(node.id, (n) => { n.flipX = !n.flipX; }, 'Espelhar H'),
+                { disabled: Boolean(node.locked) }
               )}
               {item(en ? 'Flip vertical' : 'Espelhar vertical', FlipVertical2, () =>
-                updateNode(node.id, (n) => { n.flipY = !n.flipY; }, 'Espelhar V')
+                updateNode(node.id, (n) => { n.flipY = !n.flipY; }, 'Espelhar V'),
+                { disabled: Boolean(node.locked) }
               )}
             </>
           )}
+          {node.type !== 'connector' &&
+            item(
+              node.sizeLocked
+                ? en ? 'Unlock size' : 'Destravar tamanho'
+                : en ? 'Lock size' : 'Travar tamanho',
+              node.sizeLocked ? Unlock : Lock,
+              () => toggleNodeSizeLock(selectedNodeIds.length > 1 ? undefined : node.id),
+              { shortcut: formatShortcutLabel(shortcuts.toggleSizeLock, en) }
+            )}
           {item(
-            node.locked ? (en ? 'Unlock' : 'Desbloquear') : en ? 'Lock position' : 'Bloquear posição',
+            node.locked ? (en ? 'Unlock position' : 'Desbloquear posição') : en ? 'Lock position' : 'Bloquear posição',
             node.locked ? Unlock : Lock,
             () => toggleNodeLock(node.id)
           )}
           <div className="my-1 h-px bg-slate-100" />
-          {item(en ? 'Delete' : 'Excluir', Trash2, deleteSelected, { shortcut: 'Del', danger: true })}
+          {item(en ? 'Delete' : 'Excluir', Trash2, deleteSelected, { shortcut: formatShortcutLabel(shortcuts.deleteSelected), danger: true })}
         </>
       ) : (
         <>
@@ -173,10 +188,10 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
             addText('H_{2}O → Ca^{2+}', menu.worldX, menu.worldY)
           )}
           {item(en ? 'Paste' : 'Colar', Clipboard, pasteClipboard, {
-            shortcut: 'Ctrl+V',
+            shortcut: formatShortcutLabel(shortcuts.paste),
             disabled: clipboardCount === 0
           })}
-          {item(en ? 'Select all' : 'Selecionar tudo', Group, selectAll, { shortcut: 'Ctrl+A' })}
+          {item(en ? 'Select all' : 'Selecionar tudo', Group, selectAll, { shortcut: formatShortcutLabel(shortcuts.selectAll) })}
           <div className="my-1 h-px bg-slate-100" />
           {item(en ? 'Fit artboard to screen' : 'Ajustar prancheta à tela', Maximize2, () =>
             window.dispatchEvent(new CustomEvent('scirender:fit'))

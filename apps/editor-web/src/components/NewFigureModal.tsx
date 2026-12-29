@@ -124,18 +124,20 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
         aria-modal="true"
         aria-labelledby="new-figure-title"
         tabIndex={-1}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.24)]"
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.24)]"
       >
         {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
-          <div>
-            <h2 id="new-figure-title" className="flex items-center gap-2 text-base font-semibold text-slate-950">
-              <FilePlus2 className="h-4 w-4 text-teal-700" aria-hidden="true" />
-              {isWelcome
-                ? en ? 'What would you like to create?' : 'O que você quer criar?'
-                : en ? 'New figure' : 'Nova figura'}
+        <div className="sf-modal-header">
+          <div className="min-w-0">
+            <h2 id="new-figure-title" className="flex items-center gap-2 truncate text-[14px] font-semibold text-slate-950 sm:text-base">
+              <FilePlus2 className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+              <span className="truncate">
+                {isWelcome
+                  ? en ? 'What would you like to create?' : 'O que você quer criar?'
+                  : en ? 'New figure' : 'Nova figura'}
+              </span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">
               {en
                 ? 'Choose a size and panel layout, or start from a ready scientific template.'
                 : 'Escolha o tamanho e os painéis, ou comece direto de um template científico pronto.'}
@@ -145,7 +147,7 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

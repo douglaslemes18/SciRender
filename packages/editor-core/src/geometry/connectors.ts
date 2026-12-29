@@ -416,31 +416,45 @@ export function findConnectorInsertionCandidate(
 
     const srcId = conn.sourceAnchor.nodeId;
     const tgtId = conn.targetAnchor.nodeId;
-    if (!srcId || !tgtId || srcId === tgtId) continue;
+    if (srcId && tgtId && srcId === tgtId) continue;
     if (srcId === movingNodeId || tgtId === movingNodeId) continue;
 
-    const srcNode = doc.nodes[srcId];
-    const tgtNode = doc.nodes[tgtId];
-    if (!srcNode || !tgtNode || !srcNode.visible || !tgtNode.visible) continue;
+    const srcNode = srcId ? doc.nodes[srcId] : undefined;
+    const tgtNode = tgtId ? doc.nodes[tgtId] : undefined;
+    if (srcId && (!srcNode || !srcNode.visible)) continue;
+    if (tgtId && (!tgtNode || !tgtNode.visible)) continue;
 
     const dist = distanceToConnector(conn, mcx, mcy);
     if (dist > tolerance) continue;
 
-    // Ensure the dragged center is reasonably between source and target (not sitting on top of an endpoint)
-    const distToSrc = Math.hypot(mcx - (srcNode.x + srcNode.width / 2), mcy - (srcNode.y + srcNode.height / 2));
-    const distToTgt = Math.hypot(mcx - (tgtNode.x + tgtNode.width / 2), mcy - (tgtNode.y + tgtNode.height / 2));
-    const minClear = Math.max(20, Math.min(movingBounds.width, movingBounds.height) * 0.45);
-    if (distToSrc < minClear || distToTgt < minClear) continue;
+    // Ensure the dragged center is reasonably between the two ends (not sitting right on top of an endpoint)
+    const srcCx = srcNode ? srcNode.x + srcNode.width / 2 : conn.sourceAnchor.x;
+    const srcCy = srcNode ? srcNode.y + srcNode.height / 2 : conn.sourceAnchor.y;
+    const tgtCx = tgtNode ? tgtNode.x + tgtNode.width / 2 : conn.targetAnchor.x;
+    const tgtCy = tgtNode ? tgtNode.y + tgtNode.height / 2 : conn.targetAnchor.y;
+    const distToSrc = Math.hypot(mcx - srcCx, mcy - srcCy);
+    const distToTgt = Math.hypot(mcx - tgtCx, mcy - tgtCy);
+    if (distToSrc < 18 || distToTgt < 18) continue;
 
-    const leg1 = chooseBestAnchorPair(srcNode, virtualMoving);
-    const leg2 = chooseBestAnchorPair(virtualMoving, tgtNode);
+    const leg1 = srcNode
+      ? chooseBestAnchorPair(srcNode, virtualMoving)
+      : {
+          source: { ...conn.sourceAnchor },
+          target: makeCardinalAnchor(virtualMoving, Math.abs(mcx - srcCx) >= Math.abs(mcy - srcCy) ? (mcx >= srcCx ? 'left' : 'right') : (mcy >= srcCy ? 'top' : 'bottom'))
+        };
+    const leg2 = tgtNode
+      ? chooseBestAnchorPair(virtualMoving, tgtNode)
+      : {
+          source: makeCardinalAnchor(virtualMoving, Math.abs(tgtCx - mcx) >= Math.abs(tgtCy - mcy) ? (tgtCx >= mcx ? 'right' : 'left') : (tgtCy >= mcy ? 'bottom' : 'top')),
+          target: { ...conn.targetAnchor }
+        };
 
     candidates.push({
       connId: conn.id,
-      sourceNodeId: srcId,
-      targetNodeId: tgtId,
-      sourceLabel: srcNode.name || srcNode.type,
-      targetLabel: tgtNode.name || tgtNode.type,
+      sourceNodeId: srcId ?? '',
+      targetNodeId: tgtId ?? '',
+      sourceLabel: srcNode ? (srcNode.name || srcNode.type) : 'Início',
+      targetLabel: tgtNode ? (tgtNode.name || tgtNode.type) : 'Fim',
       curveStyle: conn.curveStyle,
       stroke: conn.stroke,
       strokeWidth: conn.strokeWidth,
@@ -517,24 +531,42 @@ export function findConnectorInsertionAtPoint(
     if (!conn || conn.type !== 'connector' || !conn.visible || conn.locked) continue;
     const srcId = conn.sourceAnchor.nodeId;
     const tgtId = conn.targetAnchor.nodeId;
-    if (!srcId || !tgtId || srcId === tgtId) continue;
-    const srcNode = doc.nodes[srcId];
-    const tgtNode = doc.nodes[tgtId];
-    if (!srcNode || !tgtNode || !srcNode.visible || !tgtNode.visible) continue;
+    if (srcId && tgtId && srcId === tgtId) continue;
+    const srcNode = srcId ? doc.nodes[srcId] : undefined;
+    const tgtNode = tgtId ? doc.nodes[tgtId] : undefined;
+    if (srcId && (!srcNode || !srcNode.visible)) continue;
+    if (tgtId && (!tgtNode || !tgtNode.visible)) continue;
 
     const dist = distanceToConnector(conn, worldX, worldY);
     if (dist > tolerance) continue;
 
-    const distToSrc = Math.hypot(worldX - (srcNode.x + srcNode.width / 2), worldY - (srcNode.y + srcNode.height / 2));
-    const distToTgt = Math.hypot(worldX - (tgtNode.x + tgtNode.width / 2), worldY - (tgtNode.y + tgtNode.height / 2));
-    if (distToSrc < 24 || distToTgt < 24) continue;
+    const srcCx = srcNode ? srcNode.x + srcNode.width / 2 : conn.sourceAnchor.x;
+    const srcCy = srcNode ? srcNode.y + srcNode.height / 2 : conn.sourceAnchor.y;
+    const tgtCx = tgtNode ? tgtNode.x + tgtNode.width / 2 : conn.targetAnchor.x;
+    const tgtCy = tgtNode ? tgtNode.y + tgtNode.height / 2 : conn.targetAnchor.y;
+    const distToSrc = Math.hypot(worldX - srcCx, worldY - srcCy);
+    const distToTgt = Math.hypot(worldX - tgtCx, worldY - tgtCy);
+    if (distToSrc < 18 || distToTgt < 18) continue;
+
+    const leg1 = srcNode
+      ? chooseBestAnchorPair(srcNode, virtualNode)
+      : {
+          source: { ...conn.sourceAnchor },
+          target: makeCardinalAnchor(virtualNode, Math.abs(worldX - srcCx) >= Math.abs(worldY - srcCy) ? (worldX >= srcCx ? 'left' : 'right') : (worldY >= srcCy ? 'top' : 'bottom'))
+        };
+    const leg2 = tgtNode
+      ? chooseBestAnchorPair(virtualNode, tgtNode)
+      : {
+          source: makeCardinalAnchor(virtualNode, Math.abs(tgtCx - worldX) >= Math.abs(tgtCy - worldY) ? (tgtCx >= worldX ? 'right' : 'left') : (tgtCy >= worldY ? 'bottom' : 'top')),
+          target: { ...conn.targetAnchor }
+        };
 
     candidates.push({
       connId: conn.id,
-      sourceNodeId: srcId,
-      targetNodeId: tgtId,
-      sourceLabel: srcNode.name || srcNode.type,
-      targetLabel: tgtNode.name || tgtNode.type,
+      sourceNodeId: srcId ?? '',
+      targetNodeId: tgtId ?? '',
+      sourceLabel: srcNode ? (srcNode.name || srcNode.type) : 'Início',
+      targetLabel: tgtNode ? (tgtNode.name || tgtNode.type) : 'Fim',
       curveStyle: conn.curveStyle,
       stroke: conn.stroke,
       strokeWidth: conn.strokeWidth,
@@ -544,8 +576,8 @@ export function findConnectorInsertionAtPoint(
       distance: dist,
       origStart: { x: conn.sourceAnchor.x, y: conn.sourceAnchor.y },
       origEnd: { x: conn.targetAnchor.x, y: conn.targetAnchor.y },
-      leg1: chooseBestAnchorPair(srcNode, virtualNode),
-      leg2: chooseBestAnchorPair(virtualNode, tgtNode)
+      leg1,
+      leg2
     });
   }
 
@@ -578,15 +610,33 @@ export function splitConnectorWithNode(
 
   const srcId = conn.sourceAnchor.nodeId;
   const tgtId = conn.targetAnchor.nodeId;
-  if (!srcId || !tgtId || srcId === tgtId) return false;
+  if (srcId && tgtId && srcId === tgtId) return false;
   if (srcId === nodeId || tgtId === nodeId) return false;
 
-  const srcNode = doc.nodes[srcId];
-  const tgtNode = doc.nodes[tgtId];
-  if (!srcNode || !tgtNode || !srcNode.visible || !tgtNode.visible) return false;
+  const srcNode = srcId ? doc.nodes[srcId] : undefined;
+  const tgtNode = tgtId ? doc.nodes[tgtId] : undefined;
+  if (srcId && (!srcNode || !srcNode.visible)) return false;
+  if (tgtId && (!tgtNode || !tgtNode.visible)) return false;
 
-  const leg1 = chooseBestAnchorPair(srcNode, node);
-  const leg2 = chooseBestAnchorPair(node, tgtNode);
+  const ncx = node.x + node.width / 2;
+  const ncy = node.y + node.height / 2;
+  const srcCx = srcNode ? srcNode.x + srcNode.width / 2 : conn.sourceAnchor.x;
+  const srcCy = srcNode ? srcNode.y + srcNode.height / 2 : conn.sourceAnchor.y;
+  const tgtCx = tgtNode ? tgtNode.x + tgtNode.width / 2 : conn.targetAnchor.x;
+  const tgtCy = tgtNode ? tgtNode.y + tgtNode.height / 2 : conn.targetAnchor.y;
+
+  const leg1 = srcNode
+    ? chooseBestAnchorPair(srcNode, node)
+    : {
+        source: { ...conn.sourceAnchor },
+        target: makeCardinalAnchor(node, Math.abs(ncx - srcCx) >= Math.abs(ncy - srcCy) ? (ncx >= srcCx ? 'left' : 'right') : (ncy >= srcCy ? 'top' : 'bottom'))
+      };
+  const leg2 = tgtNode
+    ? chooseBestAnchorPair(node, tgtNode)
+    : {
+        source: makeCardinalAnchor(node, Math.abs(tgtCx - ncx) >= Math.abs(tgtCy - ncy) ? (tgtCx >= ncx ? 'right' : 'left') : (tgtCy >= ncy ? 'bottom' : 'top')),
+        target: { ...conn.targetAnchor }
+      };
 
   const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
   const idA = `${connId}_a_${uniqueSuffix}`;
@@ -646,4 +696,84 @@ export function splitConnectorWithNode(
 
   syncAnchoredConnectors(doc);
   return true;
+}
+
+/**
+ * Counts how many visible connectors are anchored (as source or target) to `nodeId`.
+ */
+export function countNodeAnchoredConnectors(doc: SceneGraph, nodeId: string): number {
+  let count = 0;
+  for (const id of doc.nodeOrder) {
+    const n = doc.nodes[id];
+    if (!n || n.type !== 'connector' || !n.visible || n.locked) continue;
+    if (n.sourceAnchor.nodeId === nodeId || n.targetAnchor.nodeId === nodeId) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Detaches all connectors anchored to `nodeId` so it can be moved freely.
+ * If `nodeId` sits cleanly in the middle of a chain (`A -> nodeId -> C`, 1 incoming + 1 outgoing),
+ * it automatically bypasses and reconnects `A -> C` preserving the original arrow style!
+ * Returns `'reconnected' | 'detached' | 'none'`.
+ */
+export function bypassAndUnlinkNode(
+  doc: SceneGraph,
+  nodeId: string
+): 'reconnected' | 'detached' | 'none' {
+  const incoming: ConnectorNode[] = [];
+  const outgoing: ConnectorNode[] = [];
+  const others: ConnectorNode[] = [];
+
+  for (const id of doc.nodeOrder) {
+    const n = doc.nodes[id];
+    if (!n || n.type !== 'connector' || !n.visible || n.locked) continue;
+    const isSrc = n.sourceAnchor.nodeId === nodeId;
+    const isTgt = n.targetAnchor.nodeId === nodeId;
+    if (isSrc && isTgt) others.push(n);
+    else if (isTgt) incoming.push(n);
+    else if (isSrc) outgoing.push(n);
+  }
+
+  if (incoming.length === 0 && outgoing.length === 0 && others.length === 0) {
+    return 'none';
+  }
+
+  // Clean bypass case: 1 incoming (A -> B) and 1 outgoing (B -> C) -> reconnect A -> C!
+  if (incoming.length === 1 && outgoing.length === 1 && others.length === 0) {
+    const inc = incoming[0]!;
+    const out = outgoing[0]!;
+    const srcId = inc.sourceAnchor.nodeId;
+    const tgtId = out.targetAnchor.nodeId;
+    if (srcId && tgtId && srcId !== tgtId && srcId !== nodeId && tgtId !== nodeId) {
+      const srcNode = doc.nodes[srcId];
+      const tgtNode = doc.nodes[tgtId];
+      if (srcNode && tgtNode && srcNode.visible && tgtNode.visible) {
+        const pair = chooseBestAnchorPair(srcNode, tgtNode);
+        inc.sourceAnchor = pair.source;
+        inc.targetAnchor = pair.target;
+        inc.endMarker = out.endMarker !== 'none' ? out.endMarker : inc.endMarker;
+        inc.controlPoints = [];
+        recomputeConnectorBounds(inc);
+
+        delete doc.nodes[out.id];
+        doc.nodeOrder = doc.nodeOrder.filter((id) => id !== out.id);
+        syncAnchoredConnectors(doc);
+        return 'reconnected';
+      }
+    }
+  }
+
+  // General case: detach all endpoints bound to `nodeId`, keeping arrows in place
+  for (const c of [...incoming, ...outgoing, ...others]) {
+    if (c.sourceAnchor.nodeId === nodeId) {
+      c.sourceAnchor.nodeId = null;
+      c.sourceAnchor.side = 'custom';
+    }
+    if (c.targetAnchor.nodeId === nodeId) {
+      c.targetAnchor.nodeId = null;
+      c.targetAnchor.side = 'custom';
+    }
+  }
+  return 'detached';
 }

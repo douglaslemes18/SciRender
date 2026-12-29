@@ -138,18 +138,18 @@ export function OcrSketchModal({ open, onClose }: OcrSketchModalProps) {
         aria-modal="true"
         aria-labelledby="ocr-modal-title"
         tabIndex={-1}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <ScanText className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="ocr-modal-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="ocr-modal-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'Local Scientific OCR (Sketch-to-Figure)' : 'OCR Científico Local (Foto/Rascunho → Texto)'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Optional on-demand Tesseract.js · Runs 100% in your browser · Zero paid APIs.'
                   : 'Tesseract.js opcional sob demanda · 100% no navegador · Sem APIs pagas.'}

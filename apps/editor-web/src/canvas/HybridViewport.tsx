@@ -2,17 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
 import {
   Activity,
+  GitMerge,
   Maximize2,
   Minus,
   Plus,
   Ruler,
   SlidersHorizontal,
+  Unlink2,
   X
 } from 'lucide-react';
 import {
   buildPathBrushPrimitives,
   computeConnectorGeometry,
   computeSmartSnap,
+  countNodeAnchoredConnectors,
   cullNodesToViewport,
   CVD_MODES,
   findConnectorInsertionAtPoint,
@@ -147,12 +150,14 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const setEnableCache = useEditorStore((s) => s.setEnableCache);
   const setEnableCulling = useEditorStore((s) => s.setEnableCulling);
   const setShowRulers = useEditorStore((s) => s.setShowRulers);
+  const setConnectorInsertMode = useEditorStore((s) => s.setConnectorInsertMode);
   const beginDrag = useEditorStore((s) => s.beginDrag);
   const dragTo = useEditorStore((s) => s.dragTo);
   const dragSelectionBy = useEditorStore((s) => s.dragSelectionBy);
   const resizeTo = useEditorStore((s) => s.resizeTo);
   const endDrag = useEditorStore((s) => s.endDrag);
   const insertNodeIntoConnector = useEditorStore((s) => s.insertNodeIntoConnector);
+  const unlinkNodeConnectors = useEditorStore((s) => s.unlinkNodeConnectors);
   const activeEndpoint = useEditorStore((s) => s.activeEndpoint);
   const setActiveEndpoint = useEditorStore((s) => s.setActiveEndpoint);
   const updateNode = useEditorStore((s) => s.updateNode);
@@ -187,6 +192,10 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     candidate: ConnectorInsertionCandidate | null;
     ambiguous: boolean;
     ctrl: boolean;
+    box: { x: number; y: number; w: number; h: number };
+  } | null>(null);
+  const [unlinkDragBadge, setUnlinkDragBadge] = useState<{
+    mode: 'reconnected' | 'detached';
     box: { x: number; y: number; w: number; h: number };
   } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -252,6 +261,9 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         startNodeX: number;
         startNodeY: number;
         multiStarts?: Record<string, { x: number; y: number; points?: Point2D[]; sx?: number; sy?: number; tx?: number; ty?: number; cps?: Point2D[] }>;
+        hadAnchoredOnDown?: boolean;
+        unlinkedDuringDrag?: boolean;
+        unlinkedMode?: 'reconnected' | 'detached';
       }
     | { kind: 'drag-bezier'; connId: string }
     | {
@@ -306,15 +318,101 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
 
   useEffect(() => {
     if (!konvaMountRef.current) return;
+    // Always cap DPR cleanly and keep Konva synced with the live screen DPR
+    const syncDpr = () => {
+      const liveDpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      Konva.pixelRatio = liveDpr;
+      return liveDpr;
+    };
+    const attachHardClear = (layer: Konva.Layer) => {
+      // Force an identity-matrix clearRect before every draw to eliminate mobile compositor trails/ghosting
+      layer.on('beforeDraw', () => {
+        const canvas = layer.getCanvas();
+        const native = canvas._canvas;
+        const ctx = native.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, native.width, native.height);
+        ctx.restore();
+      });
+    };
+
+    syncDpr();
+    bgSigRef.current = '';
+
     const stage = new Konva.Stage({ container: konvaMountRef.current, width: size.width, height: size.height });
     const bgLayer = new Konva.Layer({ listening: false });
     const contentLayer = new Konva.Layer({ listening: false });
+    attachHardClear(bgLayer);
+    attachHardClear(contentLayer);
     stage.add(bgLayer);
     stage.add(contentLayer);
     stageRef.current = stage;
     bgLayerRef.current = bgLayer;
     contentLayerRef.current = contentLayer;
+
+    const forceFullRepaint = () => {
+      const el = containerRef.current;
+      const st = stageRef.current;
+      if (!el || !st) return;
+      const dpr = syncDpr();
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(100, Math.floor(rect.width));
+      const h = Math.max(100, Math.floor(rect.height));
+      for (const layer of [bgLayerRef.current, contentLayerRef.current]) {
+        if (!layer) continue;
+        layer.getCanvas().setPixelRatio(dpr);
+      }
+      // Keep Konva's shared offscreen bufferCanvas synced with live DPR as well
+      const buf = (st as unknown as { bufferCanvas?: { setPixelRatio?: (r: number) => void } }).bufferCanvas;
+      buf?.setPixelRatio?.(dpr);
+      st.size({ width: w, height: h });
+      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      bgSigRef.current = '';
+      // Synchronous clean redraw after returning from background / bfcache / DPR change
+      st.batchDraw();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        requestAnimationFrame(forceFullRepaint);
+      }
+    };
+    const onPageShow = () => {
+      requestAnimationFrame(forceFullRepaint);
+    };
+    const onWindowResize = () => {
+      forceFullRepaint();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('resize', onWindowResize);
+    window.visualViewport?.addEventListener('resize', onWindowResize);
+
+    // Watch DPR changes (e.g. zoom / moving window across monitors / mobile orientation)
+    let dprMq: MediaQueryList | null = null;
+    const bindDprListener = () => {
+      dprMq?.removeEventListener('change', onDprChange);
+      if (typeof window.matchMedia === 'function') {
+        dprMq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+        dprMq.addEventListener('change', onDprChange);
+      }
+    };
+    const onDprChange = () => {
+      forceFullRepaint();
+      bindDprListener();
+    };
+    bindDprListener();
+
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('resize', onWindowResize);
+      window.visualViewport?.removeEventListener('resize', onWindowResize);
+      dprMq?.removeEventListener('change', onDprChange);
+      cacheRef.current.clear();
       stage.destroy();
       stageRef.current = null;
       bgLayerRef.current = null;
@@ -361,7 +459,9 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           cornerRadius: 2,
           shadowColor: 'rgba(15, 23, 42, 0.12)',
           shadowBlur: 24,
-          shadowOffsetY: 8
+          shadowOffsetY: 8,
+          shadowForStrokeEnabled: false,
+          perfectDrawEnabled: false
         })
       );
 
@@ -874,7 +974,8 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       if (activeTouchesRef.current.size === 2) {
         // Cancel any single-finger drag/marquee cleanly when entering pinch gesture
         if (interactionRef.current) {
-          if (interactionRef.current.kind === 'drag-node' || interactionRef.current.kind === 'resize-node') {
+          const k = interactionRef.current.kind;
+          if (k === 'drag-node' || k === 'resize-node' || k === 'drag-endpoint' || k === 'drag-bezier' || k === 'drag-annotation') {
             endDrag();
           }
           interactionRef.current = null;
@@ -884,6 +985,10 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           setSnapGuides([]);
           setResizeHud(null);
           setEndpointHud(null);
+          setInsertionPreview(null);
+          setUnlinkDragBadge(null);
+          setDraggingEndpoint(null);
+          setHoveredPort(null);
         }
         const pts = Array.from(activeTouchesRef.current.values());
         const p1 = pts[0]!;
@@ -954,7 +1059,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     // Check if user grabbed a corner resize handle on a single selected non-connector node
     if (selectedNodeIds.length === 1) {
       const sel = doc.nodes[selectedNodeIds[0]!];
-      if (sel && sel.type !== 'connector' && !sel.locked) {
+      if (sel && sel.type !== 'connector' && !sel.locked && !sel.sizeLocked) {
         const hitR = (isTouch ? 20 : 9) / camera.zoom;
         const corners: ReadonlyArray<{ corner: 'nw' | 'ne' | 'sw' | 'se'; cx: number; cy: number }> = [
           { corner: 'nw', cx: sel.x, cy: sel.y },
@@ -1043,7 +1148,13 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           startClientY: e.clientY,
           startNodeX: hit.x,
           startNodeY: hit.y,
-          multiStarts
+          multiStarts,
+          hadAnchoredOnDown:
+            !multiStarts &&
+            hit.type !== 'connector' &&
+            hit.type !== 'group' &&
+            countNodeAnchoredConnectors(doc, hit.id) > 0,
+          unlinkedDuringDrag: false
         };
       }
     } else {
@@ -1281,6 +1392,24 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       return;
     }
 
+    if (act.kind === 'marquee' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      act.curWorldX = wx;
+      act.curWorldY = wy;
+      setMarquee({ x1: act.startWorldX, y1: act.startWorldY, x2: wx, y2: wy });
+      return;
+    }
+    if (act.kind === 'drag-bezier' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      setConnectorControlPoint(act.connId, { x: wx, y: wy }, false);
+      return;
+    }
+    if (act.kind === 'marquee' || act.kind === 'drag-bezier' || act.kind === 'drag-endpoint' || act.kind === 'draw-connector' || act.kind === 'draw-brush') {
+      return;
+    }
+
     const dx = e.clientX - act.startClientX;
     const dy = e.clientY - act.startClientY;
     if (act.kind === 'drag-annotation') {
@@ -1376,30 +1505,42 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       setCamera({ x: act.startCamX + dx, y: act.startCamY + dy, zoom: camera.zoom });
       return;
     }
-    if (act.kind === 'marquee' && rect) {
-      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
-      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
-      act.curWorldX = wx;
-      act.curWorldY = wy;
-      setMarquee({ x1: act.startWorldX, y1: act.startWorldY, x2: wx, y2: wy });
-      return;
-    }
-    if (act.kind === 'drag-bezier' && rect) {
-      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
-      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
-      setConnectorControlPoint(act.connId, { x: wx, y: wy }, false);
-      return;
-    }
     if (act.kind === 'drag-node') {
       if (act.multiStarts && Object.keys(act.multiStarts).length > 1) {
         setSnapGuides([]);
         setInsertionPreview(null);
+        setUnlinkDragBadge(null);
         dragSelectionBy(act.multiStarts, dx / camera.zoom, dy / camera.zoom);
         return;
       }
+      const ctrl = e.ctrlKey || e.metaKey;
+      const moving = doc.nodes[act.nodeId];
+
+      // Ctrl + drag on a connected single node past 5px threshold unlinks/bypasses it out of flow
+      if (
+        !act.unlinkedDuringDrag &&
+        act.hadAnchoredOnDown &&
+        ctrl &&
+        !e.altKey &&
+        Math.hypot(dx, dy) >= 5 &&
+        moving &&
+        moving.type !== 'connector' &&
+        moving.type !== 'group' &&
+        !moving.locked
+      ) {
+        const liveDoc = useEditorStore.getState().doc;
+        if (countNodeAnchoredConnectors(liveDoc, act.nodeId) > 0) {
+          const res = unlinkNodeConnectors(act.nodeId);
+          if (res !== 'none') {
+            act.unlinkedDuringDrag = true;
+            act.unlinkedMode = res;
+            setInsertionPreview(null);
+          }
+        }
+      }
+
       let nextX = act.startNodeX + dx / camera.zoom;
       let nextY = act.startNodeY + dy / camera.zoom;
-      const moving = doc.nodes[act.nodeId];
       if (snapEnabled && moving && moving.type !== 'connector' && moving.type !== 'pathBrush' && !e.altKey) {
         const boardW = toCssPx(doc.document.width, doc.document.unit);
         const boardH = toCssPx(doc.document.height, doc.document.unit);
@@ -1417,10 +1558,18 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       }
       dragTo(act.nodeId, nextX, nextY);
 
-      // Smart Connector Insertion detection (respects Auto default vs Ctrl-only preference)
+      if (act.unlinkedDuringDrag && moving) {
+        setInsertionPreview(null);
+        setUnlinkDragBadge({
+          mode: act.unlinkedMode ?? 'detached',
+          box: { x: nextX, y: nextY, w: moving.width, h: moving.height }
+        });
+        return;
+      }
+
+      // Smart Connector Insertion detection (respects Auto default vs Ctrl-only; Alt temporarily bypasses Auto)
       if (moving && moving.type !== 'connector' && moving.type !== 'group' && !moving.locked) {
-        const ctrl = e.ctrlKey || e.metaKey;
-        const allowInsert = connectorInsertMode === 'auto' || ctrl;
+        const allowInsert = !e.altKey && (connectorInsertMode === 'auto' || ctrl);
         if (!allowInsert) {
           setInsertionPreview(null);
         } else {
@@ -1485,11 +1634,37 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') {
       setResizeHud(null);
       setEndpointHud(null);
-      if (act.kind === 'drag-node' && insertionPreview?.candidate) {
-        insertNodeIntoConnector(insertionPreview.candidate.connId, act.nodeId);
-        setInsertionPreview(null);
+      if (act.kind === 'drag-node') {
+        setUnlinkDragBadge(null);
+        if (act.unlinkedDuringDrag) {
+          setInsertionPreview(null);
+          endDrag();
+        } else {
+          // Re-evaluate against the latest committed store doc so fast drags never miss due to stale React state!
+          const liveState = useEditorStore.getState();
+          const ctrl = e.ctrlKey || e.metaKey;
+          const allowInsert = !e.altKey && (liveState.connectorInsertMode === 'auto' || ctrl);
+          const movingNow = liveState.doc.nodes[act.nodeId];
+          const freshCandidate =
+            allowInsert && movingNow && movingNow.type !== 'connector' && movingNow.type !== 'group' && !movingNow.locked
+              ? findConnectorInsertionCandidate(
+                  liveState.doc,
+                  act.nodeId,
+                  { x: movingNow.x, y: movingNow.y, width: movingNow.width, height: movingNow.height },
+                  { explicitCtrl: ctrl, zoom: liveState.camera.zoom }
+                ).candidate
+              : null;
+          const targetConnId = freshCandidate?.connId ?? null;
+          setInsertionPreview(null);
+          if (targetConnId) {
+            insertNodeIntoConnector(targetConnId, act.nodeId);
+          } else {
+            endDrag();
+          }
+        }
       } else {
         setInsertionPreview(null);
+        setUnlinkDragBadge(null);
         endDrag();
       }
     }
@@ -1607,11 +1782,27 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           activeTouchesRef.current.delete(e.pointerId);
           if (activeTouchesRef.current.size < 2) pinchRef.current = null;
         }
+        const act = interactionRef.current;
+        if (
+          act &&
+          (act.kind === 'drag-node' ||
+            act.kind === 'resize-node' ||
+            act.kind === 'drag-endpoint' ||
+            act.kind === 'drag-bezier' ||
+            act.kind === 'drag-annotation')
+        ) {
+          endDrag();
+        }
         setResizeHud(null);
         setEndpointHud(null);
         setHoveredPort(null);
+        setDraggingEndpoint(null);
         setMarquee(null);
+        setDraftConnector(null);
+        setDraftBrushPts(null);
         setSnapGuides([]);
+        setInsertionPreview(null);
+        setUnlinkDragBadge(null);
         interactionRef.current = null;
       }}
       onContextMenu={(e) => {
@@ -1917,11 +2108,17 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
                 top: y,
                 width: w,
                 height: h,
-                border: `${(selectedNodeIds.length > 1 ? 1.1 : 1.5) / camera.zoom}px solid ${selectedNodeIds.length > 1 ? 'rgba(11,110,102,0.68)' : '#0b6e66'}`,
+                border: `${(selectedNodeIds.length > 1 ? 1.1 : 1.5) / camera.zoom}px ${n.sizeLocked ? 'dashed' : 'solid'} ${
+                  n.sizeLocked
+                    ? '#d97706'
+                    : selectedNodeIds.length > 1
+                      ? 'rgba(11,110,102,0.68)'
+                      : '#0b6e66'
+                }`,
                 boxShadow: selectedNodeIds.length === 1 ? `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.85)` : 'none'
               }}
             >
-              {selectedNodeIds.length === 1 && (['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+              {selectedNodeIds.length === 1 && !n.sizeLocked && (['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
                 const s = (size.width < 768 ? 11 : 7) / camera.zoom;
                 const style: React.CSSProperties = {
                   position: 'absolute',
@@ -1944,7 +2141,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
                     top: -21 / camera.zoom,
                     left: 0,
                     fontSize: 10 / camera.zoom,
-                    background: '#0b6e66',
+                    background: n.sizeLocked ? '#b45309' : '#0b6e66',
                     color: '#ffffff',
                     padding: `${2 / camera.zoom}px ${6 / camera.zoom}px`,
                     borderRadius: 4 / camera.zoom,
@@ -1952,7 +2149,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
                     fontWeight: 500
                   }}
                 >
-                  {n.name ?? n.id}
+                  {n.sizeLocked ? `🔒 ${n.name ?? n.id}` : n.name ?? n.id}
                 </div>
               )}
             </div>
@@ -1990,6 +2187,29 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           })}
 
         {/* Smart Connector Insertion live preview (Source -> Moving Node -> Target) */}
+        {unlinkDragBadge && (
+          <div
+            className="pointer-events-none flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50/95 px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-amber-900 shadow-sm"
+            style={{
+              position: 'absolute',
+              left: unlinkDragBadge.box.x + unlinkDragBadge.box.w / 2,
+              top: unlinkDragBadge.box.y - 12 / camera.zoom,
+              transform: `translate(-50%, -100%) scale(${1 / camera.zoom})`,
+              transformOrigin: 'center bottom'
+            }}
+          >
+            <Unlink2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>
+              {unlinkDragBadge.mode === 'reconnected'
+                ? en
+                  ? 'Unlinked from flow (A → C)'
+                  : 'Desvinculado do fluxo (A → C)'
+                : en
+                  ? 'Unlinked from flow'
+                  : 'Desvinculado do fluxo'}
+            </span>
+          </div>
+        )}
         {insertionPreview && (
           <div style={{ pointerEvents: 'none' }}>
             {insertionPreview.candidate ? (
@@ -2768,6 +2988,33 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <div className="mx-0.5 h-4 w-px bg-slate-200" />
+        <button
+          type="button"
+          onClick={() => setConnectorInsertMode(connectorInsertMode === 'auto' ? 'ctrl' : 'auto')}
+          aria-pressed={connectorInsertMode === 'auto'}
+          aria-label={
+            connectorInsertMode === 'auto'
+              ? en ? 'Insert into arrows: Auto (click for Ctrl only)' : 'Inserir em setas: Auto (clique p/ só Ctrl)'
+              : en ? 'Insert into arrows: Ctrl only (click for Auto)' : 'Inserir em setas: só Ctrl (clique p/ Auto)'
+          }
+          title={
+            connectorInsertMode === 'auto'
+              ? en
+                ? 'Smart arrow insertion: Auto (drop onto any arrow). Click to require Ctrl.'
+                : 'Inserção em setas: Auto (soltar na seta). Clique para exigir Ctrl.'
+              : en
+                ? 'Smart arrow insertion: Ctrl+drag only. Click to switch to Auto.'
+                : 'Inserção em setas: só com Ctrl+arrastar. Clique para mudar para Auto.'
+          }
+          className={`sf-focus flex h-8 items-center gap-1 rounded-full px-2 text-[10px] font-semibold transition-colors sm:h-6 ${
+            connectorInsertMode === 'auto'
+              ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200/80 hover:bg-teal-100'
+              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+          }`}
+        >
+          <GitMerge className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">{connectorInsertMode === 'auto' ? 'Auto' : 'Ctrl'}</span>
+        </button>
         <button
           type="button"
           onClick={() => setShowRulers(!showRulers)}

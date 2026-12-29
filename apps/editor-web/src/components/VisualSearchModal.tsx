@@ -352,19 +352,19 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
         aria-modal="true"
         aria-labelledby="visual-search-title"
         tabIndex={-1}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_68px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_68px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 ring-1 ring-teal-200">
-              <ScanSearch className="h-4.5 w-4.5" aria-hidden="true" />
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 ring-1 ring-teal-200 sm:h-9 sm:w-9">
+              <ScanSearch className="h-4 w-4 sm:h-4.5 sm:w-4.5" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="visual-search-title" className="text-sm font-semibold text-slate-950 sm:text-base">
+            <div className="min-w-0">
+              <h2 id="visual-search-title" className="truncate text-[13px] font-semibold text-slate-950 sm:text-base">
                 {en ? 'AI Visual Search (100% Free & Local)' : 'Busca Visual IA (100% Gratuita e Local)'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Upload or photograph lab gear, molecules, or cells — matches run in your browser with zero paid APIs.'
                   : 'Envie ou fotografe equipamentos, moléculas ou células — análise local no navegador, sem APIs pagas.'}

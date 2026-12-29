@@ -86,7 +86,11 @@ export async function processUploadedImageFile(file: File): Promise<ProcessedUse
     img.src = dataUrl;
   });
 
-  const hash = await sha16(`${file.name}:${dims.w}x${dims.h}:${file.size}`);
+  // Include sampled dataUrl bytes so distinct images with the same name/size/dims never collide
+  const sampleHead = dataUrl.slice(0, 256);
+  const sampleMid = dataUrl.slice(Math.floor(dataUrl.length / 2), Math.floor(dataUrl.length / 2) + 256);
+  const sampleTail = dataUrl.slice(-256);
+  const hash = await sha16(`${file.name}:${dims.w}x${dims.h}:${file.size}:${sampleHead}:${sampleMid}:${sampleTail}`);
   const assetId = `upload_img_${hash}`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dims.w} ${dims.h}"><image href="${dataUrl}" width="${dims.w}" height="${dims.h}" preserveAspectRatio="xMidYMid meet"/></svg>`;
 

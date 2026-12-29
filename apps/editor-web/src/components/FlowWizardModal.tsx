@@ -111,19 +111,19 @@ export function FlowWizardModal({ open, onClose }: FlowWizardModalProps) {
         aria-modal="true"
         aria-labelledby="flow-wizard-title"
         tabIndex={-1}
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <GitBranch className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="flow-wizard-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="flow-wizard-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'Text-to-Protocol Flowchart Wizard' : 'Assistente de Fluxograma de Protocolo'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Write steps → creates editable cards, numbered badges, and magnetic arrows that stay linked when moved.'
                   : 'Digite as etapas → cria cartões editáveis, selos numerados e setas magnéticas que acompanham ao arrastar.'}
@@ -134,15 +134,15 @@ export function FlowWizardModal({ open, onClose }: FlowWizardModalProps) {
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Presets */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/70 px-5 py-2">
-          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+        {/* Presets (single scrollable row on mobile) */}
+        <div className="sf-modal-chips">
+          <span className="mr-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
             {en ? 'Presets:' : 'Modelos:'}
           </span>
           {FLOW_PRESET_SAMPLES.map((p) => {
@@ -165,7 +165,7 @@ export function FlowWizardModal({ open, onClose }: FlowWizardModalProps) {
         </div>
 
         {/* Body */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[minmax(320px,380px)_1fr]">
+        <div className="sf-modal-body grid grid-cols-1 md:grid-cols-[minmax(320px,380px)_1fr] md:overflow-hidden">
           {/* Controls */}
           <div className="sf-scroll space-y-4 border-b border-slate-200 p-4 md:overflow-y-auto md:border-r md:border-b-0">
             <div>
@@ -301,11 +301,11 @@ export function FlowWizardModal({ open, onClose }: FlowWizardModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-3">
+        <div className="sf-modal-footer bg-white">
           <button
             type="button"
             onClick={onClose}
-            className="sf-focus h-9 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="sf-focus inline-flex min-h-9 items-center rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50"
           >
             {en ? 'Cancel' : 'Cancelar'}
           </button>
@@ -313,10 +313,11 @@ export function FlowWizardModal({ open, onClose }: FlowWizardModalProps) {
             type="button"
             onClick={handleInsert}
             disabled={steps.length === 0}
-            className="sf-focus inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 text-xs font-semibold text-white shadow-xs hover:bg-[#085952] disabled:opacity-40"
+            className="sf-focus inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs hover:bg-[#085952] disabled:opacity-40"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            {en ? 'Generate flowchart on canvas' : 'Gerar fluxograma na figura'}
+            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">{en ? 'Generate' : 'Gerar fluxograma'}</span>
+            <span className="hidden sm:inline">{en ? 'Generate flowchart on canvas' : 'Gerar fluxograma na figura'}</span>
           </button>
         </div>
       </div>

@@ -11,6 +11,8 @@ export function useModalA11y(open: boolean, onClose: () => void, disabled = fals
   const openerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
 
   useEffect(() => {
     if (!open) return;
@@ -28,7 +30,7 @@ export function useModalA11y(open: boolean, onClose: () => void, disabled = fals
     });
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !disabled) {
+      if (e.key === 'Escape' && !disabledRef.current) {
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
@@ -44,7 +46,7 @@ export function useModalA11y(open: boolean, onClose: () => void, disabled = fals
         opener.focus({ preventScroll: true });
       }
     };
-  }, [open, disabled]);
+  }, [open]);
 
   return dialogRef;
 }

@@ -18,14 +18,18 @@ import {
   FlipVertical2,
   Group,
   Italic,
+  Lock,
   Paintbrush,
   PaintRoller,
   Sliders,
   Sparkles,
   Trash2,
-  Ungroup
+  Ungroup,
+  Unlock,
+  Unlink2
 } from 'lucide-react';
 import {
+  countNodeAnchoredConnectors,
   extractColorsFromSvg,
   PATH_BRUSH_DEFAULTS,
   type ConnectorNode,
@@ -42,6 +46,7 @@ import {
   type CustomFontRecord
 } from '../lib/fonts.js';
 import { useI18n } from '../lib/i18n.js';
+import { formatShortcutLabel, useShortcuts } from '../lib/shortcuts.js';
 import { useEditorStore } from '../store/editor-store.js';
 
 interface ContextualSelectionBarProps {
@@ -58,6 +63,7 @@ interface ContextualSelectionBarProps {
 export function ContextualSelectionBar({ customFonts, hidden = false }: ContextualSelectionBarProps) {
   const { locale } = useI18n();
   const en = locale === 'en';
+  const { shortcuts } = useShortcuts();
 
   const doc = useEditorStore((s) => s.doc);
   const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
@@ -77,6 +83,8 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
   const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
   const duplicateSelected = useEditorStore((s) => s.duplicateSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
+  const unlinkNodeConnectors = useEditorStore((s) => s.unlinkNodeConnectors);
+  const toggleNodeSizeLock = useEditorStore((s) => s.toggleNodeSizeLock);
   const bumpBitmapVersion = useEditorStore((s) => s.bumpBitmapVersion);
 
   if (hidden || selectedNodeIds.length === 0) return null;
@@ -96,14 +104,93 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
     </button>
   );
 
+  const singleNode = selectedNodeIds.length === 1 ? doc.nodes[selectedNodeIds[0]!] : undefined;
+  const hasAnchoredConnectors = Boolean(
+    singleNode && singleNode.type !== 'connector' && countNodeAnchoredConnectors(doc, singleNode.id) > 0
+  );
+
+  const sizeLockHint = formatShortcutLabel(shortcuts.toggleSizeLock);
+  const sizeLockPill =
+    singleNode && singleNode.type !== 'connector' ? (
+      <button
+        type="button"
+        onClick={() => toggleNodeSizeLock(singleNode.id)}
+        aria-pressed={Boolean(singleNode.sizeLocked)}
+        aria-label={
+          singleNode.sizeLocked
+            ? en ? `Unlock size (${sizeLockHint})` : `Destravar tamanho (${sizeLockHint})`
+            : en ? `Lock size (${sizeLockHint})` : `Travar tamanho (${sizeLockHint})`
+        }
+        title={
+          singleNode.sizeLocked
+            ? en
+              ? `Unlock resizing (${sizeLockHint})`
+              : `Destravar alteração de tamanho (${sizeLockHint})`
+            : en
+              ? `Lock size — prevents accidental resizing (${sizeLockHint})`
+              : `Travar tamanho — impede alterar tamanho sem querer (${sizeLockHint})`
+        }
+        className={`sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors max-md:min-h-[34px] max-md:px-2.5 ${
+          singleNode.sizeLocked
+            ? 'border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200'
+            : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800'
+        }`}
+      >
+        {singleNode.sizeLocked ? (
+          <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+        ) : (
+          <Unlock className="h-3 w-3 shrink-0" aria-hidden="true" />
+        )}
+        <span className="whitespace-nowrap">
+          {singleNode.sizeLocked
+            ? en ? 'Size locked' : 'Tam. travado'
+            : en ? 'Lock size' : 'Travar tam.'}
+        </span>
+      </button>
+    ) : null;
+
+  const unlinkPill =
+    singleNode && singleNode.type !== 'connector' ? (
+      <>
+        {hasAnchoredConnectors && (
+          <button
+            type="button"
+            onClick={() => unlinkNodeConnectors(singleNode.id)}
+            aria-label={
+              en
+                ? 'Unlink from flow (Ctrl + drag on desktop)'
+                : 'Desvincular do fluxo (Ctrl + arrastar no desktop)'
+            }
+            title={
+              en
+                ? 'Unlink arrows from this element (reconnects A → C if in the middle) · Tip: Ctrl + drag'
+                : 'Desvincular setas deste elemento (reconecta A → C se estiver no meio) · Dica: Ctrl + arrastar'
+            }
+            className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100 max-md:min-h-[34px] max-md:px-2.5 max-md:py-1.5"
+          >
+            <Unlink2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{en ? 'Unlink' : 'Desvincular'}</span>
+          </button>
+        )}
+        {sizeLockPill}
+        <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
+      </>
+    ) : null;
+
+  const copyStyleHint = formatShortcutLabel(shortcuts.copyStyle, en);
+  const pasteStyleHint = formatShortcutLabel(shortcuts.pasteStyle, en);
+  const dupHint = formatShortcutLabel(shortcuts.duplicate, en);
+  const delHint = formatShortcutLabel(shortcuts.deleteSelected, en);
+  const groupHint = formatShortcutLabel(shortcuts.group, en);
+
   const commonTail = (
     <>
       <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
       <button
         type="button"
         onClick={copyStyleSelected}
-        aria-label={en ? 'Copy style (Ctrl+Alt+C)' : 'Copiar estilo (Ctrl+Alt+C)'}
-        title={en ? 'Copy style (Ctrl+Alt+C)' : 'Copiar estilo (Ctrl+Alt+C)'}
+        aria-label={en ? `Copy style (${copyStyleHint})` : `Copiar estilo (${copyStyleHint})`}
+        title={en ? `Copy style (${copyStyleHint})` : `Copiar estilo (${copyStyleHint})`}
         className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-teal-800"
       >
         <Paintbrush className="h-3.5 w-3.5" aria-hidden="true" />
@@ -112,8 +199,8 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
         <button
           type="button"
           onClick={pasteStyleSelected}
-          aria-label={en ? 'Paste style (Ctrl+Alt+V)' : 'Colar estilo (Ctrl+Alt+V)'}
-          title={en ? 'Paste copied style (Ctrl+Alt+V)' : 'Colar estilo copiado (Ctrl+Alt+V)'}
+          aria-label={en ? `Paste style (${pasteStyleHint})` : `Colar estilo (${pasteStyleHint})`}
+          title={en ? `Paste copied style (${pasteStyleHint})` : `Colar estilo copiado (${pasteStyleHint})`}
           className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-teal-50 text-teal-800 ring-1 ring-teal-300 hover:bg-teal-100"
         >
           <PaintRoller className="h-3.5 w-3.5" aria-hidden="true" />
@@ -122,8 +209,8 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
       <button
         type="button"
         onClick={duplicateSelected}
-        aria-label={en ? 'Duplicate (Ctrl+D)' : 'Duplicar (Ctrl+D)'}
-        title={en ? 'Duplicate (Ctrl+D)' : 'Duplicar (Ctrl+D)'}
+        aria-label={en ? `Duplicate (${dupHint})` : `Duplicar (${dupHint})`}
+        title={en ? `Duplicate (${dupHint})` : `Duplicar (${dupHint})`}
         className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-teal-800"
       >
         <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -131,8 +218,8 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
       <button
         type="button"
         onClick={deleteSelected}
-        aria-label={en ? 'Delete (Del)' : 'Excluir (Del)'}
-        title={en ? 'Delete (Del)' : 'Excluir (Del)'}
+        aria-label={en ? `Delete (${delHint})` : `Excluir (${delHint})`}
+        title={en ? `Delete (${delHint})` : `Excluir (${delHint})`}
         className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
       >
         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -142,12 +229,31 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
 
   // Multi-selection bar (2+ nodes)
   if (selectedNodeIds.length > 1) {
+    const anyUnlocked = selectedNodeIds.some((id) => {
+      const n = doc.nodes[id];
+      return Boolean(n && n.type !== 'connector' && !n.sizeLocked);
+    });
+    const allSizeLocked = !anyUnlocked;
     return (
-      <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
+      <div role="toolbar" aria-label={en ? 'Selection actions' : 'Ações da seleção'} className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
         <span className="shrink-0 px-1.5 text-[10px] font-semibold text-teal-800 tabular-nums">
           {selectedNodeIds.length} {en ? 'sel.' : 'sel.'}
         </span>
+        <button
+          type="button"
+          onClick={() => toggleNodeSizeLock()}
+          aria-pressed={allSizeLocked}
+          title={allSizeLocked ? (en ? `Unlock size (${sizeLockHint})` : `Destravar tamanho (${sizeLockHint})`) : (en ? `Lock size (${sizeLockHint})` : `Travar tamanho (${sizeLockHint})`)}
+          className={`sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors ${
+            allSizeLocked
+              ? 'border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800'
+          }`}
+        >
+          {allSizeLocked ? <Lock className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Unlock className="h-3 w-3 shrink-0" aria-hidden="true" />}
+          <span className="whitespace-nowrap">{allSizeLocked ? (en ? 'Size locked' : 'Tam. travado') : (en ? 'Lock size' : 'Travar tam.')}</span>
+        </button>
         <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
         {(
           [
@@ -199,7 +305,7 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
         <button
           type="button"
           onClick={groupSelected}
-          title={en ? 'Group (Ctrl+G)' : 'Agrupar (Ctrl+G)'}
+          title={en ? `Group (${groupHint})` : `Agrupar (${groupHint})`}
           className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md bg-teal-50 px-2 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
         >
           <Group className="h-3 w-3" aria-hidden="true" />
@@ -223,6 +329,7 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
     return (
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
+        {unlinkPill}
         <button
           type="button"
           onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-font-picker', { detail: { nodeId: t.id } }))}
@@ -341,6 +448,7 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
     return (
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
+        {unlinkPill}
         <label className="flex shrink-0 items-center gap-1 px-1 text-[10px] text-slate-600">
           <input
             type="color"
@@ -492,6 +600,17 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
     return (
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
+        {unlinkPill}
+        {ic.assetId.startsWith('upload_img_') && (
+          <button
+            type="button"
+            onClick={() => openBgEditorForNode(ic.id)}
+            className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 max-md:min-h-[34px] max-md:px-2.5"
+          >
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            <span>{en ? 'BG' : 'Fundo'}</span>
+          </button>
+        )}
         {colors.slice(0, 4).map((origHex) => (
           <input
             key={origHex}
@@ -503,16 +622,6 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
             className="h-6 w-6 shrink-0 cursor-pointer"
           />
         ))}
-        {ic.assetId.startsWith('upload_img_') && (
-          <button
-            type="button"
-            onClick={() => openBgEditorForNode(ic.id)}
-            className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
-          >
-            <Sparkles className="h-3 w-3" aria-hidden="true" />
-            <span>{en ? 'BG' : 'Fundo'}</span>
-          </button>
-        )}
         <button
           type="button"
           onClick={() => updateNode(ic.id, (n) => { n.flipX = !n.flipX; }, 'Espelhar H')}
@@ -540,6 +649,7 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
     return (
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
+        {unlinkPill}
         <select
           aria-label={en ? 'Brush type' : 'Tipo de pincel'}
           value={pb.brushKind}
@@ -598,6 +708,7 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
     return (
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
+        {unlinkPill}
         <input
           type="text"
           aria-label={en ? 'Scale label' : 'Rótulo da escala'}
@@ -621,6 +732,7 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
   return (
     <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
       {mobileEditPill}
+      {unlinkPill}
       <button
         type="button"
         onClick={ungroupSelected}

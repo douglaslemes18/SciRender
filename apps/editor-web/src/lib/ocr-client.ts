@@ -94,12 +94,17 @@ export function detectHardwareProfile(): {
   cores: number;
 } {
   const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { gpu?: unknown; hardwareConcurrency?: number }) : null;
+  const isCoarsePointer =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+  const isMobileUa =
+    typeof navigator !== 'undefined' &&
+    (/android|iphone|ipad|ipod/i.test(navigator.userAgent ?? '') ||
+      (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1));
   return {
     hasWebGpu: Boolean(nav?.gpu),
-    isMobileLike:
-      typeof window !== 'undefined'
-        ? window.innerWidth < 768 || /android|iphone|ipad|ipod/i.test(navigator.userAgent ?? '')
-        : false,
+    isMobileLike: isMobileUa || (isCoarsePointer && typeof window !== 'undefined' && window.innerWidth < 1024),
     cores: nav?.hardwareConcurrency ?? 4
   };
 }

@@ -106,14 +106,14 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
         aria-modal="true"
         aria-labelledby="projects-dialog-title"
         tabIndex={-1}
-        className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
+        className="flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
       >
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <div>
-            <h2 id="projects-dialog-title" className="text-base font-semibold text-slate-950">
+        <div className="sf-modal-header">
+          <div className="min-w-0">
+            <h2 id="projects-dialog-title" className="truncate text-[14px] font-semibold text-slate-950 sm:text-base">
               {en ? 'My Projects (Local)' : 'Meus Projetos (Local)'}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">
               {en
                 ? 'Saved automatically in this browser (IndexedDB). No account needed.'
                 : 'Salvos neste navegador (IndexedDB). Sem login obrigatório.'}
@@ -123,7 +123,7 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

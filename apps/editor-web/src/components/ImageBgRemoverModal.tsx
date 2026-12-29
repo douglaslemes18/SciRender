@@ -85,6 +85,48 @@ function detectCornerColor(data: Uint8ClampedArray, w: number, h: number): Rgb {
   return { r: Math.round(r / n), g: Math.round(g / n), b: Math.round(b / n) };
 }
 
+/** Measures trimmed border color deviation (robust to 1-2 dark edge pixels and transparent PNG borders). */
+function computeEdgeVariance(data: Uint8ClampedArray, w: number, h: number): number {
+  const samples: Array<[number, number, number]> = [];
+  const stepX = Math.max(1, Math.floor(w / 12));
+  const stepY = Math.max(1, Math.floor(h / 12));
+  for (let x = 0; x < w; x += stepX) {
+    for (const y of [0, Math.max(0, h - 1)]) {
+      const i = (y * w + x) * 4;
+      if ((data[i + 3] ?? 255) > 20) samples.push([data[i] ?? 255, data[i + 1] ?? 255, data[i + 2] ?? 255]);
+    }
+  }
+  for (let y = 0; y < h; y += stepY) {
+    for (const x of [0, Math.max(0, w - 1)]) {
+      const i = (y * w + x) * 4;
+      if ((data[i + 3] ?? 255) > 20) samples.push([data[i] ?? 255, data[i + 1] ?? 255, data[i + 2] ?? 255]);
+    }
+  }
+  // Transparent PNG border (<8 opaque edge pixels) is NOT a solid flat background
+  if (samples.length < 8) return 999;
+  const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
+  const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
+  const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
+  const mid = Math.floor(samples.length / 2);
+  const mr = rs[mid] ?? 255;
+  const mg = gs[mid] ?? 255;
+  const mb = bs[mid] ?? 255;
+  const dists = samples
+    .map(([r, g, b]) => Math.hypot(r - mr, g - mg, b - mb))
+    .sort((a, b) => a - b);
+  // 80th percentile distance ignores a few stray foreground/border pixels
+  return dists[Math.floor(dists.length * 0.8)] ?? 999;
+}
+
+function measureOpaqueRatio(mask: Uint8Array): number {
+  if (mask.length === 0) return 0;
+  let opaque = 0;
+  for (let i = 0; i < mask.length; i += 1) {
+    if ((mask[i] ?? 0) > 20) opaque += 1;
+  }
+  return opaque / mask.length;
+}
+
 /**
  * Computes a new alpha mask (0..255 per pixel) removing background from edges (flood fill)
  * or globally across the image with soft feathering around tolerance boundary.
@@ -281,6 +323,8 @@ export function ImageBgRemoverModal({
   const [aiRunning, setAiRunning] = useState(false);
   const [aiProgress, setAiProgress] = useState<{ label: string; pct: number } | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [flatSolidBg, setFlatSolidBg] = useState(false);
   const hw = detectHardwareProfile();
 
   const paintPreview = useCallback(() => {
@@ -348,15 +392,37 @@ export function ImageBgRemoverModal({
       setDims({ w, h });
 
       const detected = detectCornerColor(imageData.data, w, h);
+      const edgeStd = computeEdgeVariance(imageData.data, w, h);
+      setFlatSolidBg(edgeStd < 22);
       const hex = rgbToHex(detected);
       setTargetHex(hex);
 
-      // Default to instant edge flood fill preview
-      maskRef.current = computeAutoMask(imageData.data, w, h, detected, 28, 10, 'flood');
+      // Default to instant edge flood fill preview with sanity check
+      const floodMask = computeAutoMask(imageData.data, w, h, detected, 28, 10, 'flood');
+      const floodOpaque = measureOpaqueRatio(floodMask);
+      if (floodOpaque < 0.02) {
+        // Flood fill wiped image (low-contrast diagram) — preserve original safely
+        const origMask = new Uint8Array(w * h);
+        for (let i = 0; i < origMask.length; i += 1) origMask[i] = imageData.data[i * 4 + 3] ?? 255;
+        maskRef.current = origMask;
+        setAiNotice(
+          en
+            ? 'Low-contrast background detected — kept original image so nothing was erased. Lower tolerance or use Eraser/Wand.'
+            : 'Fundo de baixo contraste detectado — mantida a imagem original para evitar apagar tudo. Reduza a tolerância ou use Borracha/Varinha.'
+        );
+      } else {
+        maskRef.current = floodMask;
+        setAiNotice(null);
+      }
       setTolerance(28);
       setFeather(10);
       setAutoMode('flood');
       setReady(true);
+    };
+    img.onerror = () => {
+      if (cancelled) return;
+      setAiError(en ? 'Could not decode image for background editing.' : 'Não foi possível decodificar a imagem para edição de fundo.');
+      setReady(false);
     };
     img.src = sourceDataUrl;
 
@@ -365,15 +431,29 @@ export function ImageBgRemoverModal({
     };
   }, [open, sourceDataUrl]);
 
-  // Cancel any in-flight AI worker when closing
+  // Cancel any in-flight AI worker and release heavy image buffers when closing or switching source
   useEffect(() => {
     if (!open) {
       aiAbortRef.current?.abort();
+      aiAbortRef.current = null;
+      historyRef.current = [];
+      origImageDataRef.current = null;
+      maskRef.current = null;
+      setUndoCount(0);
       setAiRunning(false);
+      setAiProgress(null);
       setAiPanelOpen(false);
       setAiError(null);
+      setAiNotice(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    // Abort stale AI runs if target image changes while modal stays open
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, [sourceDataUrl]);
 
   const handleRunAiBg = async () => {
     if (!sourceDataUrl || aiRunning) return;
@@ -386,8 +466,13 @@ export function ImageBgRemoverModal({
     try {
       const res = await runAiBackgroundMask(sourceDataUrl, {
         signal: ac.signal,
-        onProgress: (label, pct) => setAiProgress({ label, pct })
+        onProgress: (label, pct) => {
+          if (aiAbortRef.current === ac && !ac.signal.aborted) {
+            setAiProgress({ label, pct });
+          }
+        }
       });
+      if (ac.signal.aborted || aiAbortRef.current !== ac) return;
       const orig = origImageDataRef.current;
       if (!orig) return;
 
@@ -415,14 +500,52 @@ export function ImageBgRemoverModal({
       sCtx.drawImage(mCanvas, 0, 0, orig.width, orig.height);
       const scaled = sCtx.getImageData(0, 0, orig.width, orig.height);
 
-      pushHistory();
       const nextMask = new Uint8Array(orig.width * orig.height);
       for (let i = 0; i < nextMask.length; i++) {
         const origA = orig.data[i * 4 + 3] ?? 255;
         nextMask[i] = Math.round(((scaled.data[i * 4] ?? 255) * origA) / 255);
       }
+
+      // Sanity check: reject degenerate AI masks that wipe everything (<2%) or remove nothing (>98%)
+      const opaqueRatio = measureOpaqueRatio(nextMask);
+      if (opaqueRatio < 0.02 || opaqueRatio > 0.98) {
+        const fallbackFlood = computeAutoMask(orig.data, orig.width, orig.height, hexToRgb(targetHex), tolerance, feather, 'flood');
+        const fallbackOpaque = measureOpaqueRatio(fallbackFlood);
+        if (opaqueRatio < 0.02) {
+          if (fallbackOpaque >= 0.02 && fallbackOpaque <= 0.98) {
+            pushHistory();
+            maskRef.current = fallbackFlood;
+            paintPreview();
+            setAiError(
+              en
+                ? 'AI mask erased nearly the entire image (<2% left). Reverted automatically to Solid Background (flood fill) to protect your image.'
+                : 'A máscara da IA apagou quase toda a imagem (<2% visível). Revertido automaticamente para Fundo Sólido (flood fill) para proteger sua imagem.'
+            );
+          } else {
+            setAiError(
+              en
+                ? 'AI mask erased nearly the entire image (<2% left). Original image was kept safely.'
+                : 'A máscara da IA apagou quase toda a imagem (<2% visível). A imagem atual foi mantida com segurança.'
+            );
+          }
+        } else {
+          setAiError(
+            en
+              ? 'AI did not detect a separable background (>98% opaque). Try Solid Background (flood fill) with the tolerance slider.'
+              : 'A IA não detectou um fundo separável (>98% opaco). Use Fundo Sólido (flood fill) com o controle de tolerância.'
+          );
+        }
+        return;
+      }
+
+      pushHistory();
       maskRef.current = nextMask;
       paintPreview();
+      setAiNotice(
+        en
+          ? `AI cutout applied (${Math.round((1 - opaqueRatio) * 100)}% removed). You can restore Original in 1 click anytime.`
+          : `Recorte por IA aplicado (${Math.round((1 - opaqueRatio) * 100)}% removido). Você pode restaurar Original em 1 clique.`
+      );
       setAiPanelOpen(false);
     } catch (err) {
       if (!ac.signal.aborted) {
@@ -433,9 +556,11 @@ export function ImageBgRemoverModal({
         );
       }
     } finally {
-      setAiRunning(false);
-      setAiProgress(null);
-      aiAbortRef.current = null;
+      if (aiAbortRef.current === ac) {
+        setAiRunning(false);
+        setAiProgress(null);
+        aiAbortRef.current = null;
+      }
     }
   };
 
@@ -557,6 +682,10 @@ export function ImageBgRemoverModal({
   const handleRestoreOriginal = () => {
     const orig = origImageDataRef.current;
     if (!orig) return;
+    aiAbortRef.current?.abort();
+    setAiPanelOpen(false);
+    setAiError(null);
+    setAiNotice(null);
     pushHistory();
     const mask = new Uint8Array(orig.width * orig.height);
     for (let i = 0; i < mask.length; i += 1) {
@@ -568,7 +697,25 @@ export function ImageBgRemoverModal({
 
   const handleApply = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const mask = maskRef.current;
+    const orig = origImageDataRef.current;
+    if (!canvas || !mask || !orig) return;
+    // Compare against original opaque pixels so sparse thin icons on transparent canvases aren't falsely rejected
+    let origOpaque = 0;
+    let nextOpaque = 0;
+    for (let i = 0; i < mask.length; i += 1) {
+      if ((orig.data[i * 4 + 3] ?? 255) > 20) origOpaque += 1;
+      if ((mask[i] ?? 0) > 20) nextOpaque += 1;
+    }
+    const retainedRatio = origOpaque > 0 ? nextOpaque / origOpaque : 1;
+    if (nextOpaque === 0 || retainedRatio < 0.015) {
+      setAiError(
+        en
+          ? 'Cannot apply an almost empty image (<1.5% of original retained). Click "Original" or lower tolerance.'
+          : 'Evitado aplicar imagem quase vazia (<1,5% do original mantido). Clique em “Original” ou reduza a tolerância.'
+      );
+      return;
+    }
     const dataUrl = canvas.toDataURL('image/png');
     onApply(dataUrl, dimsRef.current.w, dimsRef.current.h, sourceDataUrl);
   };
@@ -599,19 +746,19 @@ export function ImageBgRemoverModal({
         aria-modal="true"
         aria-labelledby="bg-remover-title"
         tabIndex={-1}
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="bg-remover-title" className="text-sm font-semibold text-slate-950">
+            <div className="min-w-0">
+              <h2 id="bg-remover-title" className="truncate text-[13px] font-semibold text-slate-950 sm:text-sm">
                 {t('bg.title')} — {title}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden truncate text-[11px] text-slate-500 sm:block">
                 {t('bg.subtitleLocal')} · {transparentPct}% {t('bg.transparent')} · {dims.w}×{dims.h} px
               </p>
             </div>
@@ -620,18 +767,18 @@ export function ImageBgRemoverModal({
             type="button"
             onClick={onCancel}
             aria-label={t('common.close')}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="sf-scroll-touch flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
           {/* Left: Interactive Canvas Preview */}
-          <div className="flex min-h-[320px] flex-1 flex-col bg-slate-100 p-4">
+          <div className="flex min-h-[200px] flex-col bg-slate-100 p-3 md:min-h-0 md:flex-1 md:p-4">
             <div
-              className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-300 shadow-inner"
+              className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-300 p-1 shadow-inner"
               style={backdropStyle}
             >
               {!ready ? (
@@ -645,12 +792,17 @@ export function ImageBgRemoverModal({
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
                   onPointerCancel={handlePointerUp}
-                  className={`max-h-[60vh] max-w-full touch-none object-contain ${
+                  className={`block h-auto max-h-[38dvh] w-auto max-w-full touch-none md:max-h-[60vh] ${
                     tool === 'eyedropper' || tool === 'wand' ? 'cursor-crosshair' : 'cursor-cell'
                   }`}
                 />
               )}
             </div>
+            {(aiNotice || (aiError && !aiPanelOpen)) && (
+              <div className={`mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${aiError && !aiPanelOpen ? 'border-red-200 bg-red-50 text-red-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                {aiError && !aiPanelOpen ? aiError : aiNotice}
+              </div>
+            )}
 
             {/* Preview Backdrop Switcher */}
             <div className="mt-2.5 flex items-center justify-between text-[11px]">
@@ -684,43 +836,88 @@ export function ImageBgRemoverModal({
           </div>
 
           {/* Right: Controls */}
-          <div className="sf-scroll flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t border-slate-200 bg-white p-4 text-xs md:w-[272px] md:border-t-0 md:border-l">
-            {/* Optional AI Mode (explicit pre-download transparency notice) */}
+          <div className="sf-scroll flex w-full shrink-0 flex-col gap-3.5 border-t border-slate-200 bg-white p-3.5 text-xs md:w-[272px] md:overflow-y-auto md:border-t-0 md:border-l md:p-4">
+            {/* Non-destructive 3-mode quick selector: Original / Solid BG / AI */}
             <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
-                  {en ? 'Smart cutout' : 'Recorte inteligente'}
+                  {en ? 'Cutout mode' : 'Modo de recorte'}
                 </span>
                 <span className="rounded bg-white px-1.5 py-0.5 text-[9px] font-medium text-teal-800 ring-1 ring-slate-200">
-                  {en ? 'Fast · 0 MB' : 'Rápido · 0 MB'}
+                  {transparentPct}% {en ? 'removed' : 'remov.'}
                 </span>
               </div>
-              {!aiPanelOpen ? (
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiError(null);
+                    setAiNotice(null);
+                    handleRestoreOriginal();
+                  }}
+                  className="sf-focus min-h-[34px] rounded-lg border border-slate-200 bg-white px-1.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {en ? 'Original' : 'Original'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiAbortRef.current?.abort();
+                    setAiPanelOpen(false);
+                    setAiError(null);
+                    setAiNotice(null);
+                    const orig = origImageDataRef.current;
+                    if (!orig) return;
+                    pushHistory();
+                    maskRef.current = computeAutoMask(orig.data, orig.width, orig.height, hexToRgb(targetHex), tolerance, feather, 'flood');
+                    setAutoMode('flood');
+                    paintPreview();
+                  }}
+                  className={`sf-focus min-h-[34px] rounded-lg border px-1.5 text-[10px] font-semibold transition-colors ${
+                    !aiPanelOpen ? 'border-teal-500 bg-teal-50 text-teal-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {en ? 'Solid BG' : 'Fundo sólido'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setAiError(null);
                     setAiPanelOpen(true);
                   }}
-                  className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
+                  className={`sf-focus flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-semibold transition-colors ${
+                    aiPanelOpen ? 'border-teal-500 bg-teal-700 text-white' : 'border-teal-200 bg-white text-teal-800 hover:bg-teal-50'
+                  }`}
                 >
-                  <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-                  {en ? 'AI Mode (complex objects)' : 'Modo IA (objetos complexos)'}
+                  <Cpu className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{en ? 'AI' : 'IA'}</span>
                 </button>
-              ) : (
+              </div>
+              {flatSolidBg && !aiPanelOpen && (
+                <p className="rounded-md bg-teal-50/70 px-2 py-1 text-[10px] leading-snug text-teal-900">
+                  {en
+                    ? 'Uniform solid background detected — Solid BG (flood fill) is recommended over AI for sharper edges.'
+                    : 'Fundo sólido uniforme detectado — recomendado usar Fundo sólido (flood fill) em vez de IA para preservar traços.'}
+                </p>
+              )}
+              {aiPanelOpen && (
                 <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-[10px] text-amber-950">
                   <div className="flex items-start gap-1.5 font-semibold">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
                     <span>{en ? 'One-time download: ~45 MB (RMBG-1.4 q8)' : 'Download único: ~45 MB (RMBG-1.4 q8)'}</span>
                   </div>
                   <p className="leading-snug text-amber-900/90">
-                    {hw.hasWebGpu
+                    {hw.isMobileLike
                       ? en
-                        ? 'WebGPU detected — cached locally for offline reuse.'
-                        : 'WebGPU disponível — salvo em cache local para reuso.'
-                      : en
-                      ? 'No WebGPU: runs on CPU/WASM, may be slow and use high RAM/battery on phones.'
-                      : 'Sem WebGPU: executa em CPU/WASM, pode ficar lento e usar bastante memória/bateria em celulares.'}
+                        ? 'Phone detected: AI segmentation (1024×1024) may be slow and use high RAM/battery. Prefer Solid BG for diagrams.'
+                        : 'Celular detectado: a IA (1024×1024) pode ficar lenta e usar bastante memória/bateria. Prefira Fundo sólido em diagramas.'
+                      : hw.hasWebGpu
+                        ? en
+                          ? 'WebGPU detected — cached locally for offline reuse.'
+                          : 'WebGPU disponível — salvo em cache local para reuso.'
+                        : en
+                          ? 'No WebGPU: runs on CPU/WASM, may be slower on complex photos.'
+                          : 'Sem WebGPU: executa em CPU/WASM, pode ficar mais lento em fotos complexas.'}
                   </p>
                   {aiRunning && aiProgress && (
                     <div className="space-y-1">
@@ -930,11 +1127,11 @@ export function ImageBgRemoverModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+        <div className="sf-modal-footer justify-between bg-slate-50">
           <button
             type="button"
             onClick={mode === 'insert' ? onKeepOriginal : onCancel}
-            className="sf-focus rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="sf-focus min-h-9 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-100"
           >
             {mode === 'insert' ? t('bg.keepOriginal') : t('common.cancel')}
           </button>
@@ -942,7 +1139,7 @@ export function ImageBgRemoverModal({
             type="button"
             disabled={!ready}
             onClick={handleApply}
-            className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-[#085952] disabled:opacity-50"
+            className="sf-focus flex min-h-9 items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-1.5 text-xs font-medium whitespace-nowrap text-white shadow-sm hover:bg-[#085952] disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             {mode === 'insert' ? t('bg.applyInsert') : t('bg.applyEdit')}

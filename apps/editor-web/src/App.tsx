@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Atom,
   BarChart3,
+  ChevronDown,
   Circle,
   CloudOff,
   Download,
@@ -22,6 +23,7 @@ import {
   MousePointer2,
   PanelLeft,
   PanelRight,
+  PanelTop,
   Plus,
   Redo2,
   Ruler,
@@ -38,6 +40,12 @@ import {
 import { PATH_BRUSH_DEFAULTS, SCIENTIFIC_TEMPLATES, type PathBrushKind, type ScientificChartType } from '@scifig/editor-core';
 import { HybridViewport } from './canvas/HybridViewport.js';
 import { CommandPaletteModal } from './components/CommandPaletteModal.js';
+import {
+  FloatingQuickToolbar,
+  getQuickToolbarStorageKey,
+  loadQuickToolbarState,
+  saveQuickToolbarState
+} from './components/FloatingQuickToolbar.js';
 import { ImageBgRemoverModal } from './components/ImageBgRemoverModal.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
 import { LeftSidebar } from './components/LeftSidebar.js';
@@ -91,6 +99,7 @@ const FontPickerModal = lazy(() =>
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
+import { matchesShortcut, shortcutsEqual, useShortcuts } from './lib/shortcuts.js';
 import { ThemeToggle } from './lib/theme.js';
 import { processUploadedImageFile, processUploadedSvgFile } from './lib/upload-sanitizer.js';
 import { useEditorStore } from './store/editor-store.js';
@@ -119,6 +128,18 @@ function clampWidth(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
 }
 
+function isExternalFileDrag(dt: DataTransfer | null): boolean {
+  if (!dt) return false;
+  const types = Array.from(dt.types ?? []);
+  if (
+    types.includes('application/x-scirender-icon') ||
+    types.includes('application/x-scifig-icon')
+  ) {
+    return false;
+  }
+  return types.includes('Files');
+}
+
 function loadLayout(): PanelLayoutState {
   try {
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
@@ -144,6 +165,7 @@ interface AppProps {
 export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const { locale, t } = useI18n();
   const en = locale === 'en';
+  const { shortcuts } = useShortcuts();
   const doc = useEditorStore((s) => s.doc);
   const savedProjectsCount = useEditorStore((s) => s.savedProjects.length);
   const history = useEditorStore((s) => s.history);
@@ -175,12 +197,13 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const groupSelected = useEditorStore((s) => s.groupSelected);
   const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
   const moveNodeOrder = useEditorStore((s) => s.moveNodeOrder);
+  const toggleNodeSizeLock = useEditorStore((s) => s.toggleNodeSizeLock);
+  const autoConnectNodes = useEditorStore((s) => s.autoConnectNodes);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const setStatus = useEditorStore((s) => s.setStatus);
   const addUserUpload = useEditorStore((s) => s.addUserUpload);
-  const openBgEditorForUpload = useEditorStore((s) => s.openBgEditorForUpload);
   const bgEditor = useEditorStore((s) => s.bgEditor);
   const closeBgEditor = useEditorStore((s) => s.closeBgEditor);
   const keepOriginalFromBgEditor = useEditorStore((s) => s.keepOriginalFromBgEditor);
@@ -194,6 +217,41 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const [chartsOpen, setChartsOpen] = useState(false);
   const [flowOpen, setFlowOpen] = useState(false);
   const [chemOpen, setChemOpen] = useState(false);
+  const [arrowMenuOpen, setArrowMenuOpen] = useState(false);
+  const arrowMenuRef = useRef<HTMLDivElement | null>(null);
+  const arrowPressTimerRef = useRef<number | null>(null);
+  const arrowLongPressedRef = useRef(false);
+
+  useEffect(() => {
+    if (!arrowMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (arrowMenuRef.current && !arrowMenuRef.current.contains(e.target as Node)) {
+        setArrowMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setArrowMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [arrowMenuOpen]);
+  const desktopCanvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const desktopQuickBarKey = getQuickToolbarStorageKey('desktop');
+  const [desktopQuickBarOpen, setDesktopQuickBarOpen] = useState<boolean>(
+    () => loadQuickToolbarState(desktopQuickBarKey, 'desktop').visibleDesktop
+  );
+  const toggleDesktopQuickBar = (next?: boolean) => {
+    setDesktopQuickBarOpen((prev) => {
+      const val = typeof next === 'boolean' ? next : !prev;
+      const cur = loadQuickToolbarState(desktopQuickBarKey, 'desktop');
+      saveQuickToolbarState(desktopQuickBarKey, { ...cur, visibleDesktop: val });
+      return val;
+    });
+  };
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [plateOpen, setPlateOpen] = useState(false);
   const [polishOpen, setPolishOpen] = useState(false);
@@ -296,11 +354,12 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       if (/\.(png|jpe?g|webp)$/.test(lower) || /^image\/(png|jpeg|webp)$/i.test(file.type)) {
         const processed = await processUploadedImageFile(file);
         const match = /href="(data:image\/[^"]+)"/.exec(processed.svg);
-        if (match?.[1]) {
-          openBgEditorForUpload(processed, match[1]);
-        } else {
-          addUserUpload(processed);
-        }
+        addUserUpload(processed, match?.[1] ? { originalDataUrl: match[1] } : undefined);
+        setStatus(
+          en
+            ? `Image “${processed.title}” added. Click it to remove or edit the background.`
+            : `Imagem “${processed.title}” adicionada. Clique nela para remover ou editar o fundo.`
+        );
         return;
       }
       setStatus(`Formato não suportado: ${file.name}. Use SVG, PNG, JPG, WebP ou .scifig.`);
@@ -451,12 +510,18 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     };
   }, []);
 
-  // Global keyboard shortcuts matching studio conventions
+  // Global customizable keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && key === 'k') {
+      const isEditable =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable);
+
+      if (matchesShortcut(e, shortcuts.commandPalette) && (!isEditable || mod)) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
         return;
@@ -464,60 +529,77 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || digitizerOpen || ocrOpen || fontPickerOpen || bgEditor?.open) {
         return;
       }
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      if (isEditable) {
         return;
       }
-      if (mod && key === 's') {
+      const isCustomBound = (combo: string) =>
+        Object.values(shortcuts).some((v) => shortcutsEqual(v, combo));
+
+      if (matchesShortcut(e, shortcuts.toggleSizeLock)) {
+        e.preventDefault();
+        toggleNodeSizeLock();
+      } else if (matchesShortcut(e, shortcuts.saveNow)) {
         e.preventDefault();
         void flushAutoSave().then(() =>
           setStatus(en ? 'Saved locally in this browser.' : 'Salvo localmente neste navegador.')
         );
-      } else if (mod && key === 'a') {
+      } else if (matchesShortcut(e, shortcuts.selectAll)) {
         e.preventDefault();
         selectAll();
-      } else if (mod && key === '0') {
+      } else if (matchesShortcut(e, shortcuts.fitScreen)) {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent('scirender:fit'));
-      } else if (mod && key === '1') {
+      } else if (matchesShortcut(e, shortcuts.zoom100)) {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent('scirender:zoom-100'));
-      } else if (mod && key === 'z' && !e.shiftKey) {
+      } else if (matchesShortcut(e, shortcuts.undo)) {
         e.preventDefault();
         undo();
-      } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {
+      } else if (
+        matchesShortcut(e, shortcuts.redo) ||
+        (mod && key === 'z' && e.shiftKey && !isCustomBound('Ctrl+Shift+z'))
+      ) {
         e.preventDefault();
         redo();
-      } else if (mod && e.altKey && key === 'c') {
+      } else if (matchesShortcut(e, shortcuts.copyStyle)) {
         e.preventDefault();
         copyStyleSelected();
-      } else if (mod && e.altKey && key === 'v') {
+      } else if (matchesShortcut(e, shortcuts.pasteStyle)) {
         e.preventDefault();
         pasteStyleSelected();
-      } else if (mod && key === 'c') {
+      } else if (matchesShortcut(e, shortcuts.copy)) {
         if (useEditorStore.getState().selectedNodeIds.length > 0) {
           copySelected();
         }
-      } else if (mod && key === 'd') {
+      } else if (
+        !shortcutsEqual(shortcuts.paste, 'Ctrl+v') &&
+        matchesShortcut(e, shortcuts.paste)
+      ) {
+        if (useEditorStore.getState().clipboardNodes.length > 0) {
+          e.preventDefault();
+          pasteClipboard();
+        }
+      } else if (matchesShortcut(e, shortcuts.duplicate)) {
         e.preventDefault();
         duplicateSelected();
-      } else if (mod && key === 'g' && e.shiftKey) {
+      } else if (matchesShortcut(e, shortcuts.ungroup)) {
         e.preventDefault();
         ungroupSelected();
-      } else if (mod && key === 'g') {
+      } else if (matchesShortcut(e, shortcuts.group)) {
         e.preventDefault();
         groupSelected();
       } else if (e.key === 'Escape') {
         if (mobileSheet !== 'none') setMobileSheet('none');
         else if (tool !== 'select') setTool('select');
         else selectNode(null);
-      } else if (e.key === '?') {
+      } else if (matchesShortcut(e, shortcuts.openShortcuts)) {
         e.preventDefault();
         setShortcutsOpen(true);
-      } else if (e.key === '[' || e.key === ']') {
+      } else if (matchesShortcut(e, shortcuts.sendBackward) || matchesShortcut(e, shortcuts.bringForward)) {
         const selId = useEditorStore.getState().selectedNodeId;
         if (selId) {
           e.preventDefault();
-          moveNodeOrder(selId, e.key === ']' ? 'up' : 'down');
+          moveNodeOrder(selId, matchesShortcut(e, shortcuts.bringForward) ? 'up' : 'down');
         }
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         const step = e.shiftKey ? 10 : 2;
@@ -527,13 +609,16 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
           e.preventDefault();
           nudgeSelection(dx, dy);
         }
-      } else if (key === 'v' && !mod) {
+      } else if (matchesShortcut(e, shortcuts.toolSelect)) {
         setTool('select');
-      } else if (key === 'h' && !mod) {
+      } else if (matchesShortcut(e, shortcuts.toolHand)) {
         setTool('pan');
-      } else if (key === 't' && !mod) {
+      } else if (matchesShortcut(e, shortcuts.toolText)) {
         setTool('text');
-      } else if (key === 'delete' || key === 'backspace') {
+      } else if (
+        matchesShortcut(e, shortcuts.deleteSelected) ||
+        (!mod && key === 'backspace' && shortcutsEqual(shortcuts.deleteSelected, 'Delete') && !isCustomBound('Backspace'))
+      ) {
         e.preventDefault();
         deleteSelected();
       }
@@ -541,6 +626,9 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
+    shortcuts,
+    toggleNodeSizeLock,
+    pasteClipboard,
     exportOpen,
     projectsOpen,
     newFigureOpen,
@@ -595,24 +683,33 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     <div
       className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#eef2f5] text-slate-900"
       onDragEnter={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
+        if (!isExternalFileDrag(e.dataTransfer)) return;
         e.preventDefault();
         dragDepthRef.current += 1;
         setDragOver(true);
       }}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
+        if (!isExternalFileDrag(e.dataTransfer)) return;
         e.preventDefault();
       }}
-      onDragLeave={() => {
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          dragDepthRef.current = 0;
+          setDragOver(false);
+          return;
+        }
         dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
         if (dragDepthRef.current === 0) setDragOver(false);
       }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files?.length) return;
-        e.preventDefault();
+      onDragEnd={() => {
         dragDepthRef.current = 0;
         setDragOver(false);
+      }}
+      onDrop={(e) => {
+        dragDepthRef.current = 0;
+        setDragOver(false);
+        if (!isExternalFileDrag(e.dataTransfer) || !e.dataTransfer.files?.length) return;
+        e.preventDefault();
         const file = e.dataTransfer.files[0];
         if (file) void importIncomingFile(file);
       }}
@@ -726,20 +823,130 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             >
               <Type className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              onClick={() => setTool(tool === 'connector' ? 'select' : 'connector')}
-              aria-label={locale === 'en' ? 'Anchored magnetic arrow' : 'Seta magnética ancorada'}
-              aria-pressed={tool === 'connector'}
-              title={locale === 'en' ? 'Magnetic arrow (drag between element dots)' : 'Seta magnética (arraste entre os pontos)'}
-              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
-                tool === 'connector'
-                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-400'
-                  : 'text-slate-600 hover:bg-white hover:text-teal-800'
-              }`}
-            >
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <div ref={arrowMenuRef} className="relative flex items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  if (arrowLongPressedRef.current) {
+                    arrowLongPressedRef.current = false;
+                    return;
+                  }
+                  setTool(tool === 'connector' ? 'select' : 'connector');
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setArrowMenuOpen((v) => !v);
+                }}
+                onPointerDown={(e) => {
+                  if (e.button !== 0 && e.pointerType === 'mouse') return;
+                  arrowLongPressedRef.current = false;
+                  if (arrowPressTimerRef.current) window.clearTimeout(arrowPressTimerRef.current);
+                  arrowPressTimerRef.current = window.setTimeout(() => {
+                    arrowLongPressedRef.current = true;
+                    setArrowMenuOpen(true);
+                  }, 380);
+                }}
+                onPointerUp={() => {
+                  if (arrowPressTimerRef.current) {
+                    window.clearTimeout(arrowPressTimerRef.current);
+                    arrowPressTimerRef.current = null;
+                  }
+                }}
+                onPointerLeave={() => {
+                  if (arrowPressTimerRef.current) {
+                    window.clearTimeout(arrowPressTimerRef.current);
+                    arrowPressTimerRef.current = null;
+                  }
+                }}
+                aria-label={
+                  locale === 'en'
+                    ? 'Magnetic arrow (click to draw, hold or right-click for auto-connect options)'
+                    : 'Seta magnética (clique p/ desenhar, segure ou botão direito p/ auto-conectar)'
+                }
+                aria-pressed={tool === 'connector'}
+                aria-haspopup="menu"
+                aria-expanded={arrowMenuOpen}
+                title={
+                  locale === 'en'
+                    ? 'Arrow · Hold or right-click for auto-connect (horizontal, vertical, circular…)'
+                    : 'Seta · Segure ou botão direito p/ auto-conectar SVGs (horizontal, vertical, circular…)'
+                }
+                className={`sf-focus flex h-7 w-7 items-center justify-center rounded-l-md ${
+                  tool === 'connector' || arrowMenuOpen
+                    ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-400'
+                    : 'text-slate-600 hover:bg-white hover:text-teal-800'
+                }`}
+              >
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setArrowMenuOpen((v) => !v)}
+                aria-label={locale === 'en' ? 'More arrow & auto-connect options' : 'Mais opções de seta e auto-conexão'}
+                title={locale === 'en' ? 'Auto-connect arrows (horizontal, vertical, circular…)' : 'Auto-conectar setas (horizontal, vertical, circular…)'}
+                aria-expanded={arrowMenuOpen}
+                className={`sf-focus flex h-7 w-5 items-center justify-center rounded-r-md border-l border-slate-200/80 transition-colors ${
+                  arrowMenuOpen
+                    ? 'bg-teal-50 text-teal-800'
+                    : 'text-slate-500 hover:bg-white hover:text-teal-800'
+                }`}
+              >
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
+              {arrowMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={locale === 'en' ? 'Auto-connect arrows' : 'Conectar setas automaticamente'}
+                  className="fixed top-[50px] left-1/2 z-50 w-60 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl md:left-auto md:translate-x-0"
+                  style={{
+                    left: arrowMenuRef.current
+                      ? Math.max(8, Math.min(window.innerWidth - 248, arrowMenuRef.current.getBoundingClientRect().left))
+                      : undefined
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTool('connector');
+                      setArrowMenuOpen(false);
+                    }}
+                    className="sf-focus flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                  >
+                    <ArrowRight className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    <span>{en ? 'Draw manual arrow' : 'Desenhar seta manual'}</span>
+                  </button>
+                  <div className="my-1 h-px bg-slate-100" />
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    {en ? 'Auto-connect SVGs / items' : 'Auto-conectar SVGs / itens'}
+                  </div>
+                  {(
+                    [
+                      { id: 'horizontal' as const, icon: '→', pt: 'Horizontal (esq. → dir.)', en: 'Horizontal (left → right)' },
+                      { id: 'vertical' as const, icon: '↓', pt: 'Vertical (cima → baixo)', en: 'Vertical (top → bottom)' },
+                      { id: 'snake' as const, icon: '↳', pt: '2 linhas (Serpente)', en: '2 rows (Snake)' },
+                      { id: 'circular' as const, icon: '↻', pt: 'Circular (Ciclo fechado)', en: 'Circular (Closed loop)' },
+                      { id: 'order' as const, icon: '⛓', pt: 'Ordem de inserção / seleção', en: 'Insertion / selection order' }
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        autoConnectNodes(opt.id);
+                        setArrowMenuOpen(false);
+                      }}
+                      className="sf-focus flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-700 hover:bg-teal-50 hover:text-teal-900"
+                    >
+                      <span className="w-4 text-center font-mono text-xs text-teal-700">{opt.icon}</span>
+                      <span>{en ? opt.en : opt.pt}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <div ref={brushMenuRef} className="relative">
               <button
                 type="button"
@@ -1063,6 +1270,20 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             >
               <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
+            <button
+              type="button"
+              onClick={() => toggleDesktopQuickBar()}
+              aria-label={en ? 'Toggle floating quick toolbar' : 'Ativar/ocultar barra flutuante'}
+              aria-pressed={desktopQuickBarOpen}
+              title={en ? 'Floating quick toolbar (draggable)' : 'Barra flutuante rápida (arrastável)'}
+              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
+                desktopQuickBarOpen
+                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200'
+                  : 'text-slate-500 hover:bg-slate-200/60'
+              }`}
+            >
+              <PanelTop className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
           )}
 
@@ -1276,16 +1497,46 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             </div>
           );
 
+          const viewportSlot = (
+            <div ref={desktopCanvasWrapRef} className="relative flex min-w-0 flex-1 overflow-hidden">
+              <HybridViewport />
+              {!isMobile && (
+                <FloatingQuickToolbar
+                  variant="desktop"
+                  visible={desktopQuickBarOpen}
+                  onHide={() => toggleDesktopQuickBar(false)}
+                  boundsRef={desktopCanvasWrapRef}
+                  topSafeOffsetPx={44}
+                  bottomSafeOffsetPx={56}
+                  activeTool={tool}
+                  actions={{
+                    onOpenAi: () => setTextDraftOpen(true),
+                    onOpenSearch: () => setPaletteOpen(true),
+                    onUpload: () => uploadInputRef.current?.click(),
+                    onAddText: () => addText('H_{2}O → Ca^{2+}'),
+                    onToggleArrow: () => setTool(tool === 'connector' ? 'select' : 'connector'),
+                    onAddShape: () => addShape('roundedRect'),
+                    onOpenCharts: () => setChartsOpen(true),
+                    onOpenVisual: () => setVisualSearchOpen(true),
+                    onOpenFlow: () => setFlowOpen(true),
+                    onOpenPlate: () => setPlateOpen(true),
+                    onOpenChem: () => setChemOpen(true)
+                  }}
+                />
+              )}
+            </div>
+          );
+
           return layout.swapped ? (
             <>
               {inspectorPane}
-              <HybridViewport />
+              {viewportSlot}
               {libraryPane}
             </>
           ) : (
             <>
               {libraryPane}
-              <HybridViewport />
+              {viewportSlot}
               {inspectorPane}
             </>
           );

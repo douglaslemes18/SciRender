@@ -2,6 +2,29 @@
 
 Todas as mudanças relevantes do **SciRender** são documentadas neste arquivo, seguindo [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.2.3] - 2026-12-29
+
+### Novidades e Melhorias
+- **Barra Flutuante Compacta, Arrastável e Personalizável (`FloatingQuickToolbar`):** disponível no mobile (lateral direita vertical por padrão, sem sobrepor zoom/card/nav) e opcional no desktop (botão na toolbar superior direita). Arraste pela alça para encaixe automático (vertical nas laterais / horizontal no topo ou base), personalize/reordene itens, alterne rótulos e restaure o padrão com chaves independentes no `localStorage`.
+- **Setas automáticas na IA (`Só SVGs`) & Menu de Auto-conexão (`→ | ⌄`):**
+  - Interruptor **`Setas auto. ON / OFF`** direto no card **`1. ÍCONES SVG REAIS`** do `TextToDraftModal` com prévia ao vivo e contagem no botão de inserção.
+  - Botão dividido **`→ | ⌄`** na toolbar desktop (e badge circular `ChevronDown` na barra flutuante mobile/desktop) — segurar, botão direito ou clicar na setinha abre o menu **Auto-conectar SVGs / itens** (`Horizontal`, `Vertical`, `2 linhas / Serpente`, `Circular` e `Ordem de inserção / seleção`), em 1 único passo de `Ctrl+Z`.
+- **Trava de Tamanho (`sizeLocked`) & Atalhos Personalizáveis (`shortcuts.ts` / `ShortcutsModal`):**
+  - Trava alteração de tamanho mantendo movimentação e edição livres (borda âmbar tracejada + `🔒`), acessível na barra contextual, botão direito, painel direito e atalho **`Ctrl+ç`** (e seleção múltipla).
+  - Todos os 22 atalhos podem ser remapeados no modal de Atalhos (`?`) com captura ao vivo, detecção de conflitos normalizada, `Esc` cancelando só a gravação, suporte a tecla `+` e reset individual/global.
+- **Inserção em setas & Desvincular aprimorados:** toggle **`Auto | Ctrl`** visível na barra de zoom, **`Ctrl + arrastar`** nó conectado desvincula/reconecta `A → B → C` → `A → C` (e botão **Desvincular** no início da barra contextual no mobile/desktop), além de suporte a setas soltas (`nodeId: null`).
+- **Remoção de fundo híbrida e não destrutiva:** padding preservando proporção no `RMBG-1.4`, normalização adaptativa conservadora, detecção robusta de variância nas bordas (`flood fill` para fundos sólidos), sanity check (`<2%`/`>98%`), worker singleton serializado, botão **Original** (1 clique) somente quando editado e paridade mobile completa.
+- **Redesenho mobile de Bottom Sheets & Modais:** scroll completo com `env(safe-area-inset-bottom)` em `+` e `Menu do estúdio`, alça arrastável (`45%`/`72%`/`93%`) em *Ícones* e *Templates*, abas sem truncamento, alternador explícito **`Português | English`**, legenda interativa de cores na Microplaca (com botão sem corte) e classes `.sf-modal-*` em `@layer components` com contraste correto em dark mode.
+
+### Correções e Estabilidade
+- Corrigido `ReferenceError: singleNode is not defined` em `ContextualSelectionBar`.
+- Corrigido overlay *"Solte sua imagem ou projeto aqui"* ao arrastar ícones internos e removida abertura automática do removedor de fundo no upload.
+- Eliminado rastro/fantasma no canvas mobile ao sair e voltar (`beforeDraw` com `setTransform(1,0,0,1,0,0)` + `clearRect`, sincronização de DPR em `bufferCanvas` e listeners de `visibilitychange`/`pageshow`/`resize`).
+- Corrigido vazamento de transação de undo em `onPointerCancel`/pinch de 2 dedos, overwrite assíncrono em `hydrateWorkspace`, `bypassAndUnlinkNode` em setas travadas e isolamento de módulo em `bg-ai-worker.ts` (reduzindo erros TS de 32 → 10, com 0 erros nos arquivos editados).
+
+### Qualidade e Testes
+- **15/15 arquivos, 51/51 testes passando** (`vitest run`) e `build:web` limpo.
+
 ## [0.2.2] - 2026-12-28
 
 ### Novidades e Melhorias

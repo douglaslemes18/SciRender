@@ -9,6 +9,7 @@ import {
   Clock,
   CopyPlus,
   Database,
+  Eraser,
   ExternalLink,
   Eye,
   EyeOff,
@@ -327,10 +328,11 @@ interface LeftSidebarProps {
   mobileMode?: boolean;
   requestedTab?: LeftTab;
   requestedSubTab?: 'catalog' | 'uploads';
+  onMobileSectionChange?: (section: 'icons' | 'templates' | 'uploads' | 'layers') => void;
   onInserted?: () => void;
 }
 
-export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab, onInserted }: LeftSidebarProps = {}) {
+export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab, onMobileSectionChange, onInserted }: LeftSidebarProps = {}) {
   const { locale, t } = useI18n();
   const en = locale === 'en';
   const [initialFilters] = useState<SavedCatalogFilters>(loadCatalogFilters);
@@ -505,6 +507,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
   const [tplSearch, setTplSearch] = useState('');
   const [newTplName, setNewTplName] = useState('');
   const [confirmDeleteTplId, setConfirmDeleteTplId] = useState<string | null>(null);
+  const [confirmDeleteUploadId, setConfirmDeleteUploadId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const doc = useEditorStore((s) => s.doc);
@@ -525,7 +528,6 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
   const userUploads = useEditorStore((s) => s.userUploads);
   const insertSavedUserUpload = useEditorStore((s) => s.insertSavedUserUpload);
   const deleteSavedUserUpload = useEditorStore((s) => s.deleteSavedUserUpload);
-  const openBgEditorForUpload = useEditorStore((s) => s.openBgEditorForUpload);
   const setStatus = useEditorStore((s) => s.setStatus);
   const applyJournalPresetAction = useEditorStore((s) => s.applyJournalPresetAction);
   const applyPanelTemplateAction = useEditorStore((s) => s.applyPanelTemplateAction);
@@ -637,22 +639,33 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
     if (!file) return;
     try {
       const lower = file.name.toLowerCase();
-      if (lower.endsWith('.svg')) {
+      const mime = (file.type || '').toLowerCase();
+      if (lower.endsWith('.svg') || mime === 'image/svg+xml') {
         const processed = await processUploadedSvgFile(file);
         addUserUpload(processed);
-      } else if (/\.(png|jpe?g|webp)$/.test(lower)) {
+      } else if (
+        /\.(png|jpe?g|webp)$/.test(lower) ||
+        mime === 'image/png' ||
+        mime === 'image/jpeg' ||
+        mime === 'image/webp'
+      ) {
         const processed = await processUploadedImageFile(file);
         const match = /href="(data:image\/[^"]+)"/.exec(processed.svg);
-        if (match?.[1]) {
-          openBgEditorForUpload(processed, match[1]);
-        } else {
-          addUserUpload(processed);
-        }
+        addUserUpload(processed, match?.[1] ? { originalDataUrl: match[1] } : undefined);
+        setStatus(
+          en
+            ? `Image “${processed.title}” added. Click it to remove or edit the background.`
+            : `Imagem “${processed.title}” adicionada. Clique nela para remover ou editar o fundo.`
+        );
       } else {
-        setStatus('Formato não suportado. Envie arquivos SVG, PNG, JPG ou WebP.');
+        setStatus(
+          en
+            ? 'Unsupported format. Upload SVG, PNG, JPG, or WebP files.'
+            : 'Formato não suportado. Envie arquivos SVG, PNG, JPG ou WebP.'
+        );
       }
     } catch (err) {
-      setStatus(`Erro ao importar arquivo: ${String(err)}`);
+      setStatus(`${en ? 'Failed to import file' : 'Erro ao importar arquivo'}: ${String(err)}`);
     }
   };
 
@@ -664,12 +677,13 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
       aria-label={en ? 'Resources sidebar' : 'Painel lateral de recursos'}
       className={`flex h-full w-full min-w-0 bg-white ${mobileMode ? 'flex-col' : 'flex-row'}`}
     >
-      {/* Mobile full-width horizontal segmented tab bar (desktop rail stays untouched below) */}
+      {/* Mobile compact non-truncating scrollable tab strip (desktop rail stays untouched below) */}
       {mobileMode ? (
         <nav
           role="tablist"
           aria-label={en ? 'Mobile library navigation' : 'Navegação da biblioteca móvel'}
-          className="grid shrink-0 grid-cols-4 gap-1 border-b border-slate-200 bg-slate-50 px-2.5 py-2"
+          className="sf-scroll-touch flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-slate-50 px-2.5 py-1.5"
+          style={{ scrollbarWidth: 'none' }}
         >
           {(
             [
@@ -681,6 +695,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                 onClick: () => {
                   setTab('library');
                   setLibrarySubTab('catalog');
+                  onMobileSectionChange?.('icons');
                 }
               },
               {
@@ -688,7 +703,10 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                 label: 'Templates',
                 Icon: Sparkles,
                 active: tab === 'templates',
-                onClick: () => setTab('templates')
+                onClick: () => {
+                  setTab('templates');
+                  onMobileSectionChange?.('templates');
+                }
               },
               {
                 key: 'uploads',
@@ -698,6 +716,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                 onClick: () => {
                   setTab('library');
                   setLibrarySubTab('uploads');
+                  onMobileSectionChange?.('uploads');
                 }
               },
               {
@@ -705,7 +724,10 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                 label: en ? 'Layers' : 'Camadas',
                 Icon: Layers,
                 active: tab === 'layers',
-                onClick: () => setTab('layers')
+                onClick: () => {
+                  setTab('layers');
+                  onMobileSectionChange?.('layers');
+                }
               }
             ] as const
           ).map(({ key, label, Icon, active, onClick }) => (
@@ -715,14 +737,14 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
               role="tab"
               aria-selected={active}
               onClick={onClick}
-              className={`sf-focus flex h-10 items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
+              className={`sf-focus flex h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
                 active
                   ? 'bg-teal-700 text-white shadow-xs'
                   : 'bg-white text-slate-600 ring-1 ring-slate-200/80'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{label}</span>
+              <span>{label}</span>
             </button>
           ))}
         </nav>
@@ -1031,7 +1053,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
           )}
 
           {librarySubTab === 'uploads' ? (
-            <div className="sf-scroll grid flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] content-start gap-2 overflow-y-auto p-3">
+            <div className="sf-scroll sf-scroll-touch grid flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] content-start gap-2 overflow-y-auto p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
               {userUploads.length === 0 ? (
                 <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-8 text-center">
                   <Upload className="mx-auto mb-2 h-5 w-5 text-slate-400" aria-hidden="true" />
@@ -1045,6 +1067,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
               ) : (
                 userUploads.map((rec) => {
                   const thumbSrc = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rec.svg)}`;
+                  const confirmingDel = confirmDeleteUploadId === rec.assetId;
                   return (
                     <div
                       key={rec.assetId}
@@ -1056,13 +1079,14 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                           insertSavedUserUpload(rec);
                           onInserted?.();
                         }}
-                        title={`Clique para inserir “${rec.title}” na prancheta`}
+                        title={en ? `Click to insert “${rec.title}” onto canvas` : `Clique para inserir “${rec.title}” na prancheta`}
                         className="sf-focus flex flex-col text-left"
                       >
                         <div className="relative flex h-[72px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
                           <img
                             src={thumbSrc}
                             alt={rec.title}
+                            draggable={false}
                             className="max-h-14 max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
                           />
                         </div>
@@ -1074,15 +1098,50 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                           </span>
                         </div>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteSavedUserUpload(rec.assetId)}
-                        aria-label={`Excluir upload ${rec.title}`}
-                        title="Remover de Meus Uploads"
-                        className="sf-focus absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-white/90 text-slate-400 opacity-0 shadow-sm ring-1 ring-slate-200 transition-opacity hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
-                      >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                      </button>
+                      {/* Clean non-overlapping action footer for touch/desktop with 2-tap delete confirmation */}
+                      <div className="mt-1.5 flex items-center justify-end gap-1 border-t border-slate-100 pt-1.5">
+                        {rec.kind === 'image' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              insertSavedUserUpload(rec);
+                              const state = useEditorStore.getState();
+                              const insertedId = state.selectedNodeIds[0];
+                              if (insertedId) state.openBgEditorForNode(insertedId);
+                              onInserted?.();
+                            }}
+                            aria-label={en ? `Remove background from ${rec.title}` : `Remover fundo de ${rec.title}`}
+                            title={en ? 'Insert & edit background' : 'Inserir e editar fundo'}
+                            className="sf-focus flex h-7 flex-1 items-center justify-center gap-1 rounded-md border border-teal-200 bg-teal-50/70 px-1.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
+                          >
+                            <Eraser className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>{en ? 'BG' : 'Fundo'}</span>
+                          </button>
+                        )}
+                        {confirmingDel ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteUploadId(null);
+                              void deleteSavedUserUpload(rec.assetId);
+                            }}
+                            onBlur={() => setConfirmDeleteUploadId(null)}
+                            className="sf-focus flex h-7 items-center justify-center rounded-md bg-red-600 px-2 text-[10px] font-semibold text-white hover:bg-red-700"
+                          >
+                            {en ? 'Confirm' : 'Confirmar'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteUploadId(rec.assetId)}
+                            aria-label={en ? `Delete upload ${rec.title}` : `Excluir upload ${rec.title}`}
+                            title={en ? 'Remove from My Uploads' : 'Remover de Meus Uploads'}
+                            className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })
@@ -1090,7 +1149,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
             </div>
           ) : (
             <>
-          <div className="space-y-2 border-b border-slate-100 p-3">
+          <div className={`space-y-1.5 border-b border-slate-100 ${mobileMode ? 'px-2.5 py-2' : 'p-3'}`}>
             {(() => {
               const activeFilterCount =
                 (selectedCategoryPresets.length > 0 ? 1 : 0) +
@@ -1825,7 +1884,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
             })()}
           </div>
 
-          <div className="flex items-center justify-between px-3.5 py-1.5 text-[10px] font-medium text-slate-500 tabular-nums">
+          <div className="flex items-center justify-between px-3 py-1 text-[10px] font-medium text-slate-500 tabular-nums">
             <span>
               {loadingCatalog
                 ? t('sidebar.searching')
@@ -1834,8 +1893,8 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
             <span className="text-slate-400">{mobileMode ? (en ? 'Tap to insert' : 'Toque p/ inserir') : t('sidebar.clickToInsert')}</span>
           </div>
 
-          {/* BioRender-style Pinned Favorites & Recently Used Icon Shelves */}
-          {(favIcons.length > 0 || recentIcons.length > 0) && !query.trim() && selectedCategoryPresets.length === 0 && (
+          {/* BioRender-style Pinned Favorites & Recently Used Icon Shelves (desktop pinned; mobile scrolls inside grid) */}
+          {!mobileMode && (favIcons.length > 0 || recentIcons.length > 0) && !query.trim() && selectedCategoryPresets.length === 0 && (
             <div className="space-y-2 border-b border-slate-100 bg-slate-50/70 px-3 py-2">
               {favIcons.length > 0 && (
                 <div>
@@ -1855,7 +1914,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                         title={item.titleEn}
                         className="sf-focus flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-slate-50/90 p-1 hover:border-teal-500"
                       >
-                        <img src={apiUrl(item.thumbnailUrl)} alt={item.titleEn} width={32} height={32} className="max-h-8 max-w-full object-contain" />
+                        <img src={apiUrl(item.thumbnailUrl)} alt={item.titleEn} width={32} height={32} draggable={false} className="max-h-8 max-w-full object-contain" />
                       </button>
                     ))}
                   </div>
@@ -1879,7 +1938,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                         title={item.titleEn}
                         className="sf-focus flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50/90 p-1 hover:border-teal-500"
                       >
-                        <img src={apiUrl(item.thumbnailUrl)} alt={item.titleEn} width={28} height={28} className="max-h-7 max-w-full object-contain" />
+                        <img src={apiUrl(item.thumbnailUrl)} alt={item.titleEn} width={28} height={28} draggable={false} className="max-h-7 max-w-full object-contain" />
                       </button>
                     ))}
                   </div>
@@ -1891,8 +1950,51 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
           <div
             ref={gridRef}
             onScroll={handleGridScroll}
-            className="sf-scroll grid flex-1 grid-cols-[repeat(auto-fill,minmax(108px,1fr))] content-start gap-2 overflow-y-auto px-2.5 pb-3"
+            className="sf-scroll sf-scroll-touch grid flex-1 grid-cols-[repeat(auto-fill,minmax(108px,1fr))] content-start gap-2 overflow-y-auto px-2.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
           >
+            {/* On mobile, scroll Favorites & Recent inside the grid so icons dominate viewport height */}
+            {mobileMode && (favIcons.length > 0 || recentIcons.length > 0) && !query.trim() && selectedCategoryPresets.length === 0 && (
+              <div className="col-span-full space-y-1.5 rounded-xl border border-slate-100 bg-slate-50/70 p-2">
+                {favIcons.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sf-scroll-touch">
+                    <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" aria-hidden="true" />
+                    {favIcons.slice(0, 10).map((item) => (
+                      <button
+                        key={`mfav-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                          void addIconToCanvas(item);
+                          onInserted?.();
+                        }}
+                        title={en ? item.titleEn : item.titlePt || item.titleEn}
+                        className="sf-focus flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-white p-1"
+                      >
+                        <img src={apiUrl(item.thumbnailUrl)} alt={en ? item.titleEn : item.titlePt || item.titleEn} width={28} height={28} draggable={false} className="max-h-7 max-w-full object-contain" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {recentIcons.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sf-scroll-touch">
+                    <Clock className="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
+                    {recentIcons.slice(0, 10).map((item) => (
+                      <button
+                        key={`mrec-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                          void addIconToCanvas(item);
+                          onInserted?.();
+                        }}
+                        title={en ? item.titleEn : item.titlePt || item.titleEn}
+                        className="sf-focus flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1"
+                      >
+                        <img src={apiUrl(item.thumbnailUrl)} alt={en ? item.titleEn : item.titlePt || item.titleEn} width={28} height={28} draggable={false} className="max-h-7 max-w-full object-contain" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {loadingCatalog && catalogItems.length === 0 &&
               Array.from({ length: 8 }).map((_, idx) => (
                 <div key={idx} className="h-28 animate-pulse rounded-xl border border-slate-100 bg-slate-100/80" aria-hidden="true" />
@@ -1916,16 +2018,17 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                       void addIconToCanvas(item);
                       onInserted?.();
                     }}
-                    title={`${item.titlePt}\n${item.source} · ${item.author} · ${item.license}`}
+                    title={`${en ? item.titleEn : item.titlePt || item.titleEn}\n${item.source} · ${item.author} · ${item.license}`}
                     className="sf-focus flex flex-col text-left"
                   >
                     <div className="relative flex h-[66px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
                       <img
                         src={apiUrl(item.thumbnailUrl)}
-                        alt={item.titleEn}
+                        alt={en ? item.titleEn : item.titlePt || item.titleEn}
                         width={56}
                         height={56}
                         loading="lazy"
+                        draggable={false}
                         className="max-h-12 max-w-full object-contain transition-transform duration-150 group-hover:scale-110"
                       />
                       <span
@@ -1935,7 +2038,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                         <Plus className="h-3 w-3" />
                       </span>
                     </div>
-                    <div className="mt-1.5 w-full truncate text-[10px] font-medium text-slate-800">{item.titleEn}</div>
+                    <div className="mt-1.5 w-full truncate text-[10px] font-medium text-slate-800">{en ? item.titleEn : item.titlePt || item.titleEn}</div>
                     <div className="mt-0.5 flex w-full items-center justify-between gap-1 text-[8.5px] text-slate-500">
                       <span className="truncate">{item.source}</span>
                       <span
@@ -1994,8 +2097,8 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
       {/* TAB 2: Templates & Panels */}
       {tab === 'templates' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
-          {/* Pinned 2-subtab header so Journal Presets & Panel Layouts are never buried at the bottom */}
-          <div className="shrink-0 space-y-2 border-b border-slate-100 bg-slate-50/70 px-3 pt-2.5 pb-2">
+          {/* Compact pinned header so templates grid dominates mobile viewport */}
+          <div className={`shrink-0 border-b border-slate-100 bg-slate-50/70 ${mobileMode ? 'space-y-1.5 px-2.5 py-1.5' : 'space-y-2 px-3 pt-2.5 pb-2'}`}>
             <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-0.5">
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Atom,
@@ -7,12 +7,14 @@ import {
   ChevronUp,
   Circle,
   Database,
+  Eraser,
   FileCheck2,
   FilePlus2,
   FileText,
   FolderKanban,
   FolderOpen,
   GitBranch,
+  Globe,
   Grid3X3,
   HardDrive,
   HelpCircle,
@@ -37,9 +39,10 @@ import {
   X
 } from 'lucide-react';
 import { PATH_BRUSH_DEFAULTS, type PathBrushKind } from '@scifig/editor-core';
-import { useI18n } from '../lib/i18n.js';
+import { LanguageToggle, useI18n } from '../lib/i18n.js';
 import { useTheme } from '../lib/theme.js';
 import { useEditorStore } from '../store/editor-store.js';
+import { FloatingQuickToolbar } from './FloatingQuickToolbar.js';
 import { InspectorPanel } from './InspectorPanel.js';
 import { LeftSidebar } from './LeftSidebar.js';
 
@@ -94,12 +97,22 @@ export function MobileStudioShell({
   onUploadFile,
   onBackToLanding
 }: MobileStudioShellProps) {
-  const { locale, setLocale } = useI18n();
+  const { locale } = useI18n();
   const en = locale === 'en';
   const { theme, toggleTheme } = useTheme();
-  const [expanded, setExpanded] = useState(false);
+  const [snapPct, setSnapPct] = useState<number>(72);
+  const [dragPct, setDragPct] = useState<number | null>(null);
+  const [aiQuickOpen, setAiQuickOpen] = useState(false);
+  const handleDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startPct: number;
+  } | null>(null);
 
   const selectedCount = useEditorStore((s) => s.selectedNodeIds.length);
+  const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
+  const docNodes = useEditorStore((s) => s.doc.nodes);
+  const openBgEditorForNode = useEditorStore((s) => s.openBgEditorForNode);
   const nodeCount = useEditorStore((s) => s.doc.nodeOrder.length);
   const uploadsCount = useEditorStore((s) => s.userUploads.length);
   const savedProjectsCount = useEditorStore((s) => s.savedProjects.length);
@@ -113,9 +126,21 @@ export function MobileStudioShell({
   const flushAutoSave = useEditorStore((s) => s.flushAutoSave);
   const setStatus = useEditorStore((s) => s.setStatus);
 
+  const selectedUploadImgNode =
+    selectedNodeIds.length === 1
+      ? (() => {
+          const n = docNodes[selectedNodeIds[0]!];
+          return n && n.type === 'icon' && n.assetId.startsWith('upload_img_') ? n : null;
+        })()
+      : null;
+
+  const expanded = (dragPct ?? snapPct) >= 85;
+
   const close = () => {
     setSheet('none');
-    setExpanded(false);
+    setSnapPct(72);
+    setDragPct(null);
+    setAiQuickOpen(false);
   };
 
   const isLibrarySheet = sheet === 'icons' || sheet === 'templates' || sheet === 'uploads' || sheet === 'layers';
@@ -137,17 +162,161 @@ export function MobileStudioShell({
       ? en ? `My uploads (${uploadsCount})` : `Meus uploads (${uploadsCount})`
       : en ? 'Scientific library' : 'Biblioteca científica';
 
-  const sheetHeightCls = isLandscape
-    ? expanded ? 'h-[92dvh]' : 'h-[78dvh]'
-    : expanded ? 'h-[88dvh]' : 'h-[60dvh]';
+  const activePct = dragPct ?? snapPct;
+  // Allow smooth downward drag in landscape (only apply min 82% when resting at a snap)
+  const effectiveSheetHeight = dragPct !== null ? dragPct : isLandscape ? Math.max(activePct, 82) : activePct;
+
+  useEffect(() => {
+    if (!aiQuickOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAiQuickOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [aiQuickOpen]);
 
   const toggleTab = (target: MobileSheetMode) => {
-    setSheet(sheet === target ? 'none' : target);
-    setExpanded(false);
+    if (sheet === target) {
+      close();
+      return;
+    }
+    setSheet(target);
+    setSnapPct(target === 'icons' || target === 'templates' ? 72 : 70);
+    setDragPct(null);
+    setAiQuickOpen(false);
+  };
+
+  const onHandlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    handleDragRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startPct: snapPct,
+    };
+    setDragPct(snapPct);
+  };
+
+  const onHandlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = handleDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const vh = Math.max(320, window.visualViewport?.height || window.innerHeight || 720);
+    const deltaPct = ((drag.startY - e.clientY) / vh) * 100;
+    setDragPct(Math.max(22, Math.min(95, drag.startPct + deltaPct)));
+  };
+
+  const onHandlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = handleDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    handleDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const vh = Math.max(320, window.visualViewport?.height || window.innerHeight || 720);
+    const deltaPct = ((drag.startY - e.clientY) / vh) * 100;
+    const finalPct = Math.max(22, Math.min(95, drag.startPct + deltaPct));
+    setDragPct(null);
+    if (finalPct < 30) {
+      close();
+      return;
+    }
+    // Snap cleanly to ~45%, ~72%, or ~93%
+    const snaps = [45, 72, 93];
+    let best = snaps[1]!;
+    for (const s of snaps) {
+      if (Math.abs(finalPct - s) < Math.abs(finalPct - best)) best = s;
+    }
+    setSnapPct(best);
   };
 
   return (
     <>
+      {/* Draggable & Customizable Floating Quick Toolbar (mobile) */}
+      <FloatingQuickToolbar
+        variant="mobile"
+        visible={sheet === 'none'}
+        bottomSafeOffsetPx={isLandscape ? 54 : 70}
+        topSafeOffsetPx={58}
+        activeTool={tool}
+        actions={{
+          onOpenAi: () => setAiQuickOpen((o) => !o),
+          onOpenSearch: onOpenPalette,
+          onUpload: onUploadFile,
+          onAddText: () => addText('H_{2}O → Ca^{2+}'),
+          onToggleArrow: () => setTool(tool === 'connector' ? 'select' : 'connector'),
+          onAddShape: () => addShape('roundedRect'),
+          onOpenCharts,
+          onOpenVisual: onOpenVisualSearch,
+          onOpenFlow,
+          onOpenPlate: onOpenMicroplate,
+          onOpenChem,
+        }}
+      />
+
+      {/* Compact AI quick popover triggered from FloatingQuickToolbar (z-40 above bottom nav) */}
+      {sheet === 'none' && aiQuickOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/35 p-3 pb-[calc(5rem+env(safe-area-inset-bottom,0px))]"
+          onClick={() => setAiQuickOpen(false)}
+        >
+          <div
+            role="menu"
+            aria-label={en ? 'Local AI Tools' : 'Recursos de IA local'}
+            onClick={(e) => e.stopPropagation()}
+            className="sf-sheet-in sf-scroll sf-scroll-touch max-h-[80dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl"
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-900">
+                {en ? 'Local AI (100% free)' : 'IA Local (100% gratuita)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAiQuickOpen(false)}
+                aria-label={en ? 'Close' : 'Fechar'}
+                className="sf-focus flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { label: en ? 'Photo search' : 'Busca por foto', Icon: ScanSearch, run: () => onOpenVisualSearch() },
+                { label: en ? 'Polish layout' : 'Polir layout', Icon: Sparkles, run: () => window.dispatchEvent(new CustomEvent('scirender:open-polish')) },
+                { label: en ? 'Text → Figure' : 'Texto → Figura', Icon: FileText, run: () => window.dispatchEvent(new CustomEvent('scirender:open-text-draft')) },
+                { label: en ? 'Plot digitizer' : 'Ler gráfico', Icon: ScanLine, run: () => window.dispatchEvent(new CustomEvent('scirender:open-digitizer')) },
+                { label: en ? 'Local OCR' : 'OCR local', Icon: ScanText, run: () => window.dispatchEvent(new CustomEvent('scirender:open-ocr')) },
+                {
+                  label: en ? 'Remove BG' : 'Remover fundo',
+                  Icon: Eraser,
+                  run: () => {
+                    if (selectedUploadImgNode) {
+                      openBgEditorForNode(selectedUploadImgNode.id);
+                    } else {
+                      onUploadFile();
+                    }
+                  },
+                },
+              ].map(({ label, Icon, run }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setAiQuickOpen(false);
+                    run();
+                  }}
+                  className="sf-focus flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-left text-[11px] font-semibold text-slate-800 active:border-teal-500 active:bg-teal-50"
+                >
+                  <Icon className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                  <span className="leading-tight">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Expandable Bottom Sheet Overlay */}
       {sheet !== 'none' && (
         <div
@@ -160,22 +329,37 @@ export function MobileStudioShell({
             role="dialog"
             aria-modal="true"
             aria-label={sheetTitle}
-            className={`sf-sheet-in sf-safe-b flex w-full flex-col overflow-hidden rounded-t-2xl border-t border-slate-200 bg-white shadow-[0_-16px_48px_rgba(15,23,42,0.24)] transition-[height] duration-150 ${
-              sheet === 'insert' || sheet === 'more' ? 'max-h-[82dvh]' : sheetHeightCls
+            style={
+              sheet === 'insert' || sheet === 'more'
+                ? { maxHeight: '88dvh' }
+                : { height: `${effectiveSheetHeight}dvh`, maxHeight: '94dvh' }
+            }
+            className={`sf-bottom-sheet sf-sheet-in flex w-full flex-col rounded-t-2xl border-t border-slate-200 bg-white shadow-[0_-16px_48px_rgba(15,23,42,0.24)] ${
+              dragPct === null ? 'transition-[height] duration-150 ease-out' : ''
             }`}
           >
-            {/* Sheet Grab Handle & Sticky Header */}
-            <div className="shrink-0 border-b border-slate-100 px-3 pt-2 pb-2">
-              <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-300" aria-hidden="true" />
+            {/* Interactive Drag Handle & Compact Header */}
+            <div
+              onPointerDown={onHandlePointerDown}
+              onPointerMove={onHandlePointerMove}
+              onPointerUp={onHandlePointerUp}
+              onPointerCancel={onHandlePointerUp}
+              style={{ touchAction: 'none' }}
+              className="shrink-0 cursor-grab select-none border-b border-slate-100 px-3 pt-1.5 pb-1.5 active:cursor-grabbing"
+            >
+              <div
+                className="mx-auto mb-1.5 h-1.5 w-12 rounded-full bg-slate-300 transition-colors hover:bg-slate-400"
+                aria-hidden="true"
+              />
               <div className="flex items-center justify-between gap-2">
-                <h2 className="truncate pl-1 text-sm font-semibold text-slate-900">{sheetTitle}</h2>
-                <div className="flex items-center gap-1">
+                <h2 className="truncate pl-1 text-[13px] font-semibold text-slate-900">{sheetTitle}</h2>
+                <div className="flex items-center gap-0.5" onPointerDown={(e) => e.stopPropagation()}>
                   {sheet !== 'insert' && sheet !== 'more' && (
                     <button
                       type="button"
-                      onClick={() => setExpanded((v) => !v)}
+                      onClick={() => setSnapPct(expanded ? 45 : 93)}
                       aria-label={expanded ? (en ? 'Shrink panel' : 'Reduzir painel') : en ? 'Expand panel' : 'Expandir painel'}
-                      className="sf-focus flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+                      className="sf-focus flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
                     >
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
                     </button>
@@ -184,7 +368,7 @@ export function MobileStudioShell({
                     type="button"
                     onClick={close}
                     aria-label={en ? 'Close panel' : 'Fechar painel'}
-                    className="sf-focus flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+                    className="sf-focus flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -192,42 +376,72 @@ export function MobileStudioShell({
               </div>
             </div>
 
-            {/* Sheet Body */}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {isLibrarySheet && (
-                <LeftSidebar
-                  mobileMode
-                  requestedTab={libTab}
-                  requestedSubTab={libSubTab}
-                  onInserted={close}
-                />
-              )}
-
-              {sheet === 'inspector' && <InspectorPanel />}
-
-              {sheet === 'insert' && (
-                <div className="sf-scroll h-full space-y-4 overflow-y-auto p-4">
-                  {/* Direct 1-tap Upload CTA (cuts upload from 3 taps to 1) */}
+            {/* Sheet Body — scrollable directly for insert/more, flex-managed for library/inspector */}
+            {isLibrarySheet || sheet === 'inspector' ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {isLibrarySheet && (
+                  <LeftSidebar
+                    mobileMode
+                    requestedTab={libTab}
+                    requestedSubTab={libSubTab}
+                    onMobileSectionChange={(section) => setSheet(section)}
+                    onInserted={close}
+                  />
+                )}
+                {sheet === 'inspector' && (
+                  <div className="sf-scroll-touch min-h-0 flex-1 overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+                    <InspectorPanel />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="sf-scroll sf-scroll-touch min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                {sheet === 'insert' && (
+                  <div className="space-y-4 p-3.5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))]">
+                  {/* Direct 1-tap Upload CTA */}
                   <button
                     type="button"
                     onClick={() => {
                       close();
                       onUploadFile();
                     }}
-                    className="sf-focus flex w-full items-center gap-3 rounded-2xl border border-teal-200 bg-teal-50/80 px-4 py-3 text-left active:bg-teal-100"
+                    className="sf-focus flex w-full items-center gap-3 rounded-2xl border border-teal-200 bg-teal-50/80 px-3.5 py-2.5 text-left active:bg-teal-100"
                   >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0b6e66] text-white shadow-xs">
-                      <Upload className="h-5 w-5" aria-hidden="true" />
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0b6e66] text-white shadow-xs">
+                      <Upload className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-teal-950">
+                      <div className="text-[13px] font-semibold leading-tight text-teal-950">
                         {en ? 'Upload photo or SVG' : 'Enviar foto ou SVG'}
                       </div>
-                      <div className="truncate text-[11px] text-teal-800/80">
-                        {en ? 'PNG, JPG, WebP (auto BG removal) or vector SVG' : 'PNG, JPG, WebP (tira fundo) ou SVG vetorial'}
+                      <div className="mt-0.5 text-[11px] leading-snug text-teal-800/80">
+                        {en ? 'PNG, JPG, WebP or vector SVG (tap image to remove BG)' : 'PNG, JPG, WebP ou SVG (toque na imagem p/ tirar fundo)'}
                       </div>
                     </div>
                   </button>
+
+                  {selectedUploadImgNode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openBgEditorForNode(selectedUploadImgNode.id);
+                        close();
+                      }}
+                      className="sf-focus flex w-full items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-left active:bg-amber-100"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-600 text-white">
+                        <Eraser className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-semibold leading-tight text-amber-950">
+                          {en ? 'Remove / edit background' : 'Remover / editar fundo'}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-amber-800/80">
+                          {en ? 'Edit the selected photo' : 'Editar a foto selecionada'}
+                        </div>
+                      </div>
+                    </button>
+                  )}
 
                   {/* Basic Elements */}
                   <section className="space-y-2">
@@ -285,21 +499,21 @@ export function MobileStudioShell({
                           { label: en ? 'Flowchart' : 'Fluxograma', sub: en ? 'Text → Arrows' : 'Texto → Setas', Icon: GitBranch, run: () => { close(); onOpenFlow(); } },
                           { label: en ? '2D Molecules' : 'Moléculas 2D', sub: 'ChEMBL API', Icon: Atom, run: () => { close(); onOpenChem(); } },
                           { label: en ? 'Microplate' : 'Microplaca', sub: en ? '6–96 wells' : '6–96 poços · IC₅₀', Icon: Grid3X3, run: () => { close(); onOpenMicroplate(); } },
-                          { label: en ? 'Templates' : 'Templates (32)', sub: en ? 'Ready figures' : 'Figuras editáveis', Icon: Sparkles, run: () => setSheet('templates') }
+                          { label: en ? 'Templates (32)' : 'Templates (32)', sub: en ? 'Ready figures' : 'Figuras editáveis', Icon: Sparkles, run: () => setSheet('templates') }
                         ] as const
                       ).map(({ label, sub, Icon, run }) => (
                         <button
                           key={label}
                           type="button"
                           onClick={run}
-                          className="sf-focus flex min-h-[60px] items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 text-left active:border-teal-500 active:bg-teal-50"
+                          className="sf-focus flex min-h-[62px] items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-2.5 py-2 text-left active:border-teal-500 active:bg-teal-50"
                         >
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-                            <Icon className="h-5 w-5" aria-hidden="true" />
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                            <Icon className="h-4 w-4" aria-hidden="true" />
                           </span>
                           <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-slate-900">{label}</div>
-                            <div className="truncate text-[10px] text-slate-500">{sub}</div>
+                            <div className="line-clamp-2 text-[11.5px] font-semibold leading-tight text-slate-900">{label}</div>
+                            <div className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">{sub}</div>
                           </div>
                         </button>
                       ))}
@@ -315,7 +529,7 @@ export function MobileStudioShell({
                       {(
                         [
                           { label: en ? 'Polish layout' : 'Polir layout', sub: en ? '0 MB · auto-fix' : '0 MB · revisar', Icon: Sparkles, evt: 'scirender:open-polish' },
-                          { label: en ? 'Text → Draft' : 'Texto → Figura', sub: en ? '0 MB · no LLM' : '0 MB · sem LLM', Icon: FileText, evt: 'scirender:open-text-draft' },
+                          { label: en ? 'Text → Figure' : 'Texto → Figura', sub: en ? '0 MB · no LLM' : '0 MB · sem LLM', Icon: FileText, evt: 'scirender:open-text-draft' },
                           { label: en ? 'Plot Digitizer' : 'Ler gráfico', sub: en ? '0 MB · CSV/SVG' : '0 MB · CSV/SVG', Icon: ScanLine, evt: 'scirender:open-digitizer' },
                           { label: en ? 'Local OCR' : 'OCR local', sub: '~10–14 MB opt.', Icon: ScanText, evt: 'scirender:open-ocr' }
                         ] as const
@@ -327,14 +541,14 @@ export function MobileStudioShell({
                             close();
                             window.dispatchEvent(new CustomEvent(evt));
                           }}
-                          className="sf-focus flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-left active:border-teal-500 active:bg-teal-50"
+                          className="sf-focus flex min-h-[58px] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-2.5 py-2 text-left active:border-teal-500 active:bg-teal-50"
                         >
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
                             <Icon className="h-4 w-4" aria-hidden="true" />
                           </span>
                           <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-slate-900">{label}</div>
-                            <div className="truncate text-[10px] text-slate-500">{sub}</div>
+                            <div className="line-clamp-2 text-[11.5px] font-semibold leading-tight text-slate-900">{label}</div>
+                            <div className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">{sub}</div>
                           </div>
                         </button>
                       ))}
@@ -371,7 +585,7 @@ export function MobileStudioShell({
               )}
 
               {sheet === 'more' && (
-                <div className="sf-scroll h-full space-y-4 overflow-y-auto p-4">
+                <div className="space-y-4 p-3.5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))]">
                   <section className="space-y-2">
                     <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       {en ? 'Figure & files' : 'Figura e arquivos'}
@@ -452,15 +666,18 @@ export function MobileStudioShell({
                     <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       {en ? 'Preferences' : 'Preferências'}
                     </h3>
+                    {/* Explicit Language Row showing active language clearly in its own name */}
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-slate-800">
+                        <Globe className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                        <span>{en ? 'Language' : 'Idioma'}</span>
+                      </div>
+                      <LanguageToggle variant="full" />
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       {(
                         [
                           { label: theme === 'dark' ? (en ? 'Light mode' : 'Modo claro') : en ? 'Dark mode' : 'Modo escuro', Icon: theme === 'dark' ? Sun : Moon, run: toggleTheme },
-                          {
-                            label: en ? 'Português (BR)' : 'English (EN)',
-                            Icon: Sparkles,
-                            run: () => setLocale(en ? 'pt-BR' : 'en')
-                          },
                           { label: en ? 'Shortcuts' : 'Atalhos', Icon: HelpCircle, run: () => { close(); onOpenShortcuts(); } },
                           ...(onBackToLanding
                             ? [{ label: en ? 'Home page' : 'Página inicial', Icon: Home, run: () => { close(); onBackToLanding(); } }]
@@ -474,14 +691,15 @@ export function MobileStudioShell({
                           className="sf-focus flex min-h-[48px] items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-left text-xs font-medium text-slate-800 active:border-teal-500 active:bg-teal-50"
                         >
                           <Icon className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
-                          <span className="truncate">{label}</span>
+                          <span className="leading-tight">{label}</span>
                         </button>
                       ))}
                     </div>
                   </section>
                 </div>
               )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}

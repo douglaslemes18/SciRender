@@ -262,14 +262,14 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
         aria-modal="true"
         aria-labelledby="export-dialog-title"
         tabIndex={-1}
-        className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
+        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
       >
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <div>
-            <h2 id="export-dialog-title" className="text-base font-semibold text-slate-950">
+        <div className="sf-modal-header">
+          <div className="min-w-0">
+            <h2 id="export-dialog-title" className="truncate text-[14px] font-semibold text-slate-950 sm:text-base">
               {t('export.title')}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+            <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums sm:text-xs">
               {doc.document.width} × {doc.document.height} {doc.document.unit} · {doc.nodeOrder.length} {t('export.elements')}
             </p>
           </div>
@@ -277,13 +277,13 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
             type="button"
             onClick={onClose}
             aria-label={t('common.close')}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="sf-scroll max-h-[75vh] space-y-4 overflow-y-auto overscroll-contain p-5">
+        <div className="sf-modal-body sf-scroll space-y-4 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:p-5">
           {/* Live Export Preview */}
           {previewSrc && (
             <div

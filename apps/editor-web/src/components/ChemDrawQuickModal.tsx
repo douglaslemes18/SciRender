@@ -201,19 +201,19 @@ export function ChemDrawQuickModal({ open, onClose }: ChemDrawQuickModalProps) {
         aria-modal="true"
         aria-labelledby="chemdraw-quick-title"
         tabIndex={-1}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <Atom className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="chemdraw-quick-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="chemdraw-quick-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'ChemRender-lite — Live 2D Molecules (ChEMBL)' : 'ChemRender-lite — Moléculas 2D (ChEMBL Gratuito)'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Free public EMBL-EBI ChEMBL database (no API key). Pure vector SVG + formula + automatic CC-BY-SA-3.0 credits.'
                   : 'API pública gratuita EMBL-EBI ChEMBL (sem chave). SVG vetorial puro + fórmula + créditos CC-BY-SA-3.0 automáticos.'}
@@ -224,14 +224,14 @@ export function ChemDrawQuickModal({ open, onClose }: ChemDrawQuickModalProps) {
             type="button"
             onClick={onClose}
             aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Search & Popular Chips */}
-        <div className="shrink-0 space-y-2.5 border-b border-slate-100 bg-slate-50/70 px-5 py-3">
+        <div className="shrink-0 space-y-2 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2 sm:px-5 sm:py-3">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input
@@ -240,7 +240,7 @@ export function ChemDrawQuickModal({ open, onClose }: ChemDrawQuickModalProps) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={en ? 'Search by drug/molecule name or ChEMBL ID (e.g. paracetamol, CHEMBL113)…' : 'Busque fármaco, solvente, reagente ou ChEMBL ID (ex.: paracetamol, caffeine)…'}
-              className="sf-focus w-full rounded-xl border border-slate-200 bg-white py-2.5 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600"
+              className="sf-focus w-full rounded-xl border border-slate-200 bg-white py-2 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 sm:py-2.5"
             />
             {query && (
               <button
@@ -253,8 +253,8 @@ export function ChemDrawQuickModal({ open, onClose }: ChemDrawQuickModalProps) {
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+          <div className="sf-scroll-touch flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible" style={{ scrollbarWidth: 'none' }}>
+            <span className="mr-0.5 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
               {en ? 'Quick:' : 'Populares:'}
             </span>
             {POPULAR_MOLECULES.map((m) => {
@@ -264,7 +264,7 @@ export function ChemDrawQuickModal({ open, onClose }: ChemDrawQuickModalProps) {
                   key={m.query}
                   type="button"
                   onClick={() => setQuery(m.query)}
-                  className={`sf-focus rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                  className={`sf-focus shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
                     active
                       ? 'border-teal-600 bg-teal-700 text-white'
                       : 'border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:text-teal-800'

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bypassAndUnlinkNode,
   CommandManager,
+  countNodeAnchoredConnectors,
   createEmptyDocument,
   findConnectorInsertionAtPoint,
   findConnectorInsertionCandidate,
@@ -221,5 +223,51 @@ describe('Smart Connector Insertion', () => {
     // Too far away from the arrow -> no accidental insertion
     const miss = findConnectorInsertionAtPoint(doc, 195, 210, 80, 80, { explicitCtrl: false, zoom: 1 });
     expect(miss.candidate).toBeNull();
+  });
+
+  it('bypasses and reconnects A -> C when unlinking a middle node B', () => {
+    const doc = createEmptyDocument();
+    const a = makeBox('A', 20, 100);
+    const b = makeBox('B', 150, 100);
+    const c = makeBox('C', 280, 100);
+    const conn = makeConn('conn1', a, c);
+    doc.nodes = { A: a, B: b, C: c, conn1: conn };
+    doc.nodeOrder = ['A', 'C', 'conn1', 'B'];
+
+    expect(splitConnectorWithNode(doc, 'conn1', 'B')).toBe(true);
+    expect(countNodeAnchoredConnectors(doc, 'B')).toBe(2);
+
+    const mode = bypassAndUnlinkNode(doc, 'B');
+    expect(mode).toBe('reconnected');
+    expect(countNodeAnchoredConnectors(doc, 'B')).toBe(0);
+
+    const conns = doc.nodeOrder.map((id) => doc.nodes[id]).filter((n): n is ConnectorNode => n?.type === 'connector');
+    expect(conns).toHaveLength(1);
+    expect(conns[0]!.sourceAnchor.nodeId).toBe('A');
+    expect(conns[0]!.targetAnchor.nodeId).toBe('C');
+    expect(conns[0]!.stroke).toBe('#dc2626');
+  });
+
+  it('splits existing detached/free arrows (nodeId: null) preserving endpoints', () => {
+    const doc = createEmptyDocument();
+    const b = makeBox('B', 150, 80);
+    const freeArrow: ConnectorNode = {
+      ...makeConn('c_free', makeBox('tmp1', 0, 80), makeBox('tmp2', 300, 80)),
+      sourceAnchor: { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: 40, y: 100 },
+      targetAnchor: { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: 320, y: 100 }
+    };
+    doc.nodes = { B: b, c_free: freeArrow };
+    doc.nodeOrder = ['c_free', 'B'];
+
+    const hit = findConnectorInsertionCandidate(doc, 'B', { x: b.x, y: b.y, width: b.width, height: b.height });
+    expect(hit.candidate?.connId).toBe('c_free');
+    expect(splitConnectorWithNode(doc, 'c_free', 'B')).toBe(true);
+
+    const conns = doc.nodeOrder.map((id) => doc.nodes[id]).filter((n): n is ConnectorNode => n?.type === 'connector');
+    expect(conns).toHaveLength(2);
+    expect(conns[0]!.sourceAnchor.nodeId).toBeNull();
+    expect(conns[0]!.targetAnchor.nodeId).toBe('B');
+    expect(conns[1]!.sourceAnchor.nodeId).toBe('B');
+    expect(conns[1]!.targetAnchor.nodeId).toBeNull();
   });
 });

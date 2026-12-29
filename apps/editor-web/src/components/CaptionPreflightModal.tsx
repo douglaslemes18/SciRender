@@ -101,19 +101,19 @@ export function CaptionPreflightModal({ open, onClose }: CaptionPreflightModalPr
         aria-modal="true"
         aria-labelledby="preflight-modal-title"
         tabIndex={-1}
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
+        <div className="sf-modal-header">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 ring-1 ring-teal-200/80">
               <FileCheck2 className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <h2 id="preflight-modal-title" className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="preflight-modal-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en ? 'Journal Preflight & Auto-Caption' : 'Preflight Editorial & Legenda Automática'}
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
                   ? 'Automated checks for Nature, Cell, Elsevier & ACS plus ready-to-paste manuscript caption.'
                   : 'Verificação automática (Nature, Cell, Elsevier e ACS) e legenda pronta para o artigo.'}

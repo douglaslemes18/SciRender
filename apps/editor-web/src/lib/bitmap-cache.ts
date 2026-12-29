@@ -73,6 +73,7 @@ export class SvgBitmapCache {
   private misses = 0;
   private evictions = 0;
   private clock = 0;
+  private generation = 0;
 
   constructor(maxBytes = 128 * 1024 * 1024) {
     this.maxBytes = maxBytes;
@@ -121,8 +122,10 @@ export class SvgBitmapCache {
     const targetH = aspect >= 1 ? Math.max(16, Math.round(lodBucket / aspect)) : lodBucket;
     const recolored = applyColorOverrides(baseSvg, overrides);
 
+    const gen = this.generation;
     const promise = decodeSvgToBitmap(recolored, targetW, targetH)
       .then((bmp) => {
+        if (gen !== this.generation) return bmp;
         const bytes = targetW * targetH * 4;
         this.map.set(key, { bitmap: bmp, bytes, lastUsed: ++this.clock });
         this.estimatedBytes += bytes;
@@ -142,7 +145,9 @@ export class SvgBitmapCache {
   }
 
   clear(): void {
+    this.generation += 1;
     this.map.clear();
+    this.inflight.clear();
     this.estimatedBytes = 0;
   }
 
