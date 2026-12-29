@@ -163,6 +163,9 @@ async function computeImageEmbedding(rt: LoadedRuntime, imageDataUrl: string): P
   return normalizeVec(data);
 }
 
+const SAFE_IMAGE_URL_RE = /^(?:data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+|blob:)/i;
+const MAX_IMAGE_DATA_URL_LEN = 20 * 1024 * 1024;
+
 self.onmessage = async (event: MessageEvent<WorkerReq>) => {
   const msg = event.data;
   try {
@@ -180,6 +183,15 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
 
     if (!loadedRuntime) {
       throw new Error('CLIP model is not initialized yet.');
+    }
+
+    if (
+      typeof msg.imageDataUrl !== 'string' ||
+      msg.imageDataUrl.length === 0 ||
+      msg.imageDataUrl.length > MAX_IMAGE_DATA_URL_LEN ||
+      !SAFE_IMAGE_URL_RE.test(msg.imageDataUrl)
+    ) {
+      throw new Error('Invalid or unsupported image URL passed to CLIP worker.');
     }
 
     if (msg.type === 'embed-only') {

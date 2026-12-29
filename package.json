@@ -1,7 +1,7 @@
 {
   "name": "scifig-platform",
   "private": true,
-  "version": "0.2.4",
+  "version": "0.2.5",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -12,6 +12,7 @@
     "build:web": "npm run build --workspace=@scifig/editor-core && node --import tsx apps/editor-web/scripts/generate-template-thumbs.ts && npm run build --workspace=@scifig/editor-web",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:e2e": "node scripts/e2e-smoke.mjs",
     "test:watch": "vitest",
     "schemas": "tsx packages/asset-pipeline/src/cli.ts export-schemas",
     "ingest": "node --use-system-ca --import tsx packages/asset-pipeline/src/cli.ts ingest",

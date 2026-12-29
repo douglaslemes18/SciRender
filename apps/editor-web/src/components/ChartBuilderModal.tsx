@@ -121,6 +121,10 @@ export function ChartBuilderModal({ open, onClose, initialImport }: ChartBuilder
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setStatus(en ? 'CSV file exceeds 5 MB limit.' : 'O arquivo CSV excede o limite de 5 MB.');
+      return;
+    }
     try {
       const text = await file.text();
       setCsv(text.trim());

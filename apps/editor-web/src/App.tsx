@@ -33,6 +33,7 @@ import {
   Search,
   Sparkles,
   Square,
+  Table2,
   Type,
   Undo2,
   Waves
@@ -96,9 +97,13 @@ const OcrSketchModal = lazy(() =>
 const FontPickerModal = lazy(() =>
   import('./components/FontPickerModal.js').then((m) => ({ default: m.FontPickerModal }))
 );
+const ScientificElementsModal = lazy(() =>
+  import('./components/ScientificElementsModal.js').then((m) => ({ default: m.ScientificElementsModal }))
+);
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
+import { decodeSceneFromShareHash } from './lib/share-link.js';
 import { matchesShortcut, shortcutsEqual, useShortcuts } from './lib/shortcuts.js';
 import { ThemeToggle } from './lib/theme.js';
 import { processUploadedImageFile, processUploadedSvgFile } from './lib/upload-sanitizer.js';
@@ -261,6 +266,8 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const [ocrOpen, setOcrOpen] = useState(false);
   const [fontPickerOpen, setFontPickerOpen] = useState(false);
   const [fontPickerNodeId, setFontPickerNodeId] = useState<string | null>(null);
+  const [sciElemOpen, setSciElemOpen] = useState(false);
+  const [sciElemTab, setSciElemTab] = useState<'table' | 'colorbar' | 'legend'>('table');
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [aiMenuPos, setAiMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [genMenuOpen, setGenMenuOpen] = useState(false);
@@ -427,7 +434,20 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   useEffect(() => {
     void hydrateCustomFonts();
     void fetchSources();
-    void hydrateWorkspace().then(() => {
+    void hydrateWorkspace().then(async () => {
+      if (typeof window !== 'undefined' && window.location.hash.startsWith('#fig=')) {
+        const shared = await decodeSceneFromShareHash(window.location.hash);
+        if (shared) {
+          loadScifigDocument(shared);
+          window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+          setStatus(
+            document.documentElement.lang === 'en'
+              ? `Shared figure “${shared.document.title}” loaded locally.`
+              : `Figura compartilhada “${shared.document.title}” aberta localmente.`
+          );
+          return;
+        }
+      }
       if (initialTemplateId && appliedTemplateRef.current !== initialTemplateId) {
         const match = SCIENTIFIC_TEMPLATES.find((tpl) => tpl.id === initialTemplateId);
         if (match) {
@@ -480,6 +500,11 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       setFontPickerNodeId(ce.detail?.nodeId ?? null);
       setFontPickerOpen(true);
     };
+    const onOpenSciElem = (e: Event) => {
+      const ce = e as CustomEvent<{ tab?: 'table' | 'colorbar' | 'legend' }>;
+      setSciElemTab(ce.detail?.tab ?? 'table');
+      setSciElemOpen(true);
+    };
     const onOpenMobileInspector = () => setMobileSheet('inspector');
     window.addEventListener('scirender:open-palette', onOpenPalette);
     window.addEventListener('scirender:open-visual-search', onOpenVisual);
@@ -493,6 +518,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     window.addEventListener('scirender:open-digitizer', onOpenDigitizer);
     window.addEventListener('scirender:open-ocr', onOpenOcr);
     window.addEventListener('scirender:open-font-picker', onOpenFontPicker);
+    window.addEventListener('scirender:open-sci-elements', onOpenSciElem);
     window.addEventListener('scirender:open-mobile-inspector', onOpenMobileInspector);
     return () => {
       window.removeEventListener('scirender:open-palette', onOpenPalette);
@@ -507,6 +533,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       window.removeEventListener('scirender:open-digitizer', onOpenDigitizer);
       window.removeEventListener('scirender:open-ocr', onOpenOcr);
       window.removeEventListener('scirender:open-font-picker', onOpenFontPicker);
+      window.removeEventListener('scirender:open-sci-elements', onOpenSciElem);
       window.removeEventListener('scirender:open-mobile-inspector', onOpenMobileInspector);
     };
   }, []);
@@ -527,7 +554,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
         setPaletteOpen((v) => !v);
         return;
       }
-      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || digitizerOpen || ocrOpen || fontPickerOpen || bgEditor?.open) {
+      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || digitizerOpen || ocrOpen || fontPickerOpen || sciElemOpen || bgEditor?.open) {
         return;
       }
       if (isEditable) {
@@ -1062,7 +1089,8 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                       { label: en ? 'Charts (CSV / R²)' : 'Gráficos (CSV / R²)', sub: en ? 'Bar, HPLC curve, Boxplot' : 'Barras, curva HPLC, boxplot', Icon: BarChart3, run: () => setChartsOpen(true) },
                       { label: en ? 'Protocol Flowchart' : 'Fluxograma de protocolo', sub: en ? 'Text → magnetic arrows' : 'Texto → setas magnéticas', Icon: GitBranch, run: () => setFlowOpen(true) },
                       { label: en ? '2D Molecules (ChEMBL)' : 'Moléculas 2D (ChEMBL)', sub: en ? 'Free 2.4M+ chemical structures' : 'Estruturas químicas gratuitas', Icon: Atom, run: () => setChemOpen(true) },
-                      { label: en ? 'Microplate (6–96 wells)' : 'Microplaca (6–96 poços)', sub: en ? 'ELISA, IC50 & serial dilution' : 'ELISA, IC50 e diluição seriada', Icon: Grid3X3, run: () => setPlateOpen(true) }
+                      { label: en ? 'Microplate (6–96 wells)' : 'Microplaca (6–96 poços)', sub: en ? 'ELISA, IC50 & serial dilution' : 'ELISA, IC50 e diluição seriada', Icon: Grid3X3, run: () => setPlateOpen(true) },
+                      { label: en ? 'Table / Colorbar / Legend' : 'Tabela / Colorbar / Legenda', sub: en ? 'Booktabs, colormaps & vector legend' : 'Tabelas, escalas de cor e legendas', Icon: Table2, run: () => { setSciElemTab('table'); setSciElemOpen(true); } }
                     ] as const
                   ).map(({ label, sub, Icon, run }) => (
                     <button
@@ -1691,6 +1719,14 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
               setFontPickerOpen(false);
               setFontPickerNodeId(null);
             }}
+          />
+        )}
+
+        {sciElemOpen && (
+          <ScientificElementsModal
+            open={sciElemOpen}
+            initialTab={sciElemTab}
+            onClose={() => setSciElemOpen(false)}
           />
         )}
 

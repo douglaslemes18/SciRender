@@ -285,7 +285,7 @@ export function renderMicroplateSvg(spec: MicroplateSpec): RenderedMicroplate {
       if (grp) {
         const op = assign?.opacity ?? 0.88;
         parts.push(
-          `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${wellRadius}" fill="${grp.color}" fill-opacity="${op}" stroke="#1e293b" stroke-width="0.9"/>`
+          `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${wellRadius}" fill="${escapeXml(grp.color)}" fill-opacity="${op}" stroke="#1e293b" stroke-width="0.9"/>`
         );
         if (spec.showWellLabels && assign?.label) {
           const lblFs = Math.max(6.5, Math.min(9.5, wellRadius * 0.72));
@@ -311,7 +311,7 @@ export function renderMicroplateSvg(spec: MicroplateSpec): RenderedMicroplate {
       const lx = plateX + 6 + lc * slotW;
       const ly = legTop + lr * 18;
       parts.push(
-        `<circle cx="${(lx + 5).toFixed(1)}" cy="${(ly - 3).toFixed(1)}" r="4.5" fill="${g.color}" stroke="#1e293b" stroke-width="0.7"/>`,
+        `<circle cx="${(lx + 5).toFixed(1)}" cy="${(ly - 3).toFixed(1)}" r="4.5" fill="${escapeXml(g.color)}" stroke="#1e293b" stroke-width="0.7"/>`,
         `<text x="${(lx + 13).toFixed(1)}" y="${ly.toFixed(1)}" font-family="${font}" font-size="9" font-weight="500" fill="#1e293b">${escapeXml(g.name.slice(0, 20))}</text>`
       );
     });

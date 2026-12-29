@@ -534,6 +534,8 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
   const duplicatePanelAction = useEditorStore((s) => s.duplicatePanelAction);
   const updatePanel = useEditorStore((s) => s.updatePanel);
   const deletePanelAction = useEditorStore((s) => s.deletePanelAction);
+  const movePanelOrder = useEditorStore((s) => s.movePanelOrder);
+  const renumberPanelsAction = useEditorStore((s) => s.renumberPanelsAction);
 
   // Allow empty-canvas onboarding pill or Ctrl+K to jump straight to any rail section
   useEffect(() => {
@@ -2457,21 +2459,38 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
               </section>
 
               <section>
-                <h3 className="mb-2 text-[11px] font-semibold text-slate-900">
-                  {t('sidebar.activePanels')} ({doc.panels.length})
-                </h3>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="text-[11px] font-semibold text-slate-900">
+                    {t('sidebar.activePanels')} ({doc.panels.length})
+                  </h3>
+                  {doc.panels.length > 0 && (
+                    <div className="flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                      {(['A', 'a', '1A', 'Fig. 1A'] as const).map((style) => (
+                        <button
+                          key={style}
+                          type="button"
+                          onClick={() => renumberPanelsAction(style)}
+                          title={en ? `Auto-renumber as ${style}` : `Renumerar automaticamente como ${style}`}
+                          className="sf-focus rounded px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 hover:bg-white hover:text-teal-800"
+                        >
+                          {style === 'Fig. 1A' ? 'Fig.' : style}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 {doc.panels.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-slate-200 p-3 text-[11px] text-slate-500">
                     {en ? 'Choose a layout above to create panels A, B, C.' : 'Escolha um layout acima para criar painéis A, B, C.'}
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {doc.panels.map((panel) => (
+                    {doc.panels.map((panel, pIdx) => (
                       <div
                         key={panel.id}
                         className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2"
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           <input
                             type="color"
                             aria-label={en ? `Panel ${panel.label} background` : `Fundo do painel ${panel.label}`}
@@ -2487,6 +2506,26 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                             onChange={(e) => updatePanel(panel.id, { label: e.target.value || 'A' })}
                             className="sf-focus min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-900 focus:border-teal-500"
                           />
+                          <button
+                            type="button"
+                            disabled={pIdx === 0}
+                            onClick={() => movePanelOrder(panel.id, -1)}
+                            aria-label={en ? 'Move panel up & renumber' : 'Subir painel e renumerar'}
+                            title={en ? 'Move up & auto-renumber' : 'Subir e renumerar'}
+                            className="sf-focus shrink-0 rounded p-1 text-slate-400 hover:bg-white hover:text-teal-700 disabled:opacity-25"
+                          >
+                            <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pIdx === doc.panels.length - 1}
+                            onClick={() => movePanelOrder(panel.id, 1)}
+                            aria-label={en ? 'Move panel down & renumber' : 'Descer painel e renumerar'}
+                            title={en ? 'Move down & auto-renumber' : 'Descer e renumerar'}
+                            className="sf-focus shrink-0 rounded p-1 text-slate-400 hover:bg-white hover:text-teal-700 disabled:opacity-25"
+                          >
+                            <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => deletePanelAction(panel.id)}

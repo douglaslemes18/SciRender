@@ -141,9 +141,20 @@ function sampleEdgeRgb(ctx: OffscreenCanvasRenderingContext2D, w: number, h: num
   return [255, 255, 255];
 }
 
+const SAFE_IMAGE_URL_RE = /^(?:data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+|blob:)/i;
+const MAX_IMAGE_DATA_URL_LEN = 20 * 1024 * 1024;
+
 self.onmessage = async (event: MessageEvent<{ reqId: number; imageDataUrl: string }>) => {
-  const { reqId, imageDataUrl } = event.data;
+  const { reqId, imageDataUrl } = event.data ?? ({} as { reqId: number; imageDataUrl: string });
   try {
+    if (
+      typeof imageDataUrl !== 'string' ||
+      imageDataUrl.length === 0 ||
+      imageDataUrl.length > MAX_IMAGE_DATA_URL_LEN ||
+      !SAFE_IMAGE_URL_RE.test(imageDataUrl)
+    ) {
+      throw new Error('Invalid or unsupported image URL passed to background AI worker.');
+    }
     const rt = await ensureRuntime();
     self.postMessage({ type: 'progress', reqId, status: 'segmenting', pct: 95 });
     const res = await fetch(imageDataUrl);

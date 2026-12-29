@@ -12,7 +12,7 @@ interface State {
 }
 
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false, message: '' };
+  override state: State = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: Error): State {
     return {
@@ -21,7 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
     };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('SciRender ErrorBoundary:', error, info);
   }
 
@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<Props, State> {
     }
   };
 
-  render() {
+  override render() {
     if (!this.state.hasError) return this.props.children;
 
     const isEn = typeof document !== 'undefined' && document.documentElement.lang === 'en';

@@ -167,11 +167,14 @@ export function isFontWeightBold(w: string | number | undefined): boolean {
   return Number.isFinite(num) && num >= 600;
 }
 
+const STATIC_GOOGLE_PREVIEW_SUBSET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇH₂O→Ca²⁺·µmαβ±';
+
 export function getSavedFontProvider(): FontProvider {
   try {
-    return localStorage.getItem(PROVIDER_KEY) === 'fontsource' ? 'fontsource' : 'google';
+    return localStorage.getItem(PROVIDER_KEY) === 'google' ? 'google' : 'fontsource';
   } catch {
-    return 'google';
+    return 'fontsource';
   }
 }
 
@@ -336,7 +339,8 @@ export async function loadCatalogFont(
     let spec: string;
     if (preview) {
       spec = `${googleFamilyName}:wght@${targetWeight}`;
-      const href = `https://fonts.googleapis.com/css2?family=${spec}&text=${encodeURIComponent(preview)}&display=swap`;
+      // Never send user-typed manuscript text in external URL query strings
+      const href = `https://fonts.googleapis.com/css2?family=${spec}&text=${encodeURIComponent(STATIC_GOOGLE_PREVIEW_SUBSET)}&display=swap`;
       await loadCssStylesheet(href);
       loadedPreviewKeys.add(key);
     } else {
@@ -383,17 +387,18 @@ export async function loadCatalogFont(
     await tryGoogle();
     return { ok: true, usedProvider: 'google' };
   } catch {
-    try {
-      if (provider === 'google') {
+    // Only fall back from Google -> Fontsource; never silently send requests to Google
+    // when the user chose the privacy-friendly Fontsource provider.
+    if (provider === 'google') {
+      try {
         await tryFontsource();
         return { ok: true, usedProvider: 'fontsource' };
+      } catch {
+        // fall through to offline-fallback
       }
-      await tryGoogle();
-      return { ok: true, usedProvider: 'google' };
-    } catch {
-      failedFontFamilies.add(entry.label);
-      return { ok: false, usedProvider: 'offline-fallback' };
     }
+    failedFontFamilies.add(entry.label);
+    return { ok: false, usedProvider: 'offline-fallback' };
   }
 }
 
@@ -406,11 +411,7 @@ export function loadGoogleFontIfNeeded(familyValue: string): void {
     if (loadedGoogleSpecs.has(idKey) || loadedFontsourceKeys.has(`${slug}:400:normal`)) return;
     if (provider === 'fontsource') {
       void loadFromFontsource(slug, preset.label, 400, false).catch(() => {
-        loadedGoogleSpecs.add(idKey);
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = `https://fonts.googleapis.com/css2?family=${preset.googleFamily}&display=swap`;
-        document.head.appendChild(link);
+        failedFontFamilies.add(preset.label);
       });
     } else {
       loadedGoogleSpecs.add(idKey);

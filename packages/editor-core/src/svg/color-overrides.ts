@@ -16,8 +16,13 @@ export function applyColorOverrides(
 
   const lookup = new Map<string, string>();
   for (const [orig, next] of entries) {
-    const origKey = normalizeColorToHex(orig) ?? orig.trim().toLowerCase();
-    const nextVal = normalizeColorToHex(next) ?? next.trim();
+    const origKey = normalizeColorToHex(orig);
+    const trimmedNext = next.trim().toLowerCase();
+    const nextVal =
+      normalizeColorToHex(next) ??
+      (trimmedNext === 'none' || trimmedNext === 'transparent' || trimmedNext === 'currentcolor'
+        ? trimmedNext
+        : null);
     if (origKey && nextVal) {
       lookup.set(origKey, nextVal);
     }

@@ -3,6 +3,7 @@ import {
   alignNodes,
   appendFlowNodesToDraft,
   applyJournalPreset,
+  applyJournalTheme,
   applyPanelTemplate,
   buildProtocolFlowchartNodes,
   CommandManager,
@@ -20,6 +21,7 @@ import {
   pruneUnusedAssets,
   ptToCssPx,
   recomputeConnectorBounds,
+  renumberPanels,
   bypassAndUnlinkNode,
   chooseBestAnchorPair,
   splitConnectorWithNode,
@@ -31,6 +33,7 @@ import {
   type CameraState,
   type CatalogItem,
   type ConnectorAnchor,
+  type PanelLabelStyle,
   type ConnectorNode,
   type CvdMode,
   type FlowLayoutMode,
@@ -38,6 +41,7 @@ import {
   type FlowThemeId,
   type HistoryInfo,
   type IconNode,
+  type JournalThemeId,
   type PanelTemplateId,
   type PathBrushKind,
   type PathBrushNode,
@@ -204,6 +208,14 @@ function persistCatalogList(key: string, items: CatalogItem[]): void {
   }
 }
 
+function detectPanelStyle(panels: ReadonlyArray<{ label: string }>): PanelLabelStyle {
+  const first = panels[0]?.label?.trim() ?? '';
+  if (/^Fig\.\s*\d+[A-Z]/i.test(first)) return 'Fig. 1A';
+  if (/^\d+[A-Z]$/i.test(first)) return '1A';
+  if (/^[a-z]$/.test(first)) return 'a';
+  return 'A';
+}
+
 function isEnglishLocale(): boolean {
   try {
     return getCurrentLocale() === 'en';
@@ -340,7 +352,6 @@ interface EditorStore {
     offset?: number;
     append?: boolean;
   }) => Promise<void>;
-  loadingMoreCatalog: boolean;
   fetchNormalizedSvg: (asset: CatalogItem) => Promise<string>;
   addIconToCanvas: (
     asset: CatalogItem,
@@ -378,6 +389,8 @@ interface EditorStore {
   duplicatePanelAction: (panelId: string) => void;
   updatePanel: (panelId: string, patch: { label?: string; backgroundColor?: string }) => void;
   deletePanelAction: (panelId: string) => void;
+  movePanelOrder: (panelId: string, dir: -1 | 1) => void;
+  renumberPanelsAction: (style?: PanelLabelStyle) => void;
 
   addShape: (kind: ShapeKind, x?: number, y?: number) => void;
   addText: (initialText?: string, x?: number, y?: number) => void;
@@ -412,6 +425,7 @@ interface EditorStore {
   groupSelected: () => void;
   ungroupSelected: () => void;
   harmonizeFigurePalette: (paletteId: string) => void;
+  applyJournalThemeAction: (themeId: JournalThemeId) => void;
   applyFontToAllTexts: (family: string, weight?: TextNode['fontWeight'], style?: TextNode['fontStyle']) => void;
   applyFontPairing: (titleFamily: string, bodyFamily: string) => void;
   applySceneSnapshot: (nextDoc: SceneGraph, label: string, statusMsg?: string) => void;
@@ -803,6 +817,30 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       });
     },
 
+    applyJournalThemeAction: (themeId) => {
+      let summary = { themeName: themeId as string, widthMm: 0, heightMm: 0, minFontPt: 7, colorsUpdated: 0, textsUpdated: 0, connectorsUpdated: 0 };
+      const next = get().commandManager.execute(`Aplicar tema ${themeId}`, (draft) => {
+        const res = applyJournalTheme(draft, themeId);
+        summary = {
+          themeName: res.theme.name,
+          widthMm: res.theme.widthMm,
+          heightMm: res.theme.heightMm,
+          minFontPt: res.theme.minFontPt,
+          colorsUpdated: res.colorsUpdated,
+          textsUpdated: res.textsUpdated,
+          connectorsUpdated: res.connectorsUpdated,
+        };
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? `Journal Theme “${summary.themeName}” applied (${summary.widthMm}×${summary.heightMm} mm · ≥${summary.minFontPt} pt · ${summary.colorsUpdated} color, ${summary.textsUpdated} text, ${summary.connectorsUpdated} arrow). Undo with Ctrl+Z.`
+          : `Tema “${summary.themeName}” aplicado (${summary.widthMm}×${summary.heightMm} mm · ≥${summary.minFontPt} pt · ${summary.colorsUpdated} cor, ${summary.textsUpdated} texto, ${summary.connectorsUpdated} seta). Desfaça com Ctrl+Z.`
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('scirender:fit'));
+      }
+    },
+
     applyFontToAllTexts: (family, weight, style) => {
       let count = 0;
       const next = get().commandManager.execute('Aplicar tipografia a todos os textos', (draft) => {
@@ -1045,6 +1083,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
               type: 'shape',
               shapeKind: 'roundedRect',
               name: ent.label,
+              parentId: null,
               x: nodeX,
               y: nodeY,
               width: nodeW,
@@ -1077,6 +1116,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             id: lblId,
             type: 'text',
             name: ent.label,
+            parentId: null,
             x: Math.round(cx - lblW / 2),
             y: Math.round(nodeY + nodeH + 8),
             width: lblW,
@@ -1141,6 +1181,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             id: connId,
             type: 'connector',
             name: rel.verb,
+            parentId: null,
             x: 0,
             y: 0,
             width: 10,
@@ -1471,7 +1512,23 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         // Continue to network fetch
       }
 
-      const res = await fetch(apiUrl(asset.svgUrl));
+      const resolvedUrl = apiUrl(asset.svgUrl);
+      const isSafeAssetUrl = (() => {
+        if (!resolvedUrl) return false;
+        if (resolvedUrl.startsWith('/') && !resolvedUrl.startsWith('//')) return true;
+        try {
+          const u = new URL(resolvedUrl, window.location.origin);
+          if (u.origin === window.location.origin) return true;
+          if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return true;
+          return u.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      })();
+      if (!isSafeAssetUrl) {
+        throw new Error('URL de ativo inválida ou insegura.');
+      }
+      const res = await fetch(resolvedUrl);
       if (!res.ok) throw new Error(`Falha ao buscar ativo (HTTP ${res.status})`);
       const ct = (res.headers.get('content-type') ?? '').toLowerCase();
       let sanitized = '';
@@ -2058,9 +2115,45 @@ export const useEditorStore = create<EditorStore>((set, get) => {
 
     deletePanelAction: (panelId) => {
       const next = get().commandManager.execute('Remover painel', (draft) => {
-        draft.panels = draft.panels.filter((p) => p.id !== panelId);
+        draft.panels = renumberPanels(
+          draft.panels.filter((p) => p.id !== panelId),
+          detectPanelStyle(draft.panels),
+          false
+        );
       });
-      commitDoc(next);
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? 'Panel removed and remaining panels renumbered automatically.'
+          : 'Painel removido e demais painéis renumerados automaticamente.'
+      });
+    },
+
+    movePanelOrder: (panelId, dir) => {
+      const next = get().commandManager.execute('Reordenar painel', (draft) => {
+        const idx = draft.panels.findIndex((p) => p.id === panelId);
+        const target = idx + dir;
+        if (idx === -1 || target < 0 || target >= draft.panels.length) return;
+        const arr = [...draft.panels];
+        const [item] = arr.splice(idx, 1);
+        arr.splice(target, 0, item!);
+        draft.panels = renumberPanels(arr, detectPanelStyle(draft.panels), false);
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? 'Panels reordered and renumbered.'
+          : 'Painéis reordenados e renumerados.'
+      });
+    },
+
+    renumberPanelsAction: (style = 'A') => {
+      const next = get().commandManager.execute(`Renumerar painéis (${style})`, (draft) => {
+        draft.panels = renumberPanels(draft.panels, style, true);
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? `Panels renumbered (${next.panels.map((p) => p.label).join(', ')}).`
+          : `Painéis renumerados (${next.panels.map((p) => p.label).join(', ')}).`
+      });
     },
 
     addShape: (kind, x, y) => {
@@ -2969,15 +3062,11 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             body: JSON.stringify({ ids: chunkIds })
           });
           if (!batchRes.ok) throw new Error(`Falha ao carregar lote SVG (HTTP ${batchRes.status})`);
-          const trusted = batchRes.headers.get('X-SciFig-Sanitized') === '1';
           const batchData = (await batchRes.json()) as { svgs: Record<string, string> };
           for (const id of chunkIds) {
             const raw = batchData.svgs[id];
             if (!raw) continue;
-            loadedSvgs[id] =
-              trusted && !/<script\b|<foreignObject\b|\bon[a-z]+\s*=/i.test(raw)
-                ? raw
-                : sanitizeSvgClient(raw);
+            loadedSvgs[id] = sanitizeSvgClient(raw);
             const meta = pool.find((p) => p.id === id);
             if (meta) loadedColors[id] = meta.extractedColors;
           }

@@ -157,16 +157,16 @@ export async function runVisualSearch(opts: {
       clipEmbedding = out.embedding;
       engine = out.device === 'webgpu' ? 'clip-webgpu' : 'clip-wasm';
       detectedConcepts = out.predictions
-        .map((p) => {
+        .map((p): DetectedConcept | null => {
           const concept = SCIENTIFIC_VISUAL_CONCEPTS.find((c) => c.id === p.id);
           if (!concept) return null;
           return {
             concept,
             confidence: Math.min(99, Math.max(1, Math.round(p.score * 100))),
-            origin: 'clip' as const
+            origin: 'clip'
           };
         })
-        .filter((x): x is DetectedConcept => Boolean(x))
+        .filter((x): x is DetectedConcept => x !== null)
         .slice(0, 4);
     }
 

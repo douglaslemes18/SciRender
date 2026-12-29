@@ -44,6 +44,7 @@ import {
   extractColorsFromSvg,
   fromCssPx,
   HARMONIZE_PALETTES,
+  JOURNAL_THEMES,
   PATH_BRUSH_DEFAULTS,
   SCIENTIFIC_SYMBOL_GROUPS,
   toCssPx,
@@ -96,6 +97,7 @@ export function InspectorPanel() {
   const setConnectorInsertMode = useEditorStore((s) => s.setConnectorInsertMode);
   const setCvdMode = useEditorStore((s) => s.setCvdMode);
   const harmonizeFigurePalette = useEditorStore((s) => s.harmonizeFigurePalette);
+  const applyJournalThemeAction = useEditorStore((s) => s.applyJournalThemeAction);
   const updateDocumentMeta = useEditorStore((s) => s.updateDocumentMeta);
   const updateNode = useEditorStore((s) => s.updateNode);
   const setIconColorOverride = useEditorStore((s) => s.setIconColorOverride);
@@ -435,6 +437,44 @@ export function InspectorPanel() {
                     </option>
                   ))}
                 </select>
+                <div className="space-y-1.5 border-t border-slate-100 pt-2">
+                  <span className="flex items-center justify-between text-[10px] font-semibold text-slate-700">
+                    <span>{en ? 'Journal Theme (1-click)' : 'Tema de periódico (1 clique)'}</span>
+                    <span className="text-[9px] font-normal text-slate-400">
+                      {en ? 'size + font + arrows + palette' : 'mm + fonte + seta + cor'}
+                    </span>
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {JOURNAL_THEMES.map((jt) => (
+                      <button
+                        key={jt.id}
+                        type="button"
+                        onClick={() => applyJournalThemeAction(jt.id)}
+                        title={en ? jt.subtitleEn : jt.subtitlePt}
+                        className="sf-focus flex flex-col gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-left transition-colors hover:border-teal-500 hover:bg-teal-50/40"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-slate-900">{jt.name}</span>
+                          <span className="rounded bg-slate-100 px-1 py-0.2 font-mono text-[8.5px] font-semibold text-slate-600">
+                            ≥{jt.minFontPt}pt
+                          </span>
+                        </div>
+                        <span className="truncate text-[9px] text-slate-500">
+                          {jt.widthMm}×{jt.heightMm} mm · {jt.fontFamily}
+                        </span>
+                        <div className="flex gap-0.5 pt-0.5">
+                          {jt.swatchColors.map((hex) => (
+                            <span
+                              key={hex}
+                              className="h-1.5 flex-1 rounded-xs ring-1 ring-black/10"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="space-y-1.5 pt-1.5">
                   <span className="flex items-center justify-between text-[10px] font-medium text-slate-600">
                     <span>{en ? 'One-click figure harmonizer' : 'Harmonizar cores da figura (1 clique)'}</span>

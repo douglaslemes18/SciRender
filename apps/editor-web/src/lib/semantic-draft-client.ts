@@ -9,7 +9,8 @@
 
 import type { DraftEntity, DraftRelation, DraftRelationKind } from '@scifig/editor-core';
 
-const TRANSFORMERS_CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.3';
+const TRANSFORMERS_CDN =
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js';
 const SEMANTIC_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 
 export const SEMANTIC_MODEL_SIZE_LABEL = '~23 MB';

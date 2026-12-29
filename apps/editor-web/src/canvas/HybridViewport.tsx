@@ -1882,9 +1882,26 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           : null;
         setInsertionPreview(null);
         try {
-          const item = JSON.parse(raw);
+          const parsed = JSON.parse(raw) as { id?: unknown; svgUrl?: unknown } | null;
+          if (
+            !parsed ||
+            typeof parsed.id !== 'string' ||
+            !parsed.id ||
+            typeof parsed.svgUrl !== 'string' ||
+            !parsed.svgUrl ||
+            !(parsed.svgUrl.startsWith('/') || /^https:\/\//i.test(parsed.svgUrl))
+          ) {
+            return;
+          }
+          // Reject untrusted cross-origin drops that lack a matching in-memory catalog record
+          const st = useEditorStore.getState();
+          const trustedItem =
+            st.catalogItems.find((c) => c.id === parsed.id) ??
+            st.recentIcons.find((c) => c.id === parsed.id) ??
+            st.favIcons.find((c) => c.id === parsed.id);
+          if (!trustedItem) return;
           void addIconToCanvas(
-            item,
+            trustedItem,
             wx,
             wy,
             insertTarget ? { insertIntoConnId: insertTarget.connId } : undefined

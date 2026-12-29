@@ -155,19 +155,29 @@ function collectStyleText(nodes: OrderedNode[], acc: string[]): void {
   }
 }
 
-function detectUseCycles(useEdges: Map<string, string>): void {
-  const visited = new Set<string>();
-  for (const start of useEdges.keys()) {
-    visited.clear();
-    let curr: string | undefined = start;
-    let steps = 0;
-    while (curr) {
-      if (visited.has(curr) || ++steps > SVG_LIMITS.maxUseExpansions) {
-        throw new Error(`SVG rejeitado: ciclo ou expansão excessiva em <use> envolvendo "#${curr}".`);
-      }
-      visited.add(curr);
-      curr = useEdges.get(curr);
+function detectUseCycles(useEdges: Map<string, string[]>): void {
+  const state = new Map<string, 1 | 2>(); // 1 = visiting, 2 = done
+  let totalVisits = 0;
+
+  const dfs = (nodeId: string, depth: number): void => {
+    if (depth > 32 || ++totalVisits > SVG_LIMITS.maxUseExpansions) {
+      throw new Error(`SVG rejeitado: ciclo ou expansão excessiva em <use> envolvendo "#${nodeId}".`);
     }
+    const cur = state.get(nodeId);
+    if (cur === 1) {
+      throw new Error(`SVG rejeitado: ciclo indireto em <use> envolvendo "#${nodeId}".`);
+    }
+    if (cur === 2) return;
+    state.set(nodeId, 1);
+    const targets = useEdges.get(nodeId) ?? [];
+    for (const t of targets) {
+      dfs(t, depth + 1);
+    }
+    state.set(nodeId, 2);
+  };
+
+  for (const start of useEdges.keys()) {
+    dfs(start, 0);
   }
 }
 
@@ -212,7 +222,15 @@ export function normalizeSvg(rawSvg: string, explicitPrefix?: string): Normalize
 
   let nodesKept = 0;
   let nodesRemoved = 0;
-  const useEdges = new Map<string, string>();
+  const useEdges = new Map<string, string[]>();
+  const addUseEdge = (fromId: string, toId: string) => {
+    let list = useEdges.get(fromId);
+    if (!list) {
+      list = [];
+      useEdges.set(fromId, list);
+    }
+    list.push(toId);
+  };
   let hasXlink = false;
 
   const sanitizeSubtree = (
@@ -277,11 +295,15 @@ export function normalizeSvg(rawSvg: string, explicitPrefix?: string): Normalize
         cleanAttrs[k] = safe;
       }
 
-      // Check <use> cycle edges
+      // Check direct and ancestor-container <use> cycle edges
       if (lowerTag === 'use') {
         const href = cleanAttrs['href'] ?? cleanAttrs['xlink:href'] ?? '';
-        if (href.startsWith('#') && cleanAttrs['id']) {
-          useEdges.set(cleanAttrs['id'], href.slice(1));
+        if (href.startsWith('#')) {
+          const targetId = href.slice(1);
+          if (cleanAttrs['id']) addUseEdge(cleanAttrs['id'], targetId);
+          for (const anc of ancestors) {
+            if (anc.id) addUseEdge(anc.id, targetId);
+          }
         }
       }
 
@@ -325,6 +347,7 @@ export function normalizeSvg(rawSvg: string, explicitPrefix?: string): Normalize
         if (inlineEntry && (inlineEntry.important || !winner.important)) {
           continue;
         }
+        if (sanitizeAttrValue(prop, winner.value) === null) continue;
         const canonical = extractCanonicalPaintValue(prop, winner.value);
         if (PRESENTATION_PROPERTIES.has(prop)) {
           cleanAttrs[prop] = canonical;
@@ -335,6 +358,7 @@ export function normalizeSvg(rawSvg: string, explicitPrefix?: string): Normalize
 
       // Apply inline style declarations (highest priority), normalizing paint props to attributes
       for (const [prop, entry] of inlineMap.entries()) {
+        if (sanitizeAttrValue(prop, entry.value) === null) continue;
         const canonical = extractCanonicalPaintValue(prop, entry.value);
         if (PRESENTATION_PROPERTIES.has(prop)) {
           cleanAttrs[prop] = canonical;

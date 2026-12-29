@@ -79,6 +79,10 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      setBackupMsg(en ? 'Backup file exceeds 50 MB limit.' : 'O arquivo de backup excede o limite de 50 MB.');
+      return;
+    }
     try {
       const parsed = JSON.parse(await file.text()) as FullLocalBackupPayload;
       const res = await restoreFullLocalBackup(parsed);

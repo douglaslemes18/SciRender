@@ -891,7 +891,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                           >
                             <Plus className="h-3 w-3" aria-hidden="true" />
                           </button>
-                          {res.item.sourceUrl && res.item.sourceUrl.startsWith('http') && (
+                          {res.item.sourceUrl && /^https?:\/\//i.test(res.item.sourceUrl) && (
                             <a
                               href={res.item.sourceUrl}
                               target="_blank"

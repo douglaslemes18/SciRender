@@ -1,4 +1,16 @@
 import { validateSceneGraph, type SceneGraph, type ViewBox } from '@scifig/editor-core';
+import { sanitizeSvgClient } from './sanitize-svg.js';
+
+function sanitizeSvgMap(raw: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' && v.length > 0 && v.length <= 4 * 1024 * 1024) {
+      out[k] = sanitizeSvgClient(v);
+    }
+  }
+  return out;
+}
 
 const DB_NAME = 'scifig-local-v1';
 const DB_VERSION = 4;
@@ -375,7 +387,7 @@ export async function restoreFullLocalBackup(
         if (!proj?.id || !proj?.doc) continue;
         try {
           validateSceneGraph(proj.doc);
-          projStore.put(proj);
+          projStore.put({ ...proj, svgAssets: sanitizeSvgMap(proj.svgAssets) });
           projectsImported += 1;
         } catch {
           // Skip invalid project record
@@ -384,8 +396,8 @@ export async function restoreFullLocalBackup(
     }
     if (Array.isArray(payload.userUploads)) {
       for (const up of payload.userUploads) {
-        if (!up?.assetId || !up?.svg) continue;
-        upStore.put(up);
+        if (!up?.assetId || typeof up.svg !== 'string' || !up.svg) continue;
+        upStore.put({ ...up, svg: sanitizeSvgClient(up.svg) });
         uploadsImported += 1;
       }
     }
@@ -394,7 +406,7 @@ export async function restoreFullLocalBackup(
         if (!tpl?.id || !tpl?.doc) continue;
         try {
           validateSceneGraph(tpl.doc);
-          tplStore.put(tpl);
+          tplStore.put({ ...tpl, svgAssets: sanitizeSvgMap(tpl.svgAssets) });
           templatesImported += 1;
         } catch {
           // Skip invalid template record
@@ -404,7 +416,13 @@ export async function restoreFullLocalBackup(
     if (payload.workspace?.doc) {
       try {
         validateSceneGraph(payload.workspace.doc);
-        wsStore.put(payload.workspace, CURRENT_DOC_KEY);
+        wsStore.put(
+          {
+            ...payload.workspace,
+            userSvgAssets: sanitizeSvgMap(payload.workspace.userSvgAssets)
+          },
+          CURRENT_DOC_KEY
+        );
       } catch {
         // Skip invalid workspace
       }

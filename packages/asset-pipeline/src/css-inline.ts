@@ -1,4 +1,22 @@
 import * as csstree from 'css-tree';
+import { isUnsafeUrl } from './limits.js';
+
+function hasUnsafeCssUrl(value: string): boolean {
+  const urlOpenRe = /url\s*\(/gi;
+  for (const m of value.matchAll(urlOpenRe)) {
+    const startIdx = (m.index ?? 0) + m[0].length;
+    const closeIdx = value.indexOf(')', startIdx);
+    // Reject unclosed url( fragments (e.g. split by ';' inside data: URIs)
+    if (closeIdx === -1) return true;
+    const rawTarget = value
+      .slice(startIdx, closeIdx)
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .trim();
+    if (isUnsafeUrl(rawTarget)) return true;
+  }
+  return /expression\s*\(/i.test(value);
+}
 
 export interface ParsedCssRule {
   selector: string;
@@ -161,8 +179,8 @@ export function parseCssRules(cssText: string): ParsedCssRule[] {
         enter(decl) {
           const prop = decl.property.toLowerCase();
           const value = csstree.generate(decl.value).trim();
-          // Block unsafe external URLs inside CSS declarations
-          if (/url\(\s*["']?(?:https?:|\/\/|javascript:|vbscript:)/i.test(value)) return;
+          // Block unsafe URLs / expressions inside CSS declarations
+          if (hasUnsafeCssUrl(value)) return;
           declarations.push({ prop, value, important: Boolean(decl.important) });
         }
       });
@@ -199,7 +217,7 @@ export function parseInlineStyle(styleText: string): Map<string, { value: string
     if (!prop || !val) continue;
     const important = /!important\s*$/i.test(val);
     val = val.replace(/\s*!important\s*$/i, '').trim();
-    if (/url\(\s*["']?(?:https?:|\/\/|javascript:|vbscript:)/i.test(val)) continue;
+    if (hasUnsafeCssUrl(val)) continue;
     map.set(prop, { value: val, important });
   }
   return map;

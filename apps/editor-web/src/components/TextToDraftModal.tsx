@@ -526,7 +526,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
           id: `seq_${i}`,
           fromId: e.id,
           toId: previewPlan.entities[i + 1]!.id,
-          kind: 'activates' as const,
+          kind: 'activate' as const,
+          verb: '',
           label: ''
         }))
       };

@@ -7,6 +7,15 @@ export const CATALOG_SCHEMA_VERSION = '1.0.0' as const;
 export const PhysicalUnitSchema = z.enum(['mm', 'cm', 'in', 'px']);
 export type PhysicalUnit = z.infer<typeof PhysicalUnitSchema>;
 
+const SAFE_COLOR_RE =
+  /^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|none|transparent|currentcolor|rgba?\(\s*\d+(?:\.\d+)?%?\s*[,\s]\s*\d+(?:\.\d+)?%?\s*[,\s]\s*\d+(?:\.\d+)?%?(?:\s*[,/]\s*\d+(?:\.\d+)?%?)?\s*\)|hsla?\(\s*-?\d+(?:\.\d+)?(?:deg)?\s*[,\s]\s*\d+(?:\.\d+)?%\s*[,\s]\s*\d+(?:\.\d+)?%(?:\s*[,/]\s*\d+(?:\.\d+)?%?)?\s*\)|[a-z]{3,20})$/i;
+
+export const SafeColorSchema = z
+  .string()
+  .trim()
+  .max(64)
+  .refine((v) => SAFE_COLOR_RE.test(v), { message: 'Invalid or unsafe color value' });
+
 export const LicenseIdSchema = z.string().min(1);
 
 export const SourceIdSchema = z.enum([
@@ -78,7 +87,7 @@ export const IconNodeSchema = BaseNodeSchema.extend({
   type: z.literal('icon'),
   assetId: z.string().min(1),
   sourceViewBox: ViewBoxSchema,
-  colorOverrides: z.record(z.string(), z.string()).default({}),
+  colorOverrides: z.record(z.string().max(64), SafeColorSchema).default({}),
   preserveAspectRatio: z.string().default('xMidYMid meet')
 });
 export type IconNode = z.infer<typeof IconNodeSchema>;
@@ -92,8 +101,8 @@ export type StrokeStyle = z.infer<typeof StrokeStyleSchema>;
 export const ShapeNodeSchema = BaseNodeSchema.extend({
   type: z.literal('shape'),
   shapeKind: ShapeKindSchema,
-  fill: z.string().default('#e2e8f0'),
-  stroke: z.string().default('#334155'),
+  fill: SafeColorSchema.default('#e2e8f0'),
+  stroke: SafeColorSchema.default('#334155'),
   strokeWidth: z.number().finite().nonnegative().default(1.5),
   strokeStyle: StrokeStyleSchema.default('solid'),
   cornerRadius: z.number().finite().nonnegative().default(8)
@@ -120,7 +129,7 @@ export const TextNodeSchema = BaseNodeSchema.extend({
     ])
     .default('normal'),
   fontStyle: z.enum(['normal', 'italic']).default('normal'),
-  fill: z.string().default('#0f172a'),
+  fill: SafeColorSchema.default('#0f172a'),
   textAlign: z.enum(['left', 'center', 'right']).default('left'),
   lineHeight: z.number().finite().positive().default(1.2),
   runs: z.array(TextRunSchema).optional()
@@ -146,7 +155,7 @@ export const ConnectorNodeSchema = BaseNodeSchema.extend({
   sourceAnchor: ConnectorAnchorSchema,
   targetAnchor: ConnectorAnchorSchema,
   curveStyle: ConnectorCurveSchema.default('straight'),
-  stroke: z.string().default('#0f172a'),
+  stroke: SafeColorSchema.default('#0f172a'),
   strokeWidth: z.number().finite().positive().default(1.5),
   strokeStyle: StrokeStyleSchema.default('solid'),
   startMarker: ConnectorMarkerSchema.default('none'),
@@ -160,8 +169,8 @@ export const PathBrushNodeSchema = BaseNodeSchema.extend({
   brushKind: z.enum(['membrane', 'dna', 'rna', 'vessel', 'chain']),
   points: z.array(z.object({ x: z.number().finite(), y: z.number().finite() })).default([]),
   spacing: z.number().finite().positive().default(12),
-  stroke: z.string().default('#1d4ed8'),
-  fill: z.string().default('#93c5fd'),
+  stroke: SafeColorSchema.default('#1d4ed8'),
+  fill: SafeColorSchema.default('#93c5fd'),
   closed: z.boolean().default(false)
 });
 export type PathBrushNode = z.infer<typeof PathBrushNodeSchema>;
@@ -177,7 +186,7 @@ export const ScaleBarNodeSchema = BaseNodeSchema.extend({
   physicalLength: z.number().finite().positive().default(10),
   unit: z.enum(['nm', 'um', 'mm', 'cm']).default('um'),
   label: z.string().default('10 µm'),
-  color: z.string().default('#0f172a'),
+  color: SafeColorSchema.default('#0f172a'),
   thickness: z.number().finite().positive().default(3)
 });
 export type ScaleBarNode = z.infer<typeof ScaleBarNodeSchema>;
@@ -201,7 +210,7 @@ export const PanelSchema = z.object({
   width: z.number().finite().positive(),
   height: z.number().finite().positive(),
   locked: z.boolean().default(false),
-  backgroundColor: z.string().optional()
+  backgroundColor: SafeColorSchema.optional()
 });
 export type Panel = z.infer<typeof PanelSchema>;
 
@@ -209,7 +218,7 @@ export const GridSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   spacing: z.number().finite().positive().default(10),
   snap: z.boolean().default(false),
-  color: z.string().default('#e2e8f0')
+  color: SafeColorSchema.default('#e2e8f0')
 });
 
 export const DocumentMetaSchema = z.object({
@@ -218,7 +227,7 @@ export const DocumentMetaSchema = z.object({
   width: z.number().finite().positive(),
   height: z.number().finite().positive(),
   dpi: z.number().finite().positive().default(300),
-  backgroundColor: z.string().default('#ffffff'),
+  backgroundColor: SafeColorSchema.default('#ffffff'),
   grid: GridSettingsSchema.default({
     enabled: true,
     spacing: 10,
@@ -234,7 +243,7 @@ export const AnnotationSchema = z.object({
   y: z.number().finite(),
   text: z.string().default(''),
   author: z.string().default('Local'),
-  color: z.string().default('#f59e0b'),
+  color: SafeColorSchema.default('#f59e0b'),
   resolved: z.boolean().default(false),
   createdAt: z.string()
 });

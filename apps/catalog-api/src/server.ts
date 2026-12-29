@@ -1,11 +1,14 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
   cacheNormalizedSvgForRecord,
   CatalogDatabase,
-  ingestAllConfiguredSources
+  ingestAllConfiguredSources,
+  normalizeSvg,
+  SVG_LIMITS
 } from '@scifig/asset-pipeline';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -38,8 +41,15 @@ function tryServeEditorStatic(req: IncomingMessage, res: ServerResponse, pathnam
   if (!existsSync(join(EDITOR_DIST_DIR, 'index.html'))) return false;
 
   const cleanPath = pathname === '/' ? '/index.html' : pathname;
-  let candidate = resolve(EDITOR_DIST_DIR, `.${decodeURIComponent(cleanPath)}`);
-  if (!candidate.startsWith(EDITOR_DIST_DIR)) {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(cleanPath);
+  } catch {
+    sendJson(req, res, 400, { error: 'URL malformada.' });
+    return true;
+  }
+  let candidate = resolve(EDITOR_DIST_DIR, `.${decodedPath}`);
+  if (candidate !== EDITOR_DIST_DIR && !candidate.startsWith(EDITOR_DIST_DIR + sep)) {
     return false;
   }
 
@@ -59,11 +69,12 @@ function tryServeEditorStatic(req: IncomingMessage, res: ServerResponse, pathnam
       ? 'public, max-age=31536000, immutable'
       : 'no-cache';
 
-  setCorsHeaders(res);
+  setCorsHeaders(req, res);
   res.writeHead(200, {
     'Content-Type': mime,
     'Content-Length': buf.byteLength,
-    'Cache-Control': cacheControl
+    'Cache-Control': cacheControl,
+    'X-Content-Type-Options': 'nosniff'
   });
   if (req.method === 'HEAD') res.end();
   else res.end(buf);
@@ -75,11 +86,91 @@ const db = new CatalogDatabase(DB_PATH);
 // Deduplicate concurrent on-demand online fetches for the same assetId
 const inflightFetches = new Map<string, Promise<{ svg: string; thumbPath: string | null }>>();
 
-function setCorsHeaders(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function isAllowedLocalOrigin(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  if (origin && isAllowedLocalOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('Access-Control-Expose-Headers', 'X-SciFig-Sanitized, X-SciFig-Cache, Content-Length');
+}
+
+function isContainedPath(candidatePath: string, rootDir: string): boolean {
+  const root = resolve(rootDir);
+  const full = resolve(candidatePath);
+  return full.startsWith(root + sep);
+}
+
+function isPrivateIpAddress(ip: string): boolean {
+  const low = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (low === '::' || low === '::1' || low === '0.0.0.0') return true;
+  if (low.startsWith('::ffff:')) {
+    return isPrivateIpAddress(low.slice(7));
+  }
+  if (/^(?:fc|fd)[0-9a-f]{2}:/.test(low) || /^fe[89ab][0-9a-f]:/.test(low)) return true;
+  if (/^127\./.test(low)) return true;
+  if (/^10\./.test(low)) return true;
+  if (/^192\.168\./.test(low)) return true;
+  if (/^169\.254\./.test(low)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(low)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(low)) return true;
+  return false;
+}
+
+async function assertPublicResolvedHost(url: URL): Promise<void> {
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) {
+    if (isPrivateIpAddress(host)) throw new Error('Endereço IP privado bloqueado.');
+    return;
+  }
+  const addrs = await dnsLookup(host, { all: true });
+  if (addrs.length === 0) throw new Error('Host não resolvido.');
+  for (const a of addrs) {
+    if (isPrivateIpAddress(a.address)) {
+      throw new Error('Host resolve para endereço IP privado/local bloqueado.');
+    }
+  }
+}
+
+async function safeFetchProxy(initialUrl: URL, maxHops = 3): Promise<Response> {
+  let current = initialUrl;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    if (!LOCAL_PROXY_ALLOWED_HOSTS.has(current.hostname.toLowerCase())) {
+      throw new Error('Host de redirecionamento fora da lista permitida.');
+    }
+    await assertPublicResolvedHost(current);
+    const res = await fetch(current.toString(), {
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'SciRender/1.0 (Open Scientific Illustration Studio)',
+        Accept: 'image/svg+xml, image/png, */*'
+      },
+      signal: AbortSignal.timeout(10_000)
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc || hop === maxHops) throw new Error('Redirecionamento inválido ou excessivo.');
+      const nextUrl = isSafeExternalHttpsUrl(new URL(loc, current).toString());
+      if (!nextUrl) throw new Error('Redirecionamento bloqueado por segurança.');
+      current = nextUrl;
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Limite de redirecionamentos excedido.');
 }
 
 function sendJson(
@@ -88,7 +179,7 @@ function sendJson(
   status: number,
   payload: unknown
 ): void {
-  setCorsHeaders(res);
+  setCorsHeaders(req, res);
   const raw = Buffer.from(JSON.stringify(payload), 'utf8');
   const acceptGzip = String(req.headers['accept-encoding'] ?? '').includes('gzip');
   if (acceptGzip && raw.byteLength > 1024) {
@@ -253,14 +344,9 @@ function isSafeExternalHttpsUrl(raw: string): URL | null {
     const host = parsed.hostname.toLowerCase();
     if (
       host === 'localhost' ||
+      host.endsWith('.localhost') ||
       host.endsWith('.local') ||
-      host === '0.0.0.0' ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      host === '[::1]'
+      isPrivateIpAddress(host)
     ) {
       return null;
     }
@@ -422,11 +508,6 @@ async function importCustomSourceFromUrl(
     const sourceName = `Link (${parsed.hostname})`;
     const license = customLicense?.trim() || 'Verificar licença';
     const id = `${sourceId}_${Date.now().toString(36)}`;
-
-    await cacheNormalizedSvgForRecord(db, id, urlStr, {
-      svgStoreDir: SVG_STORE_DIR,
-      thumbDir: THUMB_DIR
-    }).catch(() => {});
 
     db.registerCustomSource({
       id: sourceId,
@@ -632,7 +713,7 @@ async function importCustomSourceFromUrl(
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === 'OPTIONS') {
-    setCorsHeaders(res);
+    setCorsHeaders(req, res);
     res.writeHead(204);
     res.end();
     return;
@@ -644,7 +725,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   if (req.method === 'GET' && path === '/api/catalog/health') {
     const total = db.searchAssets({ limit: 1 }).total;
     const cached = db.searchAssets({ onlyCached: true, limit: 1 }).total;
-    sendJson(req, res, 200, { ok: true, dbPath: DB_PATH, totalIndexed: total, cachedSvgs: cached });
+    sendJson(req, res, 200, { ok: true, totalIndexed: total, cachedSvgs: cached });
     return;
   }
 
@@ -662,7 +743,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const out = await importCustomSourceFromUrl(rawUrl, customName, customLicense);
       sendJson(req, res, out.ok ? 200 : 400, out);
     } catch (err) {
-      sendJson(req, res, 400, { ok: false, message: `Erro ao importar fonte: ${String(err)}` });
+      console.error('[sources/import]', err);
+      sendJson(req, res, 400, { ok: false, message: 'Erro ao importar fonte.' });
     }
     return;
   }
@@ -744,14 +826,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
 
     const cachedPath = row['cached_svg_path'] ? String(row['cached_svg_path']) : null;
-    if (cachedPath && existsSync(cachedPath)) {
+    if (cachedPath && isContainedPath(cachedPath, SVG_STORE_DIR) && existsSync(cachedPath)) {
       const svg = readFileSync(cachedPath, 'utf8');
-      setCorsHeaders(res);
+      setCorsHeaders(req, res);
       res.writeHead(200, {
         'Content-Type': 'image/svg+xml; charset=utf-8',
         'Cache-Control': 'public, max-age=86400',
         'X-SciFig-Cache': 'HIT',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox"
       });
       res.end(svg);
       return;
@@ -773,18 +856,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         inflightFetches.set(assetId, pending);
       }
       const { svg } = await pending;
-      setCorsHeaders(res);
+      setCorsHeaders(req, res);
       res.writeHead(200, {
         'Content-Type': 'image/svg+xml; charset=utf-8',
         'Cache-Control': 'public, max-age=86400',
         'X-SciFig-Cache': 'MISS-FETCHED',
-        'X-Content-Type-Options': 'nosniff'
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox"
       });
       res.end(svg);
     } catch (err) {
+      console.error('[assets/svg]', err);
       sendJson(req, res, 502, {
-        error: 'Falha ao coletar e normalizar SVG online.',
-        detail: String(err)
+        error: 'Falha ao coletar e normalizar SVG online.'
       });
     }
     return;
@@ -800,13 +884,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
 
     const cachedThumb = row['cached_thumb_path'] ? String(row['cached_thumb_path']) : null;
-    if (cachedThumb && existsSync(cachedThumb)) {
+    if (cachedThumb && isContainedPath(cachedThumb, THUMB_DIR) && existsSync(cachedThumb)) {
       const png = readFileSync(cachedThumb);
-      setCorsHeaders(res);
+      setCorsHeaders(req, res);
       res.writeHead(200, {
         'Content-Type': 'image/png',
         'Cache-Control': 'public, max-age=86400',
-        'X-SciFig-Cache': 'HIT'
+        'X-SciFig-Cache': 'HIT',
+        'X-Content-Type-Options': 'nosniff'
       });
       res.end(png);
       return;
@@ -825,21 +910,27 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           inflightFetches.set(assetId, pending);
         }
         const fetched = await pending;
-        if (fetched.thumbPath && existsSync(fetched.thumbPath)) {
-          setCorsHeaders(res);
-          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+        if (fetched.thumbPath && isContainedPath(fetched.thumbPath, THUMB_DIR) && existsSync(fetched.thumbPath)) {
+          setCorsHeaders(req, res);
+          res.writeHead(200, {
+            'Content-Type': 'image/png',
+            'Cache-Control': 'public, max-age=86400',
+            'X-Content-Type-Options': 'nosniff'
+          });
           res.end(readFileSync(fetched.thumbPath));
           return;
         }
-        setCorsHeaders(res);
+        setCorsHeaders(req, res);
         res.writeHead(200, {
           'Content-Type': 'image/svg+xml; charset=utf-8',
-          'X-Content-Type-Options': 'nosniff'
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox"
         });
         res.end(fetched.svg);
         return;
       } catch (err) {
-        sendJson(req, res, 502, { error: 'Falha ao gerar miniatura online.', detail: String(err) });
+        console.error('[assets/thumb]', err);
+        sendJson(req, res, 502, { error: 'Falha ao gerar miniatura online.' });
         return;
       }
     }
@@ -880,14 +971,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         if (!row) continue;
         const rawPath = row['cached_svg_path'] ? String(row['cached_svg_path']) : null;
         if (!rawPath) continue;
-        const resolved = existsSync(rawPath) ? rawPath : join(SVG_STORE_DIR, `${id}.svg`);
-        if (existsSync(resolved)) {
+        const resolved =
+          rawPath && isContainedPath(rawPath, SVG_STORE_DIR) && existsSync(rawPath)
+            ? rawPath
+            : isContainedPath(join(SVG_STORE_DIR, `${id}.svg`), SVG_STORE_DIR)
+              ? join(SVG_STORE_DIR, `${id}.svg`)
+              : null;
+        if (resolved && existsSync(resolved)) {
           svgs[id] = readFileSync(resolved, 'utf8');
         }
       }
       sendJson(req, res, 200, { count: Object.keys(svgs).length, svgs });
     } catch (err) {
-      sendJson(req, res, 400, { error: 'JSON inválido.', detail: String(err) });
+      console.error('[batch-svg]', err);
+      sendJson(req, res, 400, { error: 'JSON inválido.' });
     }
     return;
   }
@@ -900,37 +997,60 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return;
     }
     try {
-      const upstream = await fetch(parsed.toString(), {
-        redirect: 'follow',
-        headers: {
-          'User-Agent': 'SciRender/1.0 (Open Scientific Illustration Studio)',
-          Accept: 'image/svg+xml, image/png, */*'
-        },
-        signal: AbortSignal.timeout(10_000)
-      });
+      const upstream = await safeFetchProxy(parsed, 3);
       if (!upstream.ok) {
         sendJson(req, res, upstream.status, { error: `Upstream HTTP ${upstream.status}` });
         return;
       }
-      const body = Buffer.from(await upstream.arrayBuffer());
-      const rawCt = (upstream.headers.get('content-type') ?? '').toLowerCase();
-      const looksLikeSvg = /\.svg(\/content)?$/i.test(parsed.pathname) || rawCt.includes('text/plain');
-      let ct = upstream.headers.get('content-type') || 'image/svg+xml; charset=utf-8';
-      if (looksLikeSvg) {
-        const head = body.subarray(0, 256).toString('utf8').trimStart().toLowerCase();
-        if (/\.svg(\/content)?$/i.test(parsed.pathname) || head.startsWith('<svg') || head.startsWith('<?xml')) {
-          ct = 'image/svg+xml; charset=utf-8';
-        }
+      const cl = Number(upstream.headers.get('content-length') ?? 0);
+      if (Number.isFinite(cl) && cl > SVG_LIMITS.maxBytes * 2) {
+        sendJson(req, res, 413, { error: 'Arquivo externo excede o limite permitido.' });
+        return;
       }
-      setCorsHeaders(res);
+      const body = Buffer.from(await upstream.arrayBuffer());
+      if (body.byteLength > SVG_LIMITS.maxBytes * 2) {
+        sendJson(req, res, 413, { error: 'Arquivo externo excede o limite permitido.' });
+        return;
+      }
+      const rawCt = (upstream.headers.get('content-type') ?? '').toLowerCase();
+      const head = body.subarray(0, 256).toString('utf8').trimStart().toLowerCase();
+      const isPng = rawCt.startsWith('image/png') || (body.byteLength >= 8 && body[0] === 0x89 && body[1] === 0x50 && body[2] === 0x4e && body[3] === 0x47);
+      const isSvg =
+        rawCt.includes('image/svg+xml') ||
+        /\.svg(\/content)?$/i.test(parsed.pathname) ||
+        head.startsWith('<svg') ||
+        head.startsWith('<?xml');
+
+      if (!isPng && !isSvg) {
+        sendJson(req, res, 415, { error: 'Tipo de conteúdo não permitido pelo proxy.' });
+        return;
+      }
+
+      if (isPng) {
+        setCorsHeaders(req, res);
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Cache-Control': 'public, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox"
+        });
+        res.end(body);
+        return;
+      }
+
+      const normalized = normalizeSvg(body.toString('utf8'));
+      setCorsHeaders(req, res);
       res.writeHead(200, {
-        'Content-Type': ct,
+        'Content-Type': 'image/svg+xml; charset=utf-8',
         'Cache-Control': 'public, max-age=86400',
-        'X-Content-Type-Options': 'nosniff'
+        'X-SciFig-Sanitized': '1',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox"
       });
-      res.end(body);
+      res.end(normalized.svg);
     } catch (err) {
-      sendJson(req, res, 502, { error: 'Falha ao buscar SVG externo.', detail: String(err) });
+      console.error('[proxy-svg]', err);
+      sendJson(req, res, 502, { error: 'Falha ao buscar SVG externo.' });
     }
     return;
   }
@@ -945,7 +1065,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       });
       sendJson(req, res, 200, { ok: true, summaries });
     } catch (err) {
-      sendJson(req, res, 500, { error: 'Falha na sincronização online.', detail: String(err) });
+      console.error('[catalog/sync]', err);
+      sendJson(req, res, 500, { error: 'Falha na sincronização online.' });
     }
     return;
   }

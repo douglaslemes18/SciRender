@@ -94,16 +94,22 @@ export function downloadScifigFile(doc: SceneGraph, filename?: string): void {
   downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), `${safeName}.scifig`);
 }
 
+const MAX_SCIFIG_BYTES = 25 * 1024 * 1024;
+
 export async function readScifigFile(file: File): Promise<SceneGraph> {
+  if (file.size > MAX_SCIFIG_BYTES) {
+    throw new Error('Arquivo .scifig excede o limite de 25 MB.');
+  }
   const text = await file.text();
   const parsed: unknown = JSON.parse(text);
   return validateSceneGraph(parsed);
 }
 
 /**
- * Exports a real vector PDF (sRGB) via an isolated hidden print frame sized to the
- * exact physical dimensions (`@page { size: W H; margin: 0 }`) containing the clean SVG.
- * Works natively in Chromium/Edge/Firefox with zero external PDF dependencies.
+ * Exports a real vector PDF (sRGB) via an isolated print popup sized to the
+ * exact physical dimensions (`@page { size: W H; margin: 0 }`) containing the clean SVG
+ * rendered via an `image/svg+xml` Blob URL inside `<img>` (zero `document.write`,
+ * no active SVG script execution, and severed `window.opener`).
  */
 export function exportScenePdfVector(
   doc: SceneGraph,
@@ -113,28 +119,63 @@ export function exportScenePdfVector(
   const { svg } = buildSceneSvgReport(doc, svgAssetsById, options);
   const w = `${doc.document.width}${doc.document.unit}`;
   const h = `${doc.document.height}${doc.document.unit}`;
+  const safeBg = options.transparentBackground
+    ? 'transparent'
+    : /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$|^(?:transparent|white|black)$/i.test(
+          doc.document.backgroundColor.trim()
+        )
+      ? doc.document.backgroundColor.trim()
+      : '#ffffff';
 
   const win = window.open('', '_blank', 'width=960,height=720');
   if (!win) {
     throw new Error('Pop-up bloqueado pelo navegador. Permita pop-ups para gerar o PDF vetorial.');
   }
-  win.document.open();
-  win.document.write(`<!doctype html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8" />
-  <title>${doc.document.title.replace(/</g, '&lt;')}</title>
-  <style>
-    @page { size: ${w} ${h}; margin: 0; }
-    html, body { margin: 0; padding: 0; width: ${w}; height: ${h}; background: ${options.transparentBackground ? 'transparent' : doc.document.backgroundColor}; }
-    svg { display: block; width: ${w}; height: ${h}; }
-  </style>
-</head>
-<body>${svg}
-<script>window.addEventListener('load', function(){ setTimeout(function(){ window.focus(); window.print(); }, 180); });</script>
-</body>
-</html>`);
-  win.document.close();
+  try {
+    win.opener = null;
+  } catch {
+    // Ignore if browser locks opener
+  }
+
+  const d = win.document;
+  d.title = doc.document.title || 'SciRender Figure';
+
+  // Ensure clean head/body without document.write
+  while (d.head.firstChild) d.head.removeChild(d.head.firstChild);
+  while (d.body.firstChild) d.body.removeChild(d.body.firstChild);
+
+  const meta = d.createElement('meta');
+  meta.setAttribute('charset', 'utf-8');
+  d.head.appendChild(meta);
+
+  const style = d.createElement('style');
+  style.textContent = `@page { size: ${w} ${h}; margin: 0; }
+html, body { margin: 0; padding: 0; width: ${w}; height: ${h}; background: ${safeBg}; overflow: hidden; }
+img { display: block; width: ${w}; height: ${h}; object-fit: contain; }`;
+  d.head.appendChild(style);
+
+  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(svgBlob);
+  const img = d.createElement('img');
+  img.alt = doc.document.title || 'SciRender Figure';
+  img.src = blobUrl;
+
+  const cleanup = () => {
+    URL.revokeObjectURL(blobUrl);
+  };
+  win.addEventListener('beforeunload', cleanup, { once: true });
+  img.onload = () => {
+    setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+      } finally {
+        setTimeout(cleanup, 60_000);
+      }
+    }, 180);
+  };
+  img.onerror = cleanup;
+  d.body.appendChild(img);
 }
 
 async function loadSvgImage(svgMarkup: string, pixelW: number, pixelH: number): Promise<HTMLImageElement> {

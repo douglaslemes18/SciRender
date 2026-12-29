@@ -20,3 +20,7 @@
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
   Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob: https://upload.wikimedia.org https://images.phylopic.org https://raw.githubusercontent.com https://www.ebi.ac.uk https://reactome.org https://smart.servier.com https://bioicons.com https://scidraw.io https://www.scidraw.io https://zenodo.org https://files.zenodo.org; media-src 'self' blob:; connect-src 'self' data: blob: https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://www.ebi.ac.uk https://commons.wikimedia.org https://upload.wikimedia.org https://api.phylopic.org https://images.phylopic.org https://raw.githubusercontent.com https://api.zenodo.org https://zenodo.org https://files.zenodo.org https://reactome.org; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'

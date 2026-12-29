@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle & core
+        run: npm run build:web
+
+      - name: Run unit tests (Vitest)
+        run: npm test
+
+      - name: Typecheck editor-core
+        run: npm run typecheck --workspace=@scifig/editor-core
+
+      - name: Run E2E smoke tests (Desktop & Mobile)
+        run: |
+          npx --workspace=@scifig/editor-web vite preview --host 127.0.0.1 --port 4321 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:4321 >/dev/null && break
+            sleep 0.5
+          done
+          E2E_BASE_URL=http://127.0.0.1:4321 npm run test:e2e

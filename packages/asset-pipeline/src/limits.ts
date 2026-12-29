@@ -164,15 +164,11 @@ export function assertSafeRawSvg(rawSvg: string): void {
 }
 
 export function isUnsafeUrl(value: string): boolean {
-  const trimmed = value.trim().toLowerCase();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('#')) return false;
-  if (trimmed.startsWith('javascript:') || trimmed.startsWith('vbscript:')) return true;
-  if (trimmed.startsWith('http:') || trimmed.startsWith('https:') || trimmed.startsWith('//')) return true;
-  if (trimmed.startsWith('file:') || trimmed.startsWith('ftp:')) return true;
-  if (trimmed.startsWith('data:')) {
-    // Only allow safe embedded PNG/JPEG/WebP raster data URLs if encountered in pattern/filter? Block all by default for strict safety.
-    return !/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\s]+$/i.test(value.trim());
-  }
-  return false;
+  // Strip ASCII control characters (tabs, CR/LF, NUL) to prevent scheme obfuscation
+  const stripped = value.replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  if (!stripped) return false;
+  // Strict allowlist: internal fragment refs (#id) or safe raster base64 data URIs
+  if (/^#[\w.:-]+$/.test(stripped)) return false;
+  if (/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=\s]+$/i.test(stripped)) return false;
+  return true;
 }

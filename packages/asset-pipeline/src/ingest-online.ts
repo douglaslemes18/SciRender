@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { derivePortugueseTags, humanizeSlug } from './bilingual.js';
 import type { CatalogDatabase, StoredAssetRecord } from './database.js';
+import { SVG_LIMITS } from './limits.js';
 import { normalizeSvg } from './normalize.js';
 import { renderSvgThumbnailPng } from './thumbnail.js';
 
@@ -55,7 +56,15 @@ async function fetchTextWithTimeout(url: string, timeoutMs = 15_000): Promise<st
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} for ${url}`);
     }
-    return await res.text();
+    const cl = Number(res.headers.get('content-length') ?? 0);
+    if (Number.isFinite(cl) && cl > SVG_LIMITS.maxBytes * 2) {
+      throw new Error(`Response exceeds maximum allowed size (${cl} bytes).`);
+    }
+    const txt = await res.text();
+    if (Buffer.byteLength(txt, 'utf8') > SVG_LIMITS.maxBytes * 2) {
+      throw new Error('Response body exceeds maximum allowed size.');
+    }
+    return txt;
   } finally {
     clearTimeout(timer);
   }
@@ -67,22 +76,32 @@ export async function cacheNormalizedSvgForRecord(
   remoteSvgUrl: string,
   opts: { svgStoreDir: string; thumbDir: string; skipThumbnails?: boolean; timeoutMs?: number }
 ): Promise<{ svg: string; thumbPath: string | null }> {
+  if (!/^[a-zA-Z0-9._-]+$/.test(assetId)) {
+    throw new Error('ID de ativo inválido.');
+  }
   mkdirSync(opts.svgStoreDir, { recursive: true });
   mkdirSync(opts.thumbDir, { recursive: true });
 
   const rawSvg = await fetchTextWithTimeout(remoteSvgUrl, opts.timeoutMs ?? 15_000);
   const normalized = normalizeSvg(rawSvg);
 
-  const svgFile = join(opts.svgStoreDir, `${assetId}.svg`);
+  const svgRoot = resolve(opts.svgStoreDir);
+  const svgFile = resolve(svgRoot, `${assetId}.svg`);
+  if (!svgFile.startsWith(svgRoot + sep)) {
+    throw new Error('Caminho de cache SVG inválido.');
+  }
   writeFileSync(svgFile, normalized.svg, 'utf8');
 
   let thumbPath: string | null = null;
   if (!opts.skipThumbnails) {
     try {
-      const png = renderSvgThumbnailPng(normalized.svg, 160);
-      const tf = join(opts.thumbDir, `${assetId}.png`);
-      writeFileSync(tf, png);
-      thumbPath = tf;
+      const thumbRoot = resolve(opts.thumbDir);
+      const tf = resolve(thumbRoot, `${assetId}.png`);
+      if (tf.startsWith(thumbRoot + sep)) {
+        const png = renderSvgThumbnailPng(normalized.svg, 160);
+        writeFileSync(tf, png);
+        thumbPath = tf;
+      }
     } catch {
       thumbPath = null;
     }

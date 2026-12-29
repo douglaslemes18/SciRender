@@ -15,6 +15,10 @@
   <a href="LICENSE"><strong>MIT License</strong></a>
 </p>
 
+<p align="center">
+  <img src="docs/scirender-demo.gif" alt="SciRender demo — Smart Connector Insertion and Mobile Studio" width="720" />
+</p>
+
 ## Key Features
 
 - **20,218+ Scientific Assets Across 14 Audited Open Sources**: PhyloPic v2, ChEMBL (2D molecules & approved drugs), Reactome, Bioicons, Servier Medical Art (SMART), Health Icons, SciDraw (Zenodo), Colony-Care, Analytical & Lab (HPLC/GC/PCR/Glassware), SBOL Visual, GHS & ADR, SciSVG, **LabIcons**, and **Wikimedia / DBCLS / LabEqx**.

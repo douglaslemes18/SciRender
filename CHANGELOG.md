@@ -2,6 +2,26 @@
 
 Todas as mudanças relevantes do **SciRender** são documentadas neste arquivo, seguindo [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.2.5] - 2026-12-29
+
+### Novidades
+- **Elementos Científicos & Auto-renumeração de Painéis (`ScientificElementsModal`):** novo modal lazy-loaded com 3 abas (**Tabela**, **Colorbar** e **Legenda**), acessível pelo menu `+` / Gerar e mobile, mais renumeração automática dos painéis ao excluir ou reordenar (`A | a | 1A | Fig.`).
+- **Temas de Periódicos em 1 Clique (`journal-themes.ts`):** presets **Nature**, **Cell**, **ACS** e **Elsevier** no painel lateral ajustando tamanho em mm, DPI, família tipográfica, tamanho mínimo de fonte, espessura de setas e paleta.
+- **Compartilhamento por Link Serverless (`#fig=` / `share-link.ts`):** comprime a figura via `deflate-raw` (`CompressionStream` / `DecompressionStream`) com limites anti-bomba (`256 KB` hash / `8 MB` descomprimido) no `ExportModal`, abrindo automaticamente ao acessar o link.
+- **Vídeo de Demonstração na Landing Page & README:** adicionada seção *"Veja o SciRender em ação (30s)"* com preview WebM silencioso, modal 1080p narrado com legendas VTT em `apps/editor-web/public/media/` e GIF leve em `docs/scirender-demo.gif`.
+- **Animação Sincronizada da Figura Hero (`RTK / MAPK`):** montagem suave da via celular com cursor de dedo HTML sobreposto travado em 1:1 via `requestAnimationFrame` exclusivamente nas duas setas curvas principais (`Ras–GTP → Raf` e `ERK1/2 → Núcleo`).
+- **Testes Automatizados & CI (`.github/workflows/ci.yml`):** adicionados `shortcuts.test.ts`, `editor-store.flows.test.ts`, `scripts/e2e-smoke.mjs` (`npm run test:e2e`) e workflow de CI no GitHub Actions com permissões mínimas e actions fixadas por SHA de 40 caracteres.
+
+### Segurança (Hardening AppSec Completo)
+- **Cliente / XSS / Sanitização:** `SafeColorSchema` em `scene-graph.ts`, remoção do fallback cru em `color-overrides.ts`, remoção de `document.write` na exportação PDF (agora via `blob:` e `window.opener` isolado), sanitização SVG em `restoreFullLocalBackup`, hook de URI em `sanitize-svg.ts`, CSP/HSTS/COOP/Permissions-Policy em `public/_headers`, `escapeXml` em `microplate.ts`, validação de URLs em `VisualSearchModal` e limites de upload (`5 MB`–`50 MB` / `20 MB` em workers).
+- **Privacidade de Fontes:** removido `<link>` incondicional para Google Fonts em `index.html`; `fonts.ts` agora usa `fontsource` por padrão sem fallback silencioso para Google e sem enviar texto digitado em `&text=`.
+- **API / Pipeline (`server.ts`, `limits.ts`, `css-inline.ts`, `normalize.ts`, `ingest-online.ts`):** CORS restrito a `localhost`, proteção anti-SSRF (`redirect: 'manual'` + checagem DNS/IPv6), `/proxy-svg` com `normalizeSvg()` + `CSP: default-src 'none'; sandbox`, contenção de path, `try/catch` em `decodeURIComponent`, remoção de vazamentos de `dbPath`/stack e detecção de ciclos em `<use>`.
+- **Testes de Regressão de Segurança:** adicionados `packages/editor-core/src/security.test.ts` e `packages/asset-pipeline/src/security.test.ts`.
+
+### Qualidade e TypeScript
+- **Zero erros `tsc --noEmit` em todos os workspaces** (corrigidos `ErrorBoundary.tsx`, `TextToDraftModal.tsx`, `visual-search-engine.ts`, `editor-store.ts` e `HybridViewport.tsx`).
+- **22/22 arquivos Vitest (84/84 testes)**, `build:web`, `typecheck` e `test:e2e` verdes.
+
 ## [0.2.4] - 2026-12-29
 
 ### Correções e Polimento Visual

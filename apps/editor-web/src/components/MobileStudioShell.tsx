@@ -33,6 +33,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Table2,
   Type,
   Upload,
   Waves,
@@ -499,6 +500,7 @@ export function MobileStudioShell({
                           { label: en ? 'Flowchart' : 'Fluxograma', sub: en ? 'Text → Arrows' : 'Texto → Setas', Icon: GitBranch, run: () => { close(); onOpenFlow(); } },
                           { label: en ? '2D Molecules' : 'Moléculas 2D', sub: 'ChEMBL API', Icon: Atom, run: () => { close(); onOpenChem(); } },
                           { label: en ? 'Microplate' : 'Microplaca', sub: en ? '6–96 wells' : '6–96 poços · IC₅₀', Icon: Grid3X3, run: () => { close(); onOpenMicroplate(); } },
+                          { label: en ? 'Table / Legend' : 'Tabela / Legenda', sub: en ? 'Table, colorbar & legend' : 'Tabela, colorbar e legenda', Icon: Table2, run: () => { close(); window.dispatchEvent(new CustomEvent('scirender:open-sci-elements', { detail: { tab: 'table' } })); } },
                           { label: en ? 'Templates (32)' : 'Templates (32)', sub: en ? 'Ready figures' : 'Figuras editáveis', Icon: Sparkles, run: () => setSheet('templates') }
                         ] as const
                       ).map(({ label, sub, Icon, run }) => (
