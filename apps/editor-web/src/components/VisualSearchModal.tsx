@@ -590,24 +590,28 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
               )}
 
-              {/* Open-source CLIP Local AI Engine Card (collapsible on mobile once results appear so matches stay above the fold) */}
-              <div className={`space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
+              {/* Card 1: 100% Local AI Engine (SigLIP + Database) */}
+              <div className={`space-y-2 rounded-xl border border-emerald-200/90 bg-emerald-50/40 p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <Cpu className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                    SigLIP + Banco (Local)
+                    <Cpu className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                    {en ? 'Local AI (SigLIP)' : 'IA Local (SigLIP)'}
                   </span>
-                  {clipDevice && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[9px] font-semibold uppercase text-teal-800">
-                      <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
-                      {clipDevice}
-                    </span>
-                  )}
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-800">
+                    {clipDevice ? (
+                      <>
+                        <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                        LOCAL · {clipDevice}
+                      </>
+                    ) : (
+                      'LOCAL'
+                    )}
+                  </span>
                 </div>
-                <p className="text-[10px] leading-snug text-slate-500">
+                <p className="text-[10px] leading-snug text-slate-600">
                   {en
-                    ? 'Runs Google SigLIP vision encoder (int8, ~89 MB one-time cached download) validated directly against the pre-indexed icon database. Free forever; no text model download needed.'
-                    : 'Executa o encoder visual Google SigLIP (int8, ~89 MB em download único em cache) validado direto contra o banco pré-indexado de ícones. Gratuito; sem baixar modelo de texto.'}
+                    ? 'Runs inside your browser (~89 MB cached once). Your photo never leaves your device.'
+                    : 'Roda no seu navegador (~89 MB em cache único). Sua foto não sai do dispositivo.'}
                 </p>
 
                 {!clipDevice && (
@@ -615,20 +619,58 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                     type="button"
                     disabled={clipLoading}
                     onClick={() => void handleEnableClip()}
-                    className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-400 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-60"
+                    className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
                   >
                     {clipLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                     <span>
                       {clipLoading
                         ? en ? 'Loading SigLIP model…' : 'Carregando modelo SigLIP…'
-                        : en ? 'Enable SigLIP Visual AI' : 'Ativar IA visual SigLIP'}
+                        : en ? 'Enable Local AI (SigLIP)' : 'Ativar IA Local (SigLIP)'}
                     </span>
                   </button>
                 )}
+
+                {clipLoading && clipProgress && (
+                  <div className="space-y-1">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full bg-emerald-600 transition-[width] duration-200"
+                        style={{ width: `${Math.max(5, clipProgress.pct)}%` }}
+                      />
+                    </div>
+                    <div className="truncate text-[9px] text-slate-500">{clipProgress.label}</div>
+                  </div>
+                )}
+
+                {clipError && (
+                  <div className="rounded bg-amber-50 px-2 py-1 text-[9.5px] leading-snug text-amber-900 ring-1 ring-amber-200">
+                    {clipError}
+                  </div>
+                )}
+              </div>
+
+              {/* Card 2: Online Cloud AI Engine (0 MB download) */}
+              <div className={`space-y-2 rounded-xl border border-sky-200/90 bg-sky-50/40 p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                    <Sparkles className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    {visualConn
+                      ? en ? `Online AI (${cloudProviderName})` : `IA Online (${cloudProviderName})`
+                      : en ? 'Online AI (Cloud)' : 'IA Online (Nuvem)'}
+                  </span>
+                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[9px] font-bold uppercase text-sky-800">
+                    ONLINE · 0 MB
+                  </span>
+                </div>
+                <p className="text-[10px] leading-snug text-slate-600">
+                  {en
+                    ? 'Sends the photo to the online AI (free site pool or your BYOK key). Faster and more accurate, zero model download.'
+                    : 'Envia a foto para a IA online (gratuita do site ou sua chave BYOK). Mais precisa e sem baixar modelo.'}
+                </p>
 
                 <button
                   type="button"
@@ -643,8 +685,12 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                   )}
                   <span>
                     {cloudLoading
-                      ? en ? `Identifying with ${cloudProviderName}…` : `Identificando com ${cloudProviderName}…`
-                      : en ? `Cloud AI (${cloudProviderName} · 0 MB)` : `IA na Nuvem (${cloudProviderName} · 0 MB)`}
+                      ? en
+                        ? visualConn ? `Identifying with ${cloudProviderName}…` : 'Identifying online…'
+                        : visualConn ? `Identificando com ${cloudProviderName}…` : 'Identificando online…'
+                      : visualConn
+                      ? en ? `Identify with ${cloudProviderName} (0 MB)` : `Identificar com ${cloudProviderName} (0 MB)`
+                      : en ? 'Identify with Online AI (0 MB)' : 'Identificar com IA Online (0 MB)'}
                   </span>
                 </button>
 
@@ -657,7 +703,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 {cloudMatches.length > 0 && (
                   <div className="space-y-1 rounded-lg bg-teal-50/70 p-2 ring-1 ring-teal-200">
                     <div className="text-[9px] font-semibold uppercase tracking-wide text-teal-800">
-                      {en ? 'Cloud AI detected' : 'Detectado na nuvem'}
+                      {en ? 'Online AI detected' : 'Detectado pela IA online'}
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {cloudMatches.map((m, i) => (
@@ -682,24 +728,6 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                         </button>
                       ))}
                     </div>
-                  </div>
-                )}
-
-                {clipLoading && clipProgress && (
-                  <div className="space-y-1">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className="h-full bg-teal-600 transition-[width] duration-200"
-                        style={{ width: `${Math.max(5, clipProgress.pct)}%` }}
-                      />
-                    </div>
-                    <div className="truncate text-[9px] text-slate-500">{clipProgress.label}</div>
-                  </div>
-                )}
-
-                {clipError && (
-                  <div className="rounded bg-amber-50 px-2 py-1 text-[9.5px] leading-snug text-amber-900 ring-1 ring-amber-200">
-                    {clipError}
                   </div>
                 )}
               </div>
@@ -790,7 +818,9 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                     ) : (
                       <Sparkles className="h-3 w-3" aria-hidden="true" />
                     )}
-                    {en ? `AI (${cloudProviderName})` : `IA (${cloudProviderName})`}
+                    {visualConn
+                      ? en ? `Online AI (${cloudProviderName})` : `IA Online (${cloudProviderName})`
+                      : en ? 'Online AI' : 'IA Online'}
                   </button>
                   <button
                     type="button"
@@ -1002,7 +1032,9 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                     >
                       <Sparkles className="h-4 w-4" aria-hidden="true" />
                       <span className="text-xs font-bold">
-                        {en ? `AI (${cloudProviderName})` : `Usar IA (${cloudProviderName})`}
+                        {visualConn
+                          ? en ? `Online AI (${cloudProviderName})` : `Usar IA Online (${cloudProviderName})`
+                          : en ? 'Online AI (0 MB)' : 'Usar IA Online (0 MB)'}
                       </span>
                       <span className="text-[10px] text-teal-100">
                         {en ? 'High accuracy · 0 MB download' : 'Mais preciso · 0 MB download'}
