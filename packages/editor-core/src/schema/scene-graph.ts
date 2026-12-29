@@ -19,6 +19,8 @@ export const SourceIdSchema = z.enum([
   'phylopic',
   'chembl',
   'lab-equipment',
+  'labicons',
+  'wikimedia-sci',
   'healthicons',
   'colony-care',
   'sbol',
@@ -110,7 +112,12 @@ export const TextNodeSchema = BaseNodeSchema.extend({
   text: z.string(),
   fontFamily: z.string().min(1).default('SciFigSans, Liberation Sans, Arial, sans-serif'),
   fontSizePt: z.number().finite().positive().default(12),
-  fontWeight: z.enum(['normal', 'bold']).default('normal'),
+  fontWeight: z
+    .union([
+      z.enum(['normal', 'bold']),
+      z.enum(['100', '200', '300', '400', '500', '600', '700', '800', '900'])
+    ])
+    .default('normal'),
   fontStyle: z.enum(['normal', 'italic']).default('normal'),
   fill: z.string().default('#0f172a'),
   textAlign: z.enum(['left', 'center', 'right']).default('left'),

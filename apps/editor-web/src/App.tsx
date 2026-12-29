@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  Atom,
+  BarChart3,
   Circle,
   CloudOff,
   Download,
+  FileCheck2,
   FilePlus2,
   FolderKanban,
   FolderOpen,
+  FileText,
+  GitBranch,
+  Grid3X3,
   Hand,
   HardDrive,
+  HelpCircle,
   Layers,
   MessageSquarePlus,
   MousePointer2,
@@ -17,21 +24,68 @@ import {
   PanelRight,
   Redo2,
   Ruler,
+  ScanLine,
+  ScanText,
+  Search,
+  Sparkles,
   Square,
   Type,
   Undo2,
   Waves
 } from 'lucide-react';
-import { PATH_BRUSH_DEFAULTS, type PathBrushKind } from '@scifig/editor-core';
+import { PATH_BRUSH_DEFAULTS, SCIENTIFIC_TEMPLATES, type PathBrushKind, type ScientificChartType } from '@scifig/editor-core';
 import { HybridViewport } from './canvas/HybridViewport.js';
-import { ExportModal } from './components/ExportModal.js';
+import { CommandPaletteModal } from './components/CommandPaletteModal.js';
 import { ImageBgRemoverModal } from './components/ImageBgRemoverModal.js';
 import { InspectorPanel } from './components/InspectorPanel.js';
 import { LeftSidebar } from './components/LeftSidebar.js';
+import { MobileStudioShell, type MobileSheetMode } from './components/MobileStudioShell.js';
 import { NewFigureModal, SKIP_WELCOME_KEY } from './components/NewFigureModal.js';
 import { PanelResizeHandle } from './components/PanelResizeHandle.js';
-import { ProjectsModal } from './components/ProjectsModal.js';
 import { SciRenderLogo, SciRenderWordmark } from './components/SciRenderLogo.js';
+import { ShortcutsModal } from './components/ShortcutsModal.js';
+import { ToastHost } from './components/ToastHost.js';
+
+// Code-split heavy on-demand studio modals for faster initial /editor load
+const ChartBuilderModal = lazy(() =>
+  import('./components/ChartBuilderModal.js').then((m) => ({ default: m.ChartBuilderModal }))
+);
+const FlowWizardModal = lazy(() =>
+  import('./components/FlowWizardModal.js').then((m) => ({ default: m.FlowWizardModal }))
+);
+const ChemDrawQuickModal = lazy(() =>
+  import('./components/ChemDrawQuickModal.js').then((m) => ({ default: m.ChemDrawQuickModal }))
+);
+const VisualSearchModal = lazy(() =>
+  import('./components/VisualSearchModal.js').then((m) => ({ default: m.VisualSearchModal }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal.js').then((m) => ({ default: m.ExportModal }))
+);
+const ProjectsModal = lazy(() =>
+  import('./components/ProjectsModal.js').then((m) => ({ default: m.ProjectsModal }))
+);
+const CaptionPreflightModal = lazy(() =>
+  import('./components/CaptionPreflightModal.js').then((m) => ({ default: m.CaptionPreflightModal }))
+);
+const MicroplateModal = lazy(() =>
+  import('./components/MicroplateModal.js').then((m) => ({ default: m.MicroplateModal }))
+);
+const LayoutPolishModal = lazy(() =>
+  import('./components/LayoutPolishModal.js').then((m) => ({ default: m.LayoutPolishModal }))
+);
+const TextToDraftModal = lazy(() =>
+  import('./components/TextToDraftModal.js').then((m) => ({ default: m.TextToDraftModal }))
+);
+const PlotDigitizerModal = lazy(() =>
+  import('./components/PlotDigitizerModal.js').then((m) => ({ default: m.PlotDigitizerModal }))
+);
+const OcrSketchModal = lazy(() =>
+  import('./components/OcrSketchModal.js').then((m) => ({ default: m.OcrSketchModal }))
+);
+const FontPickerModal = lazy(() =>
+  import('./components/FontPickerModal.js').then((m) => ({ default: m.FontPickerModal }))
+);
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
@@ -40,8 +94,8 @@ import { processUploadedImageFile, processUploadedSvgFile } from './lib/upload-s
 import { useEditorStore } from './store/editor-store.js';
 
 const LAYOUT_STORAGE_KEY = 'scifig-panel-layout-v1';
-const DEFAULT_LIBRARY_WIDTH = 304;
-const DEFAULT_INSPECTOR_WIDTH = 296;
+const DEFAULT_LIBRARY_WIDTH = 340;
+const DEFAULT_INSPECTOR_WIDTH = 288;
 
 interface PanelLayoutState {
   libraryWidth: number;
@@ -69,7 +123,7 @@ function loadLayout(): PanelLayoutState {
     if (!raw) return DEFAULT_LAYOUT;
     const parsed = JSON.parse(raw) as Partial<PanelLayoutState>;
     return {
-      libraryWidth: typeof parsed.libraryWidth === 'number' ? clampWidth(parsed.libraryWidth, 220, 620) : DEFAULT_LIBRARY_WIDTH,
+      libraryWidth: typeof parsed.libraryWidth === 'number' ? clampWidth(parsed.libraryWidth, 308, 620) : DEFAULT_LIBRARY_WIDTH,
       inspectorWidth: typeof parsed.inspectorWidth === 'number' ? clampWidth(parsed.inspectorWidth, 220, 520) : DEFAULT_INSPECTOR_WIDTH,
       libraryCollapsed: Boolean(parsed.libraryCollapsed),
       inspectorCollapsed: Boolean(parsed.inspectorCollapsed),
@@ -82,10 +136,12 @@ function loadLayout(): PanelLayoutState {
 
 interface AppProps {
   onBackToLanding?: () => void;
+  initialTemplateId?: string | null;
 }
 
-export function App({ onBackToLanding }: AppProps) {
+export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const { locale, t } = useI18n();
+  const en = locale === 'en';
   const doc = useEditorStore((s) => s.doc);
   const savedProjectsCount = useEditorStore((s) => s.savedProjects.length);
   const history = useEditorStore((s) => s.history);
@@ -102,6 +158,8 @@ export function App({ onBackToLanding }: AppProps) {
   const fetchSources = useEditorStore((s) => s.fetchSources);
   const setTool = useEditorStore((s) => s.setTool);
   const setActiveBrushKind = useEditorStore((s) => s.setActiveBrushKind);
+  const selectNode = useEditorStore((s) => s.selectNode);
+  const selectAll = useEditorStore((s) => s.selectAll);
   const addShape = useEditorStore((s) => s.addShape);
   const addText = useEditorStore((s) => s.addText);
   const addDemoPathBrush = useEditorStore((s) => s.addDemoPathBrush);
@@ -109,8 +167,12 @@ export function App({ onBackToLanding }: AppProps) {
   const duplicateSelected = useEditorStore((s) => s.duplicateSelected);
   const copySelected = useEditorStore((s) => s.copySelected);
   const pasteClipboard = useEditorStore((s) => s.pasteClipboard);
+  const copyStyleSelected = useEditorStore((s) => s.copyStyleSelected);
+  const pasteStyleSelected = useEditorStore((s) => s.pasteStyleSelected);
   const nudgeSelection = useEditorStore((s) => s.nudgeSelection);
   const groupSelected = useEditorStore((s) => s.groupSelected);
+  const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
+  const moveNodeOrder = useEditorStore((s) => s.moveNodeOrder);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
@@ -124,14 +186,90 @@ export function App({ onBackToLanding }: AppProps) {
 
   const [exportOpen, setExportOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [visualSearchOpen, setVisualSearchOpen] = useState(false);
+  const [chartsOpen, setChartsOpen] = useState(false);
+  const [flowOpen, setFlowOpen] = useState(false);
+  const [chemOpen, setChemOpen] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [plateOpen, setPlateOpen] = useState(false);
+  const [polishOpen, setPolishOpen] = useState(false);
+  const [textDraftOpen, setTextDraftOpen] = useState(false);
+  const [digitizerOpen, setDigitizerOpen] = useState(false);
+  const [ocrOpen, setOcrOpen] = useState(false);
+  const [fontPickerOpen, setFontPickerOpen] = useState(false);
+  const [fontPickerNodeId, setFontPickerNodeId] = useState<string | null>(null);
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
+  const [aiMenuPos, setAiMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [chartImport, setChartImport] = useState<{ type: ScientificChartType; csv: string; title?: string } | null>(null);
   const [newFigureOpen, setNewFigureOpen] = useState(false);
   const [newFigureIsWelcome, setNewFigureIsWelcome] = useState(false);
   const [brushMenuOpen, setBrushMenuOpen] = useState(false);
   const [exportReport, setExportReport] = useState<string | null>(null);
   const [layout, setLayout] = useState<PanelLayoutState>(loadLayout);
+  const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1440));
+  const [viewportH, setViewportH] = useState(() => (typeof window !== 'undefined' ? window.innerHeight : 900));
+  const [mobileSheet, setMobileSheet] = useState<MobileSheetMode>('none');
   const [dragOver, setDragOver] = useState(false);
   const dragDepthRef = useRef(0);
+  const brushMenuRef = useRef<HTMLDivElement | null>(null);
+  const aiMenuRef = useRef<HTMLDivElement | null>(null);
   const scifigInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const appliedTemplateRef = useRef<string | null>(null);
+
+  const isMobile = viewportW < 768 || (viewportH < 520 && viewportW < 960);
+  const isLandscape = isMobile && viewportH < 520;
+  const isTablet = !isMobile && viewportW < 1200;
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewportW(window.innerWidth);
+      setViewportH(window.innerHeight);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // On tablet/laptop widths (<1200px), keep canvas generous by collapsing sidebars automatically
+  useEffect(() => {
+    if (isTablet && !layout.libraryCollapsed && !layout.inspectorCollapsed) {
+      setLayout((l) => ({
+        ...l,
+        libraryWidth: Math.max(308, Math.min(l.libraryWidth, 316)),
+        inspectorCollapsed: true
+      }));
+    }
+    if (!isMobile && viewportW < 920 && !layout.libraryCollapsed) {
+      setLayout((l) => ({ ...l, libraryCollapsed: true, inspectorCollapsed: true }));
+    }
+  }, [isTablet, isMobile, viewportW]);
+
+  // Close brush / AI dropdowns on outside click or Escape
+  useEffect(() => {
+    if (!brushMenuOpen && !aiMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (brushMenuRef.current && !brushMenuRef.current.contains(e.target as Node)) {
+        setBrushMenuOpen(false);
+      }
+      if (aiMenuRef.current && !aiMenuRef.current.contains(e.target as Node)) {
+        setAiMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBrushMenuOpen(false);
+        setAiMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [brushMenuOpen, aiMenuOpen]);
 
   const importIncomingFile = async (file: File) => {
     try {
@@ -184,18 +322,18 @@ export function App({ onBackToLanding }: AppProps) {
           return;
         }
       }
+      // Do not hijack Ctrl+V while typing in any input/textarea/select!
+      const isEditableTarget =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable);
+      if (isEditableTarget) return;
+
       // Also support Ctrl+V paste of internal copied nodes (including magnetic arrows!)
       if (useEditorStore.getState().clipboardNodes.length > 0 && !dt.types.includes('Files')) {
         e.preventDefault();
         pasteClipboard();
-        return;
-      }
-      // Also support pasting raw SVG markup when not typing in an input
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
-      ) {
         return;
       }
       const text = dt.getData('text/plain').trim();
@@ -221,6 +359,19 @@ export function App({ onBackToLanding }: AppProps) {
     void hydrateCustomFonts();
     void fetchSources();
     void hydrateWorkspace().then(() => {
+      if (initialTemplateId && appliedTemplateRef.current !== initialTemplateId) {
+        const match = SCIENTIFIC_TEMPLATES.find((tpl) => tpl.id === initialTemplateId);
+        if (match) {
+          appliedTemplateRef.current = initialTemplateId;
+          loadScifigDocument(match.build());
+          setStatus(
+            document.documentElement.lang === 'en'
+              ? `Template “${match.nameEn}” loaded.`
+              : `Template “${match.namePt}” carregado.`
+          );
+          return;
+        }
+      }
       try {
         const skip = localStorage.getItem(SKIP_WELCOME_KEY) === '1';
         if (!skip) {
@@ -231,7 +382,7 @@ export function App({ onBackToLanding }: AppProps) {
         // Ignore storage errors
       }
     });
-  }, [fetchSources, hydrateWorkspace]);
+  }, [fetchSources, hydrateWorkspace, initialTemplateId, loadScifigDocument]);
 
   // Flush any pending autosave when closing or reloading the tab
   useEffect(() => {
@@ -242,20 +393,97 @@ export function App({ onBackToLanding }: AppProps) {
     return () => window.removeEventListener('beforeunload', onUnload);
   }, [flushAutoSave]);
 
-  // Global keyboard shortcuts matching spec Section 6
+  // Allow Left Rail quick search & AI Visual Search buttons to open modals
+  useEffect(() => {
+    const onOpenPalette = () => setPaletteOpen(true);
+    const onOpenVisual = () => setVisualSearchOpen(true);
+    const onOpenCharts = () => setChartsOpen(true);
+    const onOpenFlow = () => setFlowOpen(true);
+    const onOpenChem = () => setChemOpen(true);
+    const onOpenPreflight = () => setPreflightOpen(true);
+    const onOpenPlate = () => setPlateOpen(true);
+    const onOpenPolish = () => setPolishOpen(true);
+    const onOpenTextDraft = () => setTextDraftOpen(true);
+    const onOpenDigitizer = () => setDigitizerOpen(true);
+    const onOpenOcr = () => setOcrOpen(true);
+    const onOpenFontPicker = (e: Event) => {
+      const ce = e as CustomEvent<{ nodeId?: string }>;
+      setFontPickerNodeId(ce.detail?.nodeId ?? null);
+      setFontPickerOpen(true);
+    };
+    const onOpenMobileInspector = () => setMobileSheet('inspector');
+    window.addEventListener('scirender:open-palette', onOpenPalette);
+    window.addEventListener('scirender:open-visual-search', onOpenVisual);
+    window.addEventListener('scirender:open-charts', onOpenCharts);
+    window.addEventListener('scirender:open-flow-wizard', onOpenFlow);
+    window.addEventListener('scirender:open-chem', onOpenChem);
+    window.addEventListener('scirender:open-preflight', onOpenPreflight);
+    window.addEventListener('scirender:open-microplate', onOpenPlate);
+    window.addEventListener('scirender:open-polish', onOpenPolish);
+    window.addEventListener('scirender:open-text-draft', onOpenTextDraft);
+    window.addEventListener('scirender:open-digitizer', onOpenDigitizer);
+    window.addEventListener('scirender:open-ocr', onOpenOcr);
+    window.addEventListener('scirender:open-font-picker', onOpenFontPicker);
+    window.addEventListener('scirender:open-mobile-inspector', onOpenMobileInspector);
+    return () => {
+      window.removeEventListener('scirender:open-palette', onOpenPalette);
+      window.removeEventListener('scirender:open-visual-search', onOpenVisual);
+      window.removeEventListener('scirender:open-charts', onOpenCharts);
+      window.removeEventListener('scirender:open-flow-wizard', onOpenFlow);
+      window.removeEventListener('scirender:open-chem', onOpenChem);
+      window.removeEventListener('scirender:open-preflight', onOpenPreflight);
+      window.removeEventListener('scirender:open-microplate', onOpenPlate);
+      window.removeEventListener('scirender:open-polish', onOpenPolish);
+      window.removeEventListener('scirender:open-text-draft', onOpenTextDraft);
+      window.removeEventListener('scirender:open-digitizer', onOpenDigitizer);
+      window.removeEventListener('scirender:open-ocr', onOpenOcr);
+      window.removeEventListener('scirender:open-font-picker', onOpenFontPicker);
+      window.removeEventListener('scirender:open-mobile-inspector', onOpenMobileInspector);
+    };
+  }, []);
+
+  // Global keyboard shortcuts matching studio conventions
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && key === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || digitizerOpen || ocrOpen || fontPickerOpen || bgEditor?.open) {
+        return;
+      }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
         return;
       }
-      const key = e.key.toLowerCase();
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && key === 'z' && !e.shiftKey) {
+      if (mod && key === 's') {
+        e.preventDefault();
+        void flushAutoSave().then(() =>
+          setStatus(en ? 'Saved locally in this browser.' : 'Salvo localmente neste navegador.')
+        );
+      } else if (mod && key === 'a') {
+        e.preventDefault();
+        selectAll();
+      } else if (mod && key === '0') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('scirender:fit'));
+      } else if (mod && key === '1') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('scirender:zoom-100'));
+      } else if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {
         e.preventDefault();
         redo();
+      } else if (mod && e.altKey && key === 'c') {
+        e.preventDefault();
+        copyStyleSelected();
+      } else if (mod && e.altKey && key === 'v') {
+        e.preventDefault();
+        pasteStyleSelected();
       } else if (mod && key === 'c') {
         if (useEditorStore.getState().selectedNodeIds.length > 0) {
           copySelected();
@@ -263,9 +491,25 @@ export function App({ onBackToLanding }: AppProps) {
       } else if (mod && key === 'd') {
         e.preventDefault();
         duplicateSelected();
+      } else if (mod && key === 'g' && e.shiftKey) {
+        e.preventDefault();
+        ungroupSelected();
       } else if (mod && key === 'g') {
         e.preventDefault();
         groupSelected();
+      } else if (e.key === 'Escape') {
+        if (mobileSheet !== 'none') setMobileSheet('none');
+        else if (tool !== 'select') setTool('select');
+        else selectNode(null);
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen(true);
+      } else if (e.key === '[' || e.key === ']') {
+        const selId = useEditorStore.getState().selectedNodeId;
+        if (selId) {
+          e.preventDefault();
+          moveNodeOrder(selId, e.key === ']' ? 'up' : 'down');
+        }
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         const step = e.shiftKey ? 10 : 2;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
@@ -274,11 +518,11 @@ export function App({ onBackToLanding }: AppProps) {
           e.preventDefault();
           nudgeSelection(dx, dy);
         }
-      } else if (key === 'v') {
+      } else if (key === 'v' && !mod) {
         setTool('select');
-      } else if (key === 'h') {
+      } else if (key === 'h' && !mod) {
         setTool('pan');
-      } else if (key === 't') {
+      } else if (key === 't' && !mod) {
         setTool('text');
       } else if (key === 'delete' || key === 'backspace') {
         e.preventDefault();
@@ -287,7 +531,44 @@ export function App({ onBackToLanding }: AppProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, copySelected, duplicateSelected, nudgeSelection, groupSelected, setTool, deleteSelected]);
+  }, [
+    exportOpen,
+    projectsOpen,
+    newFigureOpen,
+    shortcutsOpen,
+    paletteOpen,
+    visualSearchOpen,
+    chartsOpen,
+    flowOpen,
+    chemOpen,
+    preflightOpen,
+    plateOpen,
+    polishOpen,
+    textDraftOpen,
+    digitizerOpen,
+    ocrOpen,
+    fontPickerOpen,
+    bgEditor?.open,
+    mobileSheet,
+    tool,
+    en,
+    flushAutoSave,
+    setStatus,
+    selectAll,
+    selectNode,
+    undo,
+    redo,
+    copySelected,
+    copyStyleSelected,
+    pasteStyleSelected,
+    duplicateSelected,
+    nudgeSelection,
+    groupSelected,
+    ungroupSelected,
+    moveNodeOrder,
+    setTool,
+    deleteSelected
+  ]);
 
   const handleOpenScifig = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -303,7 +584,7 @@ export function App({ onBackToLanding }: AppProps) {
 
   return (
     <div
-      className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#eef2f5] text-slate-900"
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#eef2f5] text-slate-900"
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
@@ -339,41 +620,47 @@ export function App({ onBackToLanding }: AppProps) {
           </div>
         </div>
       )}
-      {/* Zone 1: Top Studio Bar */}
-      <header className="relative z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        {/* Left: Logo + Editable Title + Local Save Status */}
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Zone 1: Top Studio Bar (compact native header on smartphones; desktop untouched) */}
+      <header
+        className={`sf-safe-t sf-safe-x relative z-20 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2 sm:px-3 ${
+          isLandscape ? 'h-10' : isMobile ? 'h-12' : 'h-13'
+        }`}
+      >
+        {/* Left: Logo + Editable Title */}
+        <div className="flex min-w-0 shrink items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onBackToLanding}
-            title={locale === 'en' ? 'Back to home' : 'Voltar para a página inicial'}
-            className="sf-focus flex items-center gap-1.5 rounded-md p-0.5 hover:bg-slate-50"
+            title={en ? 'Back to home' : 'Voltar para a página inicial'}
+            className="sf-focus flex shrink-0 items-center gap-1.5 rounded-md p-0.5 hover:bg-slate-50"
           >
-            <SciRenderLogo size={28} />
-            <SciRenderWordmark size="sm" />
+            <SciRenderLogo size={26} />
+            <span className="hidden lg:inline-flex">
+              <SciRenderWordmark size="sm" />
+            </span>
           </button>
 
-          <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
+          <div className="hidden h-5 w-px bg-slate-200 lg:block" aria-hidden="true" />
 
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="hidden min-w-0 items-center lg:flex">
             <label htmlFor="doc-title-input" className="sr-only">
-              {locale === 'en' ? 'Figure title' : 'Título da figura'}
+              {en ? 'Figure title' : 'Título da figura'}
             </label>
             <input
               id="doc-title-input"
               type="text"
               value={doc.document.title}
               onChange={(e) => updateDocumentMeta({ title: e.target.value })}
-              className="sf-focus w-24 truncate rounded-md border border-transparent px-1.5 py-0.5 text-xs font-semibold text-slate-900 hover:border-slate-200 focus:border-teal-500 focus:bg-white lg:w-32 xl:w-44"
+              className="sf-focus w-24 truncate rounded-md border border-transparent px-1.5 py-0.5 text-xs font-semibold text-slate-900 hover:border-slate-200 focus:border-teal-500 focus:bg-white xl:w-40"
             />
           </div>
         </div>
 
-        {/* Center: Primary Scientific Drawing Tools */}
+        {/* Center: Primary Scientific Drawing Tools (desktop & tablet; phones use native bottom + hub) */}
         <div
           role="toolbar"
-          aria-label={locale === 'en' ? 'Creation tools' : 'Ferramentas de criação'}
-          className="flex items-center gap-1"
+          aria-label={en ? 'Creation tools' : 'Ferramentas de criação'}
+          className={`${isMobile ? 'hidden' : 'sf-scroll hidden min-w-0 shrink items-center gap-1 overflow-x-auto md:flex'}`}
         >
           <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             <button
@@ -444,7 +731,7 @@ export function App({ onBackToLanding }: AppProps) {
             >
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
-            <div className="relative">
+            <div ref={brushMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setBrushMenuOpen((v) => !v)}
@@ -519,6 +806,121 @@ export function App({ onBackToLanding }: AppProps) {
             </button>
             <button
               type="button"
+              onClick={() => setChartsOpen(true)}
+              aria-label={locale === 'en' ? 'Insert scientific chart (CSV / R²)' : 'Inserir gráfico científico (CSV / R²)'}
+              title={locale === 'en' ? 'Scientific chart generator (Bar, R², HPLC curve, Boxplot)' : 'Gerador de gráficos científicos (Barras, R², Curva HPLC, Boxplot)'}
+              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFlowOpen(true)}
+              aria-label={locale === 'en' ? 'Generate protocol flowchart' : 'Gerar fluxograma de protocolo'}
+              title={locale === 'en' ? 'Text-to-Protocol Flowchart Wizard' : 'Assistente de Fluxograma de Protocolo (Texto → Setas magnéticas)'}
+              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
+            >
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setChemOpen(true)}
+              aria-label={locale === 'en' ? '2D Chemical structures (ChEMBL)' : 'Moléculas 2D (ChEMBL gratuito)'}
+              title={locale === 'en' ? 'ChemRender-lite: live 2D molecules (EMBL-EBI ChEMBL)' : 'ChemRender-lite: buscar moléculas 2D (EMBL-EBI ChEMBL)'}
+              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
+            >
+              <Atom className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlateOpen(true)}
+              aria-label={locale === 'en' ? 'Microplate & assay designer (6–96 wells)' : 'Designer de microplacas (6–96 poços)'}
+              title={locale === 'en' ? 'Microplate Designer (6, 12, 24, 48, 96 wells · ELISA / IC50)' : 'Designer de Microplacas (6–96 poços · ELISA / Diluição 1:2)'}
+              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
+            >
+              <Grid3X3 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            <div ref={aiMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setAiMenuPos({
+                    top: rect.bottom + 6,
+                    left: Math.max(8, Math.min(window.innerWidth - 268, rect.left))
+                  });
+                  setAiMenuOpen((v) => !v);
+                }}
+                aria-expanded={aiMenuOpen}
+                aria-label={en ? 'Smart & Local AI Tools' : 'Ferramentas inteligentes e IA local'}
+                title={en ? 'Smart & Local AI Tools (0 MB instant + optional on-demand)' : 'Recursos inteligentes e IA local gratuita'}
+                className={`sf-focus flex h-7 items-center gap-1 rounded-md px-1.5 text-[10px] font-semibold transition-colors ${
+                  aiMenuOpen
+                    ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-300'
+                    : 'text-teal-700 hover:bg-white hover:text-teal-900'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">{en ? 'AI' : 'IA'}</span>
+              </button>
+              {aiMenuOpen && aiMenuPos && (
+                <div
+                  style={{ top: aiMenuPos.top, left: aiMenuPos.left }}
+                  className="fixed z-50 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_38px_rgba(15,23,42,0.18)]"
+                >
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    {en ? 'Instant Local Tools (0 MB)' : 'Instantâneas (0 MB extra)'}
+                  </div>
+                  {(
+                    [
+                      { label: en ? 'Polish layout' : 'Polir layout', sub: en ? 'Fix overlaps & alignment' : 'Corrigir sobreposição e alinhar', Icon: Sparkles, run: () => setPolishOpen(true) },
+                      { label: en ? 'Text → Figure draft' : 'Texto → Rascunho de figura', sub: en ? 'Methods / Abstract (no LLM)' : 'Methods / Abstract (sem LLM)', Icon: FileText, run: () => setTextDraftOpen(true) },
+                      { label: en ? 'Plot Digitizer' : 'Digitalizar gráfico', sub: en ? 'PNG/JPG curve → CSV/SVG' : 'Imagem PNG/JPG → CSV/SVG', Icon: ScanLine, run: () => setDigitizerOpen(true) }
+                    ] as const
+                  ).map(({ label, sub, Icon, run }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        setAiMenuOpen(false);
+                        run();
+                      }}
+                      className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-teal-50"
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-semibold text-slate-900">{label}</div>
+                        <div className="truncate text-[9px] text-slate-500">{sub}</div>
+                      </div>
+                    </button>
+                  ))}
+                  <div className="mt-1 border-t border-slate-100 px-2 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    {en ? 'Optional On-Demand' : 'Opcional sob demanda'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiMenuOpen(false);
+                      setOcrOpen(true);
+                    }}
+                    className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-amber-50"
+                  >
+                    <ScanText className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-semibold text-slate-900">
+                        {en ? 'Local OCR (Tesseract.js)' : 'OCR Científico (Tesseract.js)'}
+                      </div>
+                      <div className="truncate text-[9px] text-slate-500">
+                        {en ? 'Diagram photo → text (~10–14 MB)' : 'Foto/rascunho → texto (~10–14 MB)'}
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
               onClick={() => setTool(tool === 'comment' ? 'select' : 'comment')}
               aria-label={locale === 'en' ? 'Drop review note pin' : 'Fixar nota de revisão'}
               aria-pressed={tool === 'comment'}
@@ -559,8 +961,32 @@ export function App({ onBackToLanding }: AppProps) {
           </div>
         </div>
 
-        {/* Right: File Actions + Panel Controls + Export */}
-        <div className="flex items-center gap-1.5">
+        {/* Right: File Actions + Panel Controls + Help + Export (clean minimal row on smartphones) */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {isMobile && (
+            <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={undo}
+                disabled={history.undoCount === 0}
+                aria-label={en ? 'Undo' : 'Desfazer'}
+                className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 disabled:opacity-35"
+              >
+                <Undo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={redo}
+                disabled={history.redoCount === 0}
+                aria-label={en ? 'Redo' : 'Refazer'}
+                className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-700 disabled:opacity-35"
+              >
+                <Redo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {!isMobile && (
           <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             <button
               type="button"
@@ -569,7 +995,9 @@ export function App({ onBackToLanding }: AppProps) {
               aria-pressed={!layout.libraryCollapsed}
               title={t('topbar.toggleLibrary')}
               className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
-                !layout.libraryCollapsed ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200' : 'text-slate-500 hover:bg-slate-200/60'
+                !layout.libraryCollapsed
+                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200'
+                  : 'text-slate-500 hover:bg-slate-200/60'
               }`}
             >
               <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -577,10 +1005,10 @@ export function App({ onBackToLanding }: AppProps) {
             <button
               type="button"
               onClick={() => setLayout((l) => ({ ...l, swapped: !l.swapped }))}
-              aria-label={locale === 'en' ? 'Swap sidebars position' : 'Inverter posição dos painéis laterais'}
+              aria-label={en ? 'Swap sidebars position' : 'Inverter posição dos painéis laterais'}
               aria-pressed={layout.swapped}
-              title={locale === 'en' ? 'Swap Library ↔ Inspector' : 'Mover / inverter lados dos painéis (Biblioteca ↔ Inspetor)'}
-              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
+              title={en ? 'Swap Library ↔ Inspector' : 'Mover / inverter lados dos painéis (Biblioteca ↔ Inspetor)'}
+              className={`sf-focus hidden h-7 w-7 items-center justify-center rounded-md lg:flex ${
                 layout.swapped ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200' : 'text-slate-500 hover:bg-slate-200/60'
               }`}
             >
@@ -593,12 +1021,15 @@ export function App({ onBackToLanding }: AppProps) {
               aria-pressed={!layout.inspectorCollapsed}
               title={t('topbar.toggleInspector')}
               className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
-                !layout.inspectorCollapsed ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200' : 'text-slate-500 hover:bg-slate-200/60'
+                !layout.inspectorCollapsed
+                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200'
+                  : 'text-slate-500 hover:bg-slate-200/60'
               }`}
             >
               <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
+          )}
 
           <button
             type="button"
@@ -608,7 +1039,7 @@ export function App({ onBackToLanding }: AppProps) {
             }}
             aria-label={t('topbar.newFigure')}
             title={t('topbar.newFigure')}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 sm:flex"
           >
             <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -618,7 +1049,7 @@ export function App({ onBackToLanding }: AppProps) {
             onClick={() => scifigInputRef.current?.click()}
             aria-label={t('topbar.openProject')}
             title={t('topbar.openProject')}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 xl:flex"
           >
             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -629,15 +1060,26 @@ export function App({ onBackToLanding }: AppProps) {
             onChange={(e) => void handleOpenScifig(e)}
             className="hidden"
           />
+          <input
+            ref={uploadInputRef}
+            type="file"
+            accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void importIncomingFile(file);
+            }}
+            className="hidden"
+          />
 
           <button
             type="button"
             onClick={() => setProjectsOpen(true)}
-            title={locale === 'en' ? 'My saved projects (local)' : 'Meus projetos salvos (local)'}
-            className="sf-focus flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+            title={en ? 'My saved projects (local)' : 'Meus projetos salvos (local)'}
+            className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 sm:px-2.5 md:flex'}`}
           >
             <FolderKanban className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-            <span className="hidden sm:inline">{locale === 'en' ? 'Projects' : 'Projetos'}</span>
+            <span className="hidden xl:inline">{en ? 'Projects' : 'Projetos'}</span>
             {savedProjectsCount > 0 && (
               <span className="rounded-full bg-teal-100 px-1.5 text-[9px] font-semibold text-teal-800 tabular-nums">
                 {savedProjectsCount}
@@ -645,24 +1087,97 @@ export function App({ onBackToLanding }: AppProps) {
             )}
           </button>
 
-          <ThemeToggle />
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label={en ? 'Quick search and commands (Ctrl+K)' : 'Busca rápida e comandos (Ctrl+K)'}
+            title={en ? 'Search icons, templates & actions (Ctrl+K)' : 'Buscar ícones, templates e ações (Ctrl+K)'}
+            className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 md:flex'}`}
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
 
-          <LanguageToggle />
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label={en ? 'Keyboard shortcuts and help (?)' : 'Atalhos de teclado e ajuda (?)'}
+            title={en ? 'Shortcuts & guide (?)' : 'Atalhos e guia (?)'}
+            className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 lg:flex'}`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <div className={`${isMobile ? 'hidden' : 'hidden items-center gap-1 md:flex'}`}>
+            <ThemeToggle />
+            <LanguageToggle />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPreflightOpen(true)}
+            aria-label={en ? 'Journal preflight & auto-caption' : 'Preflight editorial e legenda automática'}
+            title={en ? 'Preflight & Auto-Caption (Nature/Cell/LaTeX)' : 'Preflight Editorial & Legenda (Nature/Cell/LaTeX)'}
+            className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 lg:flex'}`}
+          >
+            <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          {isMobile && (
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label={en ? 'Quick search' : 'Busca rápida'}
+              className="sf-focus flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700"
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setExportOpen(true)}
-            className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-3 py-1.5 text-xs font-medium text-white shadow-[0_1px_2px_rgba(11,110,102,0.28)] transition-colors hover:bg-[#085952]"
+            className={`sf-focus flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0b6e66] text-xs font-medium text-white shadow-[0_1px_2px_rgba(11,110,102,0.28)] transition-colors hover:bg-[#085952] sm:h-8 sm:gap-1.5 sm:px-3 ${
+              isMobile ? 'h-9 px-3' : 'h-8 px-2.5'
+            }`}
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t('topbar.export')}</span>
+            <span className={isMobile ? 'inline' : 'hidden sm:inline'}>{t('topbar.export')}</span>
           </button>
         </div>
       </header>
 
-      {/* Main 3-column Customizable Workspace */}
-      <main className="flex min-h-0 flex-1 overflow-hidden">
-        {(() => {
+      {/* Main Workspace (3-column on desktop/laptop; full-screen touch canvas on smartphones) */}
+      <main
+        className={`relative flex min-h-0 flex-1 overflow-hidden ${
+          isMobile ? 'flex-col' : 'flex-row'
+        }`}
+      >
+        {isMobile ? (
+          <>
+            <HybridViewport compactMobile />
+            <MobileStudioShell
+              sheet={mobileSheet}
+              setSheet={setMobileSheet}
+              isLandscape={isLandscape}
+              onOpenNewFigure={() => {
+                setNewFigureIsWelcome(false);
+                setNewFigureOpen(true);
+              }}
+              onOpenProjects={() => setProjectsOpen(true)}
+              onOpenFilePicker={() => scifigInputRef.current?.click()}
+              onOpenPalette={() => setPaletteOpen(true)}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
+              onOpenCharts={() => setChartsOpen(true)}
+              onOpenFlow={() => setFlowOpen(true)}
+              onOpenChem={() => setChemOpen(true)}
+              onOpenMicroplate={() => setPlateOpen(true)}
+              onOpenVisualSearch={() => setVisualSearchOpen(true)}
+              onOpenPreflight={() => setPreflightOpen(true)}
+              onUploadFile={() => uploadInputRef.current?.click()}
+              onBackToLanding={onBackToLanding}
+            />
+          </>
+        ) : (() => {
           const libSide: 'left' | 'right' = layout.swapped ? 'right' : 'left';
           const inspSide: 'left' | 'right' = layout.swapped ? 'left' : 'right';
 
@@ -683,7 +1198,7 @@ export function App({ onBackToLanding }: AppProps) {
                 onResizeDelta={(dx) =>
                   setLayout((l) => ({
                     ...l,
-                    libraryWidth: clampWidth(l.libraryWidth + dx, 220, 620)
+                    libraryWidth: clampWidth(l.libraryWidth + dx, 308, 620)
                   }))
                 }
                 onToggleCollapse={() =>
@@ -742,10 +1257,10 @@ export function App({ onBackToLanding }: AppProps) {
         })()}
       </main>
 
-      {/* Footer Status */}
+      {/* Footer Status (desktop & tablet only; phones show feedback via ToastHost below header) */}
       <footer
         aria-live="polite"
-        className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-3.5 text-[11px] text-slate-600"
+        className={`${isMobile ? 'hidden' : 'hidden h-7 shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-white px-3.5 text-[11px] text-slate-600 md:flex'}`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <Layers className="h-3 w-3 shrink-0 text-teal-700" aria-hidden="true" />
@@ -787,18 +1302,127 @@ export function App({ onBackToLanding }: AppProps) {
         </div>
       </footer>
 
-      <ProjectsModal open={projectsOpen} onClose={() => setProjectsOpen(false)} />
+      <CommandPaletteModal
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onOpenExport={() => setExportOpen(true)}
+        onOpenProjects={() => setProjectsOpen(true)}
+        onOpenNewFigure={() => {
+          setNewFigureIsWelcome(false);
+          setNewFigureOpen(true);
+        }}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <Suspense fallback={null}>
+        {visualSearchOpen && (
+          <VisualSearchModal
+            open={visualSearchOpen}
+            onClose={() => setVisualSearchOpen(false)}
+          />
+        )}
+
+        {chartsOpen && (
+          <ChartBuilderModal
+            open={chartsOpen}
+            initialImport={chartImport}
+            onClose={() => {
+              setChartsOpen(false);
+              setChartImport(null);
+            }}
+          />
+        )}
+
+        {flowOpen && (
+          <FlowWizardModal
+            open={flowOpen}
+            onClose={() => setFlowOpen(false)}
+          />
+        )}
+
+        {chemOpen && (
+          <ChemDrawQuickModal
+            open={chemOpen}
+            onClose={() => setChemOpen(false)}
+          />
+        )}
+
+        {preflightOpen && (
+          <CaptionPreflightModal
+            open={preflightOpen}
+            onClose={() => setPreflightOpen(false)}
+          />
+        )}
+
+        {plateOpen && (
+          <MicroplateModal
+            open={plateOpen}
+            onClose={() => setPlateOpen(false)}
+          />
+        )}
+
+        {polishOpen && (
+          <LayoutPolishModal
+            open={polishOpen}
+            onClose={() => setPolishOpen(false)}
+          />
+        )}
+
+        {textDraftOpen && (
+          <TextToDraftModal
+            open={textDraftOpen}
+            onClose={() => setTextDraftOpen(false)}
+          />
+        )}
+
+        {digitizerOpen && (
+          <PlotDigitizerModal
+            open={digitizerOpen}
+            onClose={() => setDigitizerOpen(false)}
+            onSendToChartBuilder={(payload) => {
+              setChartImport(payload);
+              setChartsOpen(true);
+            }}
+          />
+        )}
+
+        {ocrOpen && (
+          <OcrSketchModal
+            open={ocrOpen}
+            onClose={() => setOcrOpen(false)}
+          />
+        )}
+
+        {fontPickerOpen && (
+          <FontPickerModal
+            open={fontPickerOpen}
+            targetNodeId={fontPickerNodeId}
+            onClose={() => {
+              setFontPickerOpen(false);
+              setFontPickerNodeId(null);
+            }}
+          />
+        )}
+
+        {projectsOpen && (
+          <ProjectsModal open={projectsOpen} onClose={() => setProjectsOpen(false)} />
+        )}
+
+        {exportOpen && (
+          <ExportModal
+            open={exportOpen}
+            onClose={() => setExportOpen(false)}
+            onExportSummary={(s) => setExportReport(s)}
+          />
+        )}
+      </Suspense>
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <NewFigureModal
         open={newFigureOpen}
         isWelcome={newFigureIsWelcome}
         onClose={() => setNewFigureOpen(false)}
-      />
-
-      <ExportModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        onExportSummary={(s) => setExportReport(s)}
       />
 
       <ImageBgRemoverModal
@@ -810,6 +1434,8 @@ export function App({ onBackToLanding }: AppProps) {
         onKeepOriginal={keepOriginalFromBgEditor}
         onApply={applyBgEditorResult}
       />
+
+      <ToastHost />
     </div>
   );
 }

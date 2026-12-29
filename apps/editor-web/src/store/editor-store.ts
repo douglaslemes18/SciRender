@@ -1,14 +1,20 @@
 import { create } from 'zustand';
 import {
   alignNodes,
+  appendFlowNodesToDraft,
   applyJournalPreset,
   applyPanelTemplate,
+  buildProtocolFlowchartNodes,
   CommandManager,
   computePathBrushBounds,
   createEmptyDocument,
   detachDeletedNodeAnchors,
+  distributeNodes,
   duplicatePanelStage,
+  extractColorsFromSvg,
+  fromCssPx,
   groupNodes,
+  harmonizeSceneGraphPalette,
   parseScientificRuns,
   PATH_BRUSH_DEFAULTS,
   pruneUnusedAssets,
@@ -24,6 +30,9 @@ import {
   type ConnectorAnchor,
   type ConnectorNode,
   type CvdMode,
+  type FlowLayoutMode,
+  type FlowStep,
+  type FlowThemeId,
   type HistoryInfo,
   type IconNode,
   type PanelTemplateId,
@@ -34,6 +43,7 @@ import {
   type ScaleBarNode,
   type SceneGraph,
   type SceneNode,
+  type ScientificDraftPlan,
   type ShapeKind,
   type ShapeNode,
   type SnapGuide,
@@ -95,6 +105,28 @@ export interface PerfMetrics {
 export type ScenePresetMode = 'workspace' | 'collision' | 'benchmark';
 export type EditorTool = 'select' | 'pan' | 'text' | 'shape' | 'connector' | 'pathBrush' | 'comment';
 
+export interface CopiedStyle {
+  sourceType: SceneNode['type'];
+  opacity: number;
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  strokeStyle?: 'solid' | 'dashed';
+  cornerRadius?: number;
+  fontFamily?: string;
+  fontSizePt?: number;
+  fontWeight?: TextNode['fontWeight'];
+  fontStyle?: 'normal' | 'italic';
+  textAlign?: 'left' | 'center' | 'right';
+  lineHeight?: number;
+  curveStyle?: ConnectorNode['curveStyle'];
+  startMarker?: ConnectorNode['startMarker'];
+  endMarker?: ConnectorNode['endMarker'];
+  color?: string;
+  thickness?: number;
+  colorOverrides?: Record<string, string>;
+}
+
 function findCascadeOffset(doc: SceneGraph, baseX: number, baseY: number): { x: number; y: number } {
   let x = Math.round(baseX);
   let y = Math.round(baseY);
@@ -113,7 +145,7 @@ function findCascadeOffset(doc: SceneGraph, baseX: number, baseY: number): { x: 
 function estimateTextBoxHeight(node: TextNode): number {
   const fontSizePx = ptToCssPx(node.fontSizePt);
   const lineH = fontSizePx * node.lineHeight;
-  const avgCharW = fontSizePx * (node.fontWeight === 'bold' ? 0.58 : 0.54);
+  const avgCharW = fontSizePx * (node.fontWeight === 'bold' || Number(node.fontWeight) >= 600 ? 0.58 : 0.54);
   const charsPerLine = Math.max(4, Math.floor((node.width - 4) / Math.max(3, avgCharW)));
   const rawLines = node.text.split(/\r?\n/);
   let totalLines = 0;
@@ -145,6 +177,28 @@ function estimateTextBoxHeight(node: TextNode): number {
   return Math.max(Math.ceil(lineH + 6), Math.ceil(totalLines * lineH + 8));
 }
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+const RECENT_ICONS_KEY = 'scirender-recent-icons-v1';
+const FAV_ICONS_KEY = 'scirender-fav-icons-v1';
+
+function loadCatalogList(key: string): CatalogItem[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CatalogItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistCatalogList(key: string, items: CatalogItem[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function isEnglishLocale(): boolean {
   try {
@@ -205,6 +259,7 @@ interface EditorStore {
   selectedNodeIds: string[];
   activeEndpoint: { connId: string; end: 'source' | 'target' } | null;
   clipboardNodes: SceneNode[];
+  copiedStyle: CopiedStyle | null;
   camera: CameraState;
   mode: ScenePresetMode;
   enableCache: boolean;
@@ -217,6 +272,8 @@ interface EditorStore {
   cvdMode: CvdMode;
   catalogItems: CatalogItem[];
   catalogTotal: number;
+  recentIcons: CatalogItem[];
+  favIcons: CatalogItem[];
   sources: SourceStatus[];
   loadingCatalog: boolean;
   loadingMoreCatalog: boolean;
@@ -232,10 +289,15 @@ interface EditorStore {
   setActiveBrushKind: (kind: PathBrushKind) => void;
   setCvdMode: (mode: CvdMode) => void;
   selectNode: (id: string | null, additive?: boolean) => void;
+  setSelection: (ids: string[]) => void;
+  selectAll: () => void;
+  toggleFavIcon: (item: CatalogItem) => void;
   setActiveEndpoint: (ep: { connId: string; end: 'source' | 'target' } | null) => void;
   nudgeSelection: (dx: number, dy: number) => void;
   copySelected: () => void;
   pasteClipboard: () => void;
+  copyStyleSelected: () => void;
+  pasteStyleSelected: () => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
   setEnableCache: (enabled: boolean) => void;
   setEnableCulling: (enabled: boolean) => void;
@@ -275,7 +337,10 @@ interface EditorStore {
   loadingMoreCatalog: boolean;
   fetchNormalizedSvg: (asset: CatalogItem) => Promise<string>;
   addIconToCanvas: (asset: CatalogItem, dropX?: number, dropY?: number) => Promise<void>;
-  addUserUpload: (upload: ProcessedUserUpload, opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean }) => void;
+  addUserUpload: (
+    upload: ProcessedUserUpload,
+    opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean; initialWidth?: number }
+  ) => void;
   insertSavedUserUpload: (record: SavedUserUploadRecord) => void;
   deleteSavedUserUpload: (assetId: string) => Promise<void>;
   saveCurrentAsProject: (customTitle?: string) => Promise<void>;
@@ -299,6 +364,7 @@ interface EditorStore {
   applyJournalPresetAction: (presetId: string) => void;
   applyPanelTemplateAction: (templateId: PanelTemplateId) => void;
   duplicatePanelAction: (panelId: string) => void;
+  updatePanel: (panelId: string, patch: { label?: string; backgroundColor?: string }) => void;
   deletePanelAction: (panelId: string) => void;
 
   addShape: (kind: ShapeKind, x?: number, y?: number) => void;
@@ -306,6 +372,9 @@ interface EditorStore {
   addConnector: (curveStyle?: ConnectorNode['curveStyle'], endMarker?: ConnectorNode['endMarker']) => void;
   createConnectorBetween: (source: ConnectorAnchor, target: ConnectorAnchor, curveStyle?: ConnectorNode['curveStyle']) => void;
   attachConnectorEndpoint: (connId: string, end: 'source' | 'target', anchor: ConnectorAnchor, commit?: boolean) => void;
+  flipConnectorDirection: (connId: string) => void;
+  resetConnectorCurve: (connId: string) => void;
+  setConnectorControlPoint: (connId: string, midpointWorld: Point2D, commit?: boolean) => void;
   addPathBrush: (kind: PathBrushKind, points: Point2D[], closed?: boolean) => void;
   addDemoPathBrush: (kind: PathBrushKind) => void;
   addScaleBar: () => void;
@@ -315,16 +384,39 @@ interface EditorStore {
   toggleNodeVisibility: (nodeId: string) => void;
   toggleNodeLock: (nodeId: string) => void;
   moveNodeOrder: (nodeId: string, direction: 'up' | 'down' | 'front' | 'back') => void;
+  reorderLayer: (draggedId: string, targetId: string, placeAbove: boolean) => void;
+  insertProtocolFlowchart: (opts: {
+    steps: FlowStep[];
+    layout: FlowLayoutMode;
+    theme: FlowThemeId;
+    numbered: boolean;
+    showSubtitles: boolean;
+  }) => void;
   duplicateSelected: () => void;
   alignSelected: (mode: AlignMode) => void;
+  distributeSelected: (axis: 'horizontal' | 'vertical') => void;
   groupSelected: () => void;
   ungroupSelected: () => void;
+  harmonizeFigurePalette: (paletteId: string) => void;
+  applyFontToAllTexts: (family: string, weight?: TextNode['fontWeight'], style?: TextNode['fontStyle']) => void;
+  applyFontPairing: (titleFamily: string, bodyFamily: string) => void;
+  applySceneSnapshot: (nextDoc: SceneGraph, label: string, statusMsg?: string) => void;
+  insertDraftFromText: (
+    plan: ScientificDraftPlan,
+    iconMap: ReadonlyMap<string, CatalogItem | null>,
+    opts?: { layout?: 'horizontal' | 'snake' | 'vertical'; placement?: 'below' | 'side' | 'replace' }
+  ) => Promise<void>;
 
   loadCollisionScene: () => Promise<void>;
   loadBenchmarkScene: (count?: number) => Promise<void>;
 
   beginDrag: (nodeId: string) => void;
   dragTo: (nodeId: string, x: number, y: number) => void;
+  dragSelectionBy: (
+    starts: Readonly<Record<string, { x: number; y: number; points?: Point2D[]; sx?: number; sy?: number; tx?: number; ty?: number; cps?: Point2D[] }>>,
+    dx: number,
+    dy: number
+  ) => void;
   resizeTo: (nodeId: string, x: number, y: number, width: number, height: number) => void;
   endDrag: () => void;
   setIconColorOverride: (nodeId: string, originalHex: string, replacementHex: string) => void;
@@ -366,6 +458,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     selectedNodeIds: [],
     activeEndpoint: null,
     clipboardNodes: [],
+    copiedStyle: null,
     camera: { x: 64, y: 44, zoom: 1 },
     mode: 'workspace',
     enableCache: true,
@@ -378,6 +471,8 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     cvdMode: 'none',
     catalogItems: [],
     catalogTotal: 0,
+    recentIcons: loadCatalogList(RECENT_ICONS_KEY),
+    favIcons: loadCatalogList(FAV_ICONS_KEY),
     sources: [],
     loadingCatalog: false,
     loadingMoreCatalog: false,
@@ -431,6 +526,32 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       const prev = get().selectedNodeIds;
       const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
       set({ selectedNodeIds: next, selectedNodeId: next[next.length - 1] ?? null, activeEndpoint: null });
+    },
+
+    setSelection: (ids) => {
+      const doc = get().doc;
+      const valid = ids.filter((id) => {
+        const n = doc.nodes[id];
+        return n && n.visible && !n.locked;
+      });
+      set({ selectedNodeIds: valid, selectedNodeId: valid[valid.length - 1] ?? null, activeEndpoint: null });
+    },
+
+    selectAll: () => {
+      const doc = get().doc;
+      const ids = doc.nodeOrder.filter((id) => {
+        const n = doc.nodes[id];
+        return n && n.visible && !n.locked;
+      });
+      set({ selectedNodeIds: ids, selectedNodeId: ids[ids.length - 1] ?? null, activeEndpoint: null });
+    },
+
+    toggleFavIcon: (item) => {
+      const current = get().favIcons;
+      const exists = current.some((x) => x.id === item.id);
+      const next = exists ? current.filter((x) => x.id !== item.id) : [item, ...current].slice(0, 60);
+      persistCatalogList(FAV_ICONS_KEY, next);
+      set({ favIcons: next });
     },
 
     setActiveEndpoint: (activeEndpoint) => set({ activeEndpoint }),
@@ -537,6 +658,512 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         selectedNodeIds: newIds,
         activeEndpoint: null
       });
+    },
+
+    copyStyleSelected: () => {
+      const { doc, selectedNodeId, selectedNodeIds } = get();
+      const targetId = selectedNodeId ?? selectedNodeIds[0];
+      if (!targetId) return;
+      const n = doc.nodes[targetId];
+      if (!n) return;
+      const style: CopiedStyle = { sourceType: n.type, opacity: n.opacity };
+      if (n.type === 'shape') {
+        style.fill = n.fill;
+        style.stroke = n.stroke;
+        style.strokeWidth = n.strokeWidth;
+        style.strokeStyle = n.strokeStyle;
+        style.cornerRadius = n.cornerRadius;
+      } else if (n.type === 'text') {
+        style.fill = n.fill;
+        style.fontFamily = n.fontFamily;
+        style.fontSizePt = n.fontSizePt;
+        style.fontWeight = n.fontWeight;
+        style.fontStyle = n.fontStyle;
+        style.textAlign = n.textAlign;
+        style.lineHeight = n.lineHeight;
+      } else if (n.type === 'connector') {
+        style.stroke = n.stroke;
+        style.strokeWidth = n.strokeWidth;
+        style.strokeStyle = n.strokeStyle;
+        style.curveStyle = n.curveStyle;
+        style.startMarker = n.startMarker;
+        style.endMarker = n.endMarker;
+      } else if (n.type === 'pathBrush') {
+        style.fill = n.fill;
+        style.stroke = n.stroke;
+      } else if (n.type === 'scaleBar') {
+        style.color = n.color;
+        style.thickness = n.thickness;
+      } else if (n.type === 'icon') {
+        style.colorOverrides = { ...n.colorOverrides };
+      }
+      set({
+        copiedStyle: style,
+        statusMessage: isEnglishLocale()
+          ? 'Style copied. Select target element(s) and click Paste Style (Ctrl+Alt+V).'
+          : 'Estilo copiado. Selecione outro(s) elemento(s) e clique em Colar estilo (Ctrl+Alt+V).'
+      });
+    },
+
+    pasteStyleSelected: () => {
+      const { copiedStyle, selectedNodeIds } = get();
+      if (!copiedStyle || selectedNodeIds.length === 0) return;
+      let applied = 0;
+      const next = get().commandManager.execute('Colar estilo', (draft) => {
+        for (const id of selectedNodeIds) {
+          const n = draft.nodes[id];
+          if (!n || n.locked) continue;
+          n.opacity = copiedStyle.opacity;
+          if (n.type === 'shape') {
+            if (copiedStyle.fill) n.fill = copiedStyle.fill;
+            if (copiedStyle.stroke) n.stroke = copiedStyle.stroke;
+            if (copiedStyle.strokeWidth !== undefined) n.strokeWidth = copiedStyle.strokeWidth;
+            if (copiedStyle.strokeStyle) n.strokeStyle = copiedStyle.strokeStyle;
+            if (copiedStyle.cornerRadius !== undefined) n.cornerRadius = copiedStyle.cornerRadius;
+          } else if (n.type === 'text') {
+            if (copiedStyle.fill) n.fill = copiedStyle.fill;
+            else if (copiedStyle.stroke) n.fill = copiedStyle.stroke;
+            if (copiedStyle.fontFamily) n.fontFamily = copiedStyle.fontFamily;
+            if (copiedStyle.fontSizePt !== undefined) n.fontSizePt = copiedStyle.fontSizePt;
+            if (copiedStyle.fontWeight) n.fontWeight = copiedStyle.fontWeight;
+            if (copiedStyle.fontStyle) n.fontStyle = copiedStyle.fontStyle;
+            if (copiedStyle.textAlign) n.textAlign = copiedStyle.textAlign;
+            if (copiedStyle.lineHeight !== undefined) n.lineHeight = copiedStyle.lineHeight;
+          } else if (n.type === 'connector') {
+            if (copiedStyle.stroke) n.stroke = copiedStyle.stroke;
+            else if (copiedStyle.fill) n.stroke = copiedStyle.fill;
+            if (copiedStyle.strokeWidth !== undefined) n.strokeWidth = copiedStyle.strokeWidth;
+            if (copiedStyle.strokeStyle) n.strokeStyle = copiedStyle.strokeStyle;
+            if (copiedStyle.curveStyle) n.curveStyle = copiedStyle.curveStyle;
+            if (copiedStyle.startMarker) n.startMarker = copiedStyle.startMarker;
+            if (copiedStyle.endMarker) n.endMarker = copiedStyle.endMarker;
+          } else if (n.type === 'pathBrush') {
+            if (copiedStyle.fill) n.fill = copiedStyle.fill;
+            if (copiedStyle.stroke) n.stroke = copiedStyle.stroke;
+          } else if (n.type === 'scaleBar') {
+            if (copiedStyle.color) n.color = copiedStyle.color;
+            else if (copiedStyle.stroke) n.color = copiedStyle.stroke;
+            if (copiedStyle.thickness !== undefined) n.thickness = copiedStyle.thickness;
+          } else if (n.type === 'icon' && copiedStyle.colorOverrides && copiedStyle.sourceType === 'icon') {
+            n.colorOverrides = { ...copiedStyle.colorOverrides };
+          }
+          applied += 1;
+        }
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? `Style applied to ${applied} element(s).`
+          : `Estilo aplicado a ${applied} elemento(s).`
+      });
+    },
+
+    harmonizeFigurePalette: (paletteId) => {
+      let touched = 0;
+      const next = get().commandManager.execute(`Harmonizar paleta (${paletteId})`, (draft) => {
+        touched = harmonizeSceneGraphPalette(draft, paletteId);
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? `Figure palette harmonized (${paletteId}): ${touched} element(s) updated. Undo with Ctrl+Z.`
+          : `Paleta da figura harmonizada (${paletteId}): ${touched} elemento(s) atualizado(s). Desfaça com Ctrl+Z.`
+      });
+    },
+
+    applyFontToAllTexts: (family, weight, style) => {
+      let count = 0;
+      const next = get().commandManager.execute('Aplicar tipografia a todos os textos', (draft) => {
+        for (const id of draft.nodeOrder) {
+          const n = draft.nodes[id];
+          if (!n || n.type !== 'text' || n.locked) continue;
+          n.fontFamily = family;
+          if (weight) n.fontWeight = weight;
+          if (style) n.fontStyle = style;
+          count++;
+        }
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? `Typography applied to ${count} text node(s). Undo with Ctrl+Z.`
+          : `Tipografia aplicada a ${count} texto(s). Desfaça com Ctrl+Z.`
+      });
+    },
+
+    applyFontPairing: (titleFamily, bodyFamily) => {
+      let count = 0;
+      const next = get().commandManager.execute('Aplicar par tipográfico', (draft) => {
+        for (const id of draft.nodeOrder) {
+          const n = draft.nodes[id];
+          if (!n || n.type !== 'text' || n.locked) continue;
+          const isHeading = n.fontWeight === 'bold' || Number(n.fontWeight) >= 600 || n.fontSizePt >= 10;
+          n.fontFamily = isHeading ? titleFamily : bodyFamily;
+          count++;
+        }
+      });
+      commitDoc(next, {
+        statusMessage: isEnglishLocale()
+          ? `Font pairing applied to ${count} text node(s). Undo with Ctrl+Z.`
+          : `Par tipográfico aplicado a ${count} texto(s). Desfaça com Ctrl+Z.`
+      });
+    },
+
+    applySceneSnapshot: (nextDoc, label, statusMsg) => {
+      const next = get().commandManager.execute(label, (draft) => {
+        draft.document = structuredClone(nextDoc.document);
+        draft.nodes = structuredClone(nextDoc.nodes);
+        draft.nodeOrder = [...nextDoc.nodeOrder];
+        draft.panels = structuredClone(nextDoc.panels);
+        draft.annotations = structuredClone(nextDoc.annotations ?? []);
+        syncAnchoredConnectors(draft);
+      });
+      commitDoc(next, statusMsg ? { statusMessage: statusMsg } : undefined);
+    },
+
+    insertDraftFromText: async (plan, iconMap, opts) => {
+      if (plan.entities.length === 0) return;
+      const layout = opts?.layout ?? (plan.entities.length <= 4 ? 'horizontal' : 'snake');
+      const curState = get().commandManager.getState();
+      const hasExisting = curState.nodeOrder.some((id) => curState.nodes[id]?.visible);
+      const placement: 'below' | 'side' | 'replace' =
+        opts?.placement ?? (hasExisting ? 'below' : 'replace');
+
+      const baseBoardW = toCssPx(curState.document.width, curState.document.unit);
+      const baseBoardH = toCssPx(curState.document.height, curState.document.unit);
+      const n = plan.entities.length;
+      const cols =
+        layout === 'vertical'
+          ? 1
+          : layout === 'horizontal'
+          ? n
+          : Math.min(n, Math.max(2, Math.ceil(n / 2)));
+      const rows = Math.ceil(n / cols);
+
+      const cellW = layout === 'vertical' ? 168 : 138;
+      const cellH = 122;
+      const draftW = cols * cellW;
+      const draftH = rows * cellH;
+
+      let startX = 28;
+      let startY = 30;
+      if (placement === 'replace' || !hasExisting) {
+        startX = Math.max(28, Math.round((Math.max(baseBoardW, draftW + 56) - draftW) / 2));
+        startY = Math.max(30, Math.round((Math.max(baseBoardH, draftH + 60) - draftH) / 2));
+      } else if (placement === 'below') {
+        let maxY = 0;
+        for (const id of curState.nodeOrder) {
+          const nd = curState.nodes[id];
+          if (!nd || !nd.visible || nd.type === 'connector') continue;
+          maxY = Math.max(maxY, nd.y + nd.height);
+        }
+        startX = Math.max(28, Math.round((Math.max(baseBoardW, draftW + 56) - draftW) / 2));
+        startY = Math.round(maxY + 42);
+      } else {
+        // side
+        let maxX = 0;
+        for (const id of curState.nodeOrder) {
+          const nd = curState.nodes[id];
+          if (!nd || !nd.visible || nd.type === 'connector') continue;
+          maxX = Math.max(maxX, nd.x + nd.width);
+        }
+        startX = Math.round(maxX + 48);
+        startY = 34;
+      }
+
+      const requiredW = Math.max(baseBoardW, startX + draftW + 32);
+      const requiredH = Math.max(baseBoardH, startY + draftH + 34);
+
+      const entityPositions = new Map<
+        string,
+        { x: number; y: number; w: number; h: number; row: number; col: number }
+      >();
+      const entityItems = new Map<string, { item: CatalogItem | null; svgText: string | null }>();
+      const newSvgAssets: Record<string, string> = {};
+      const newExtractedColors: Record<string, string[]> = {};
+
+      // Pre-fetch icon SVG strings in parallel (respecting CORS proxy & sanitizer)
+      await Promise.all(
+        plan.entities.map(async (ent) => {
+          const item = iconMap.get(ent.id) ?? null;
+          let svgText: string | null = null;
+          if (item?.svgUrl) {
+            try {
+              const cached = await getCachedSvgLocal(item.id);
+              if (cached) {
+                svgText = cached;
+              } else {
+                const res = await fetch(apiUrl(item.svgUrl));
+                if (res.ok) {
+                  const raw = await res.text();
+                  svgText = sanitizeSvgClient(raw);
+                  void cacheSvgLocal(item.id, svgText);
+                }
+              }
+            } catch {
+              svgText = null;
+            }
+          }
+          if (item && svgText) {
+            newSvgAssets[item.id] = svgText;
+            newExtractedColors[item.id] = extractColorsFromSvg(svgText);
+          }
+          entityItems.set(ent.id, { item, svgText });
+        })
+      );
+
+      const createdIds: string[] = [];
+      const uid = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+
+      const next = get().commandManager.execute('Gerar rascunho a partir de texto', (draft) => {
+        if (placement === 'replace') {
+          draft.nodes = {};
+          draft.nodeOrder = [];
+          draft.panels = [];
+        }
+
+        if (requiredW > baseBoardW + 1) {
+          draft.document.width = Math.round(fromCssPx(requiredW, draft.document.unit) * 10) / 10;
+        }
+        if (requiredH > baseBoardH + 1) {
+          draft.document.height = Math.round(fromCssPx(requiredH, draft.document.unit) * 10) / 10;
+        }
+
+        const nodeIdByEnt = new Map<string, string>();
+        for (let i = 0; i < n; i++) {
+          const ent = plan.entities[i]!;
+          const r = Math.floor(i / cols);
+          const c = i % cols;
+          // Snake ordering on odd rows for natural left-right-down-left reading flow
+          const colEff = layout === 'snake' && r % 2 === 1 ? cols - 1 - c : c;
+          const cx = startX + colEff * cellW + cellW / 2;
+          const cy = startY + r * cellH + 40;
+
+          const resolved = entityItems.get(ent.id);
+          const nodeId = `draft_${uid}_${i}`;
+          nodeIdByEnt.set(ent.id, nodeId);
+
+          let nodeW: number;
+          let nodeH: number;
+          let nodeX: number;
+          let nodeY: number;
+
+          if (resolved?.item && resolved.svgText) {
+            const vb = resolved.item.viewBox ?? { x: 0, y: 0, width: 100, height: 100 };
+            const aspect = vb.height > 0 ? vb.width / vb.height : 1;
+            const maxDim = 62;
+            nodeW = aspect >= 1 ? maxDim : Math.max(30, Math.round(maxDim * aspect));
+            nodeH = aspect >= 1 ? Math.max(30, Math.round(maxDim / aspect)) : maxDim;
+            nodeX = Math.round(cx - nodeW / 2);
+            nodeY = Math.round(cy - nodeH / 2);
+
+            draft.assetsManifest[resolved.item.id] = {
+              assetId: resolved.item.id,
+              hash: resolved.item.hash,
+              title: resolved.item.titleEn,
+              source: resolved.item.source,
+              author: resolved.item.author,
+              license: resolved.item.license,
+              sourceUrl: resolved.item.sourceUrl,
+              shareAlike: resolved.item.shareAlike,
+              citationDoi: resolved.item.citationDoi
+            };
+            const icNode: IconNode = {
+              id: nodeId,
+              type: 'icon',
+              name: ent.label,
+              assetId: resolved.item.id,
+              parentId: null,
+              x: nodeX,
+              y: nodeY,
+              width: nodeW,
+              height: nodeH,
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+              flipX: false,
+              flipY: false,
+              opacity: 1,
+              visible: true,
+              locked: false,
+              sourceViewBox: vb,
+              colorOverrides: {},
+              preserveAspectRatio: 'xMidYMid meet'
+            };
+            draft.nodes[nodeId] = icNode;
+          } else {
+            nodeW = 88;
+            nodeH = 44;
+            nodeX = Math.round(cx - nodeW / 2);
+            nodeY = Math.round(cy - nodeH / 2);
+
+            const fill =
+              ent.categoryHint === 'instrument' ? '#e0f2fe'
+                : ent.categoryHint === 'molecule' ? '#fef3c7'
+                : ent.categoryHint === 'cell' ? '#ccfbf1'
+                : '#f1f5f9';
+            const stroke =
+              ent.categoryHint === 'instrument' ? '#0284c7'
+                : ent.categoryHint === 'molecule' ? '#d97706'
+                : ent.categoryHint === 'cell' ? '#0f766e'
+                : '#475569';
+            const shNode: ShapeNode = {
+              id: nodeId,
+              type: 'shape',
+              shapeKind: 'roundedRect',
+              name: ent.label,
+              x: nodeX,
+              y: nodeY,
+              width: nodeW,
+              height: nodeH,
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+              flipX: false,
+              flipY: false,
+              opacity: 1,
+              visible: true,
+              locked: false,
+              fill,
+              stroke,
+              strokeWidth: 1.5,
+              strokeStyle: 'solid',
+              cornerRadius: 10
+            };
+            draft.nodes[nodeId] = shNode;
+          }
+
+          // Store EXACT real bounds used for label alignment & arrow anchoring
+          entityPositions.set(ent.id, { x: nodeX, y: nodeY, w: nodeW, h: nodeH, row: r, col: colEff });
+          draft.nodeOrder.push(nodeId);
+          createdIds.push(nodeId);
+
+          const lblId = `draft_lbl_${uid}_${i}`;
+          const lblW = Math.max(98, nodeW + 14);
+          const lblNode: TextNode = {
+            id: lblId,
+            type: 'text',
+            name: ent.label,
+            x: Math.round(cx - lblW / 2),
+            y: Math.round(nodeY + nodeH + 8),
+            width: lblW,
+            height: 24,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+            flipX: false,
+            flipY: false,
+            opacity: 1,
+            visible: true,
+            locked: false,
+            text: ent.label,
+            fontFamily: 'Inter, Arial, sans-serif',
+            fontSizePt: 7.5,
+            fontWeight: 'bold',
+            fontStyle: 'normal',
+            fill: '#0f172a',
+            textAlign: 'center',
+            lineHeight: 1.15
+          };
+          draft.nodes[lblId] = lblNode;
+          draft.nodeOrder.push(lblId);
+          createdIds.push(lblId);
+        }
+
+        // Anchored magnetic arrows connecting entities (curved arcs for non-adjacent same-row hops!)
+        for (let k = 0; k < plan.relations.length; k++) {
+          const rel = plan.relations[k]!;
+          const fromNodeId = nodeIdByEnt.get(rel.fromId);
+          const toNodeId = nodeIdByEnt.get(rel.toId);
+          const fp = entityPositions.get(rel.fromId);
+          const tp = entityPositions.get(rel.toId);
+          if (!fromNodeId || !toNodeId || !fp || !tp) continue;
+
+          const sameRow = fp.row === tp.row;
+          const nonAdjacentSameRow = sameRow && Math.abs(fp.col - tp.col) > 1;
+          const goingRight = tp.col >= fp.col;
+          const srcSide: ConnectorAnchor['side'] = nonAdjacentSameRow
+            ? 'top'
+            : sameRow
+            ? goingRight ? 'right' : 'left'
+            : tp.row > fp.row ? 'bottom' : 'top';
+          const tgtSide: ConnectorAnchor['side'] = nonAdjacentSameRow
+            ? 'top'
+            : sameRow
+            ? goingRight ? 'left' : 'right'
+            : tp.row > fp.row ? 'top' : 'bottom';
+
+          const stroke =
+            rel.kind === 'inhibit' ? '#dc2626'
+              : rel.kind === 'activate' ? '#0f766e'
+              : rel.kind === 'convert' ? '#1d4ed8'
+              : '#475569';
+
+          const midX = (fp.x + fp.w / 2 + tp.x + tp.w / 2) / 2;
+          const topY = Math.min(fp.y, tp.y) - 34;
+          const controlPoints = nonAdjacentSameRow ? [{ x: Math.round(midX), y: Math.max(8, Math.round(topY)) }] : [];
+
+          const connId = `draft_conn_${uid}_${k}`;
+          const conn: ConnectorNode = {
+            id: connId,
+            type: 'connector',
+            name: rel.verb,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+            flipX: false,
+            flipY: false,
+            opacity: 1,
+            visible: true,
+            locked: false,
+            curveStyle: nonAdjacentSameRow ? 'bezier' : 'straight',
+            stroke,
+            strokeWidth: 1.6,
+            strokeStyle: 'solid',
+            startMarker: 'none',
+            endMarker: rel.kind === 'inhibit' ? 'inhibitT' : 'arrow',
+            sourceAnchor: {
+              nodeId: fromNodeId,
+              side: srcSide,
+              relX: srcSide === 'right' ? 1 : srcSide === 'left' ? 0 : 0.5,
+              relY: srcSide === 'bottom' ? 1 : srcSide === 'top' ? 0 : 0.5,
+              x: fp.x + fp.w / 2,
+              y: fp.y + fp.h / 2
+            },
+            targetAnchor: {
+              nodeId: toNodeId,
+              side: tgtSide,
+              relX: tgtSide === 'left' ? 0 : tgtSide === 'right' ? 1 : 0.5,
+              relY: tgtSide === 'top' ? 0 : tgtSide === 'bottom' ? 1 : 0.5,
+              x: tp.x + tp.w / 2,
+              y: tp.y + tp.h / 2
+            },
+            controlPoints
+          };
+          draft.nodes[connId] = conn;
+          draft.nodeOrder.push(connId);
+          createdIds.push(connId);
+        }
+
+        syncAnchoredConnectors(draft);
+      });
+
+      const mergedSvgAssets = { ...get().svgAssets, ...newSvgAssets };
+      const mergedColors = { ...get().extractedColorsByAsset, ...newExtractedColors };
+
+      commitDoc(next, {
+        svgAssets: mergedSvgAssets,
+        extractedColorsByAsset: mergedColors,
+        selectedNodeId: null,
+        selectedNodeIds: [],
+        tool: 'select'
+      });
+
+      get().bumpBitmapVersion();
+      if (typeof window !== 'undefined') {
+        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('scirender:fit')));
+      }
     },
 
     scheduleAutoSave: () => {
@@ -670,6 +1297,9 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         camera: { x: 64, y: 44, zoom: 1 },
         statusMessage: `Arquivo "${nextDoc.document.title}.scifig" aberto com sucesso.`
       });
+      if (typeof window !== 'undefined') {
+        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('scirender:fit')));
+      }
       get().scheduleAutoSave();
       // Fetch any catalog assets missing locally
       for (const id of nextDoc.nodeOrder) {
@@ -791,12 +1421,31 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       }
 
       const res = await fetch(apiUrl(asset.svgUrl));
-      if (!res.ok) throw new Error(`Falha ao buscar SVG (HTTP ${res.status})`);
-      const sanitized = sanitizeSvgClient(await res.text());
+      if (!res.ok) throw new Error(`Falha ao buscar ativo (HTTP ${res.status})`);
+      const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+      let sanitized = '';
+      if (ct.includes('image/png') || /\.png(\?|$)/i.test(asset.svgUrl)) {
+        const blob = await res.blob();
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Falha ao converter PNG'));
+          reader.readAsDataURL(blob);
+        });
+        const dims = await new Promise<{ w: number; h: number }>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve({ w: img.naturalWidth || 200, h: img.naturalHeight || 200 });
+          img.onerror = () => resolve({ w: 200, h: 200 });
+          img.src = dataUrl;
+        });
+        sanitized = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dims.w} ${dims.h}"><image href="${dataUrl}" width="${dims.w}" height="${dims.h}" preserveAspectRatio="xMidYMid meet"/></svg>`;
+      } else {
+        sanitized = sanitizeSvgClient(await res.text());
+      }
       void cacheSvgLocal(asset.id, sanitized).catch(() => {});
 
       let colors = asset.extractedColors;
-      if (colors.length === 0) {
+      if (colors.length === 0 && !asset.id.startsWith('wikimedia_') && !asset.id.startsWith('chembl_quick_')) {
         try {
           const metaRes = await fetch(apiUrl(`/api/catalog/assets/${encodeURIComponent(asset.id)}`));
           if (metaRes.ok) {
@@ -874,9 +1523,12 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           };
         });
 
+        const nextRecent = [asset, ...get().recentIcons.filter((x) => x.id !== asset.id)].slice(0, 12);
+        persistCatalogList(RECENT_ICONS_KEY, nextRecent);
         commitDoc(next, {
           selectedNodeId: id,
           selectedNodeIds: [id],
+          recentIcons: nextRecent,
           statusMessage: `“${asset.titleEn}” inserido (${asset.license}).`
         });
       } catch (err) {
@@ -890,7 +1542,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       const boardW = toCssPx(doc.document.width, doc.document.unit);
       const boardH = toCssPx(doc.document.height, doc.document.unit);
       const aspect = upload.viewBox.height > 0 ? upload.viewBox.width / upload.viewBox.height : 1;
-      const baseSize = 110;
+      const baseSize = opts?.initialWidth ?? 110;
       const w = aspect >= 1 ? baseSize : Math.round(baseSize * aspect);
       const h = aspect >= 1 ? Math.round(baseSize / aspect) : baseSize;
       const id = `upload_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
@@ -1285,6 +1937,16 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       });
     },
 
+    updatePanel: (panelId, patch) => {
+      const next = get().commandManager.execute('Editar painel', (draft) => {
+        const p = draft.panels.find((item) => item.id === panelId);
+        if (!p) return;
+        if (patch.label !== undefined) p.label = patch.label;
+        if (patch.backgroundColor !== undefined) p.backgroundColor = patch.backgroundColor;
+      });
+      commitDoc(next);
+    },
+
     deletePanelAction: (panelId) => {
       const next = get().commandManager.execute('Remover painel', (draft) => {
         draft.panels = draft.panels.filter((p) => p.id !== panelId);
@@ -1480,6 +2142,59 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       commitDoc(next);
     },
 
+    flipConnectorDirection: (connId) => {
+      const next = get().commandManager.execute('Inverter direção da seta', (draft) => {
+        const node = draft.nodes[connId];
+        if (!node || node.type !== 'connector') return;
+        const tmp = node.sourceAnchor;
+        node.sourceAnchor = node.targetAnchor;
+        node.targetAnchor = tmp;
+        node.controlPoints = [...node.controlPoints].reverse();
+        recomputeConnectorBounds(node);
+      });
+      commitDoc(next);
+    },
+
+    resetConnectorCurve: (connId) => {
+      const next = get().commandManager.execute('Redefinir curva da seta', (draft) => {
+        const node = draft.nodes[connId];
+        if (!node || node.type !== 'connector') return;
+        node.controlPoints = [];
+      });
+      commitDoc(next);
+    },
+
+    setConnectorControlPoint: (connId, midpointWorld, commit = true) => {
+      const apply = (draft: SceneGraph) => {
+        const node = draft.nodes[connId];
+        if (!node || node.type !== 'connector') return;
+        // For cubic Bézier B(0.5) = 0.125*P0 + 0.375*C1 + 0.375*C2 + 0.125*P3.
+        // Place symmetric control handles so the curve passes exactly through `midpointWorld`.
+        const sx = node.sourceAnchor.x;
+        const sy = node.sourceAnchor.y;
+        const ex = node.targetAnchor.x;
+        const ey = node.targetAnchor.y;
+        const midLineX = (sx + ex) / 2;
+        const midLineY = (sy + ey) / 2;
+        const offsetX = (midpointWorld.x - midLineX) * (4 / 3);
+        const offsetY = (midpointWorld.y - midLineY) * (4 / 3);
+        const dx = ex - sx;
+        const dy = ey - sy;
+        node.controlPoints = [
+          { x: Math.round((sx + dx * 0.25 + offsetX) * 10) / 10, y: Math.round((sy + dy * 0.25 + offsetY) * 10) / 10 },
+          { x: Math.round((sx + dx * 0.75 + offsetX) * 10) / 10, y: Math.round((sy + dy * 0.75 + offsetY) * 10) / 10 }
+        ];
+        recomputeConnectorBounds(node);
+      };
+      if (!commit) {
+        const next = get().commandManager.updateTransaction(apply);
+        set({ doc: next, history: get().commandManager.getHistoryInfo() });
+        return;
+      }
+      const next = get().commandManager.execute('Ajustar curva Bézier', apply);
+      commitDoc(next);
+    },
+
     addPathBrush: (kind, points, closed = false) => {
       if (points.length < 2) return;
       const preset = PATH_BRUSH_DEFAULTS[kind];
@@ -1634,6 +2349,80 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       commitDoc(next);
     },
 
+    reorderLayer: (draggedId, targetId, placeAbove) => {
+      if (draggedId === targetId) return;
+      const next = get().commandManager.execute('Arrastar camada', (draft) => {
+        const fromIdx = draft.nodeOrder.indexOf(draggedId);
+        const rawTargetIdx = draft.nodeOrder.indexOf(targetId);
+        if (fromIdx === -1 || rawTargetIdx === -1) return;
+        const arr = [...draft.nodeOrder];
+        arr.splice(fromIdx, 1);
+        const targetIdx = arr.indexOf(targetId);
+        if (targetIdx === -1) return;
+        // Layers UI renders reversed (end of nodeOrder = top layer).
+        // placeAbove => higher z-index => after targetIdx.
+        const insertAt = placeAbove ? targetIdx + 1 : targetIdx;
+        arr.splice(insertAt, 0, draggedId);
+        draft.nodeOrder = arr;
+      });
+      commitDoc(next);
+    },
+
+    insertProtocolFlowchart: (opts) => {
+      const doc = get().commandManager.getState();
+      const boardW = toCssPx(doc.document.width, doc.document.unit);
+      const boardH = toCssPx(doc.document.height, doc.document.unit);
+      const count = Math.max(1, opts.steps.length);
+      const gapX = opts.layout === 'horizontal' && count >= 5 ? 18 : 26;
+      const gapY = 26;
+      const boxH = opts.showSubtitles ? 54 : 38;
+      const maxCols =
+        opts.layout === 'vertical'
+          ? 1
+          : opts.layout === 'horizontal'
+          ? count
+          : Math.max(2, Math.min(Math.ceil(count / 2), count));
+      const usableW = Math.max(240, boardW - 44);
+      const idealBoxW =
+        opts.layout === 'vertical'
+          ? Math.min(240, usableW)
+          : Math.max(82, Math.min(138, Math.floor((usableW - gapX * (maxCols - 1)) / maxCols)));
+      const rows = Math.ceil(count / maxCols);
+      const totalW = maxCols * idealBoxW + (maxCols - 1) * gapX;
+      const totalH = rows * boxH + (rows - 1) * gapY;
+      const originX = Math.max(16, Math.round((boardW - totalW) / 2));
+      const originY = Math.max(18, Math.round((boardH - totalH) / 2));
+
+      const { nodes } = buildProtocolFlowchartNodes({
+        steps: opts.steps,
+        layout: opts.layout,
+        theme: opts.theme,
+        numbered: opts.numbered,
+        showSubtitles: opts.showSubtitles,
+        boxWidth: idealBoxW,
+        boxHeight: boxH,
+        gapX,
+        gapY,
+        originX,
+        originY,
+        maxCols
+      });
+      if (nodes.length === 0) return;
+
+      let insertedIds: string[] = [];
+      const next = get().commandManager.execute('Gerar fluxograma de protocolo', (draft) => {
+        insertedIds = appendFlowNodesToDraft(draft, nodes);
+      });
+      commitDoc(next, {
+        selectedNodeId: insertedIds[0] ?? null,
+        selectedNodeIds: insertedIds,
+        tool: 'select',
+        statusMessage: isEnglishLocale()
+          ? `Protocol flowchart generated (${opts.steps.length} steps + magnetic arrows).`
+          : `Fluxograma gerado (${opts.steps.length} etapas + setas magnéticas editáveis).`
+      });
+    },
+
     duplicateSelected: () => {
       const ids = get().selectedNodeIds;
       if (ids.length === 0) return;
@@ -1673,6 +2462,19 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         alignNodes(draft, ids, mode);
         syncAnchoredConnectors(draft, new Set(ids));
       });
+      commitDoc(next);
+    },
+
+    distributeSelected: (axis) => {
+      const ids = get().selectedNodeIds;
+      if (ids.length < 3) return;
+      const next = get().commandManager.execute(
+        axis === 'horizontal' ? 'Distribuir horizontalmente' : 'Distribuir verticalmente',
+        (draft) => {
+          distributeNodes(draft, ids, axis);
+          syncAnchoredConnectors(draft, new Set(ids));
+        }
+      );
       commitDoc(next);
     },
 
@@ -1985,6 +2787,45 @@ export const useEditorStore = create<EditorStore>((set, get) => {
                 ch.points = ch.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
               }
               movedIds.add(cid);
+            }
+          }
+        }
+        syncAnchoredConnectors(draft, movedIds);
+      });
+      set({ doc: next, history: get().commandManager.getHistoryInfo() });
+    },
+
+    dragSelectionBy: (starts, dx, dy) => {
+      const next = get().commandManager.updateTransaction((draft) => {
+        const movedIds = new Set<string>();
+        const rDx = Math.round(dx * 10) / 10;
+        const rDy = Math.round(dy * 10) / 10;
+        for (const [id, st] of Object.entries(starts)) {
+          const node = draft.nodes[id];
+          if (!node || node.locked) continue;
+          node.x = Math.round((st.x + rDx) * 10) / 10;
+          node.y = Math.round((st.y + rDy) * 10) / 10;
+          if (node.type === 'connector') {
+            node.sourceAnchor.nodeId = null;
+            node.targetAnchor.nodeId = null;
+            if (st.sx !== undefined) node.sourceAnchor.x = Math.round((st.sx + rDx) * 10) / 10;
+            if (st.sy !== undefined) node.sourceAnchor.y = Math.round((st.sy + rDy) * 10) / 10;
+            if (st.tx !== undefined) node.targetAnchor.x = Math.round((st.tx + rDx) * 10) / 10;
+            if (st.ty !== undefined) node.targetAnchor.y = Math.round((st.ty + rDy) * 10) / 10;
+            if (st.cps) node.controlPoints = st.cps.map((p) => ({ x: p.x + rDx, y: p.y + rDy }));
+          } else if (node.type === 'pathBrush' && st.points) {
+            node.points = st.points.map((p) => ({ x: p.x + rDx, y: p.y + rDy }));
+          }
+          movedIds.add(id);
+          if (node.type === 'group') {
+            for (const cid of node.childIds) {
+              const ch = draft.nodes[cid];
+              const cst = starts[cid];
+              if (ch && !ch.locked && !cst) {
+                ch.x += rDx;
+                ch.y += rDy;
+                movedIds.add(cid);
+              }
             }
           }
         }

@@ -95,6 +95,28 @@ export const REGISTERED_SOURCES: readonly SourceDescriptor[] = [
     description: 'Coluna de HPLC, sistema HPLC, colunas empacotadas/afinidade, vials, seringas, bureta, voltameria cíclica e vidrarias analíticas.'
   },
   {
+    id: 'labicons',
+    name: 'LabIcons (LC-MS / Orbitrap / UHPLC)',
+    homeUrl: 'https://github.com/Center-for-Proteomics-and-Metabolomics/LabIcons',
+    defaultLicense: 'CC-BY-4.0',
+    shareAlike: false,
+    format: 'svg',
+    mode: 'online-api',
+    attributionNote: 'Atribuição obrigatória: Center for Proteomics and Metabolomics — LabIcons (CC-BY 4.0).',
+    description: 'Ilustrações científicas profissionais de espectrômetros de massa e cromatógrafos (Astral, Exploris 480, Lumos, timsTOF, Vanquish Neo UHPLC, Ultimate 3000 HPLC, easy-nLC, rapifleX, solariX, centrífuga e placa 96 poços).'
+  },
+  {
+    id: 'wikimedia-sci',
+    name: 'Wikimedia / DBCLS TogoTV / LabEqx',
+    homeUrl: 'https://commons.wikimedia.org/',
+    defaultLicense: 'CC0-1.0 / CC-BY-4.0 / CC-BY-SA-4.0',
+    shareAlike: false,
+    format: 'svg',
+    mode: 'online-api',
+    attributionNote: 'Cada arquivo preserva autor individual, licença verificada (CC0, CC-BY, CC-BY-SA ou Domínio Público) e URL original no Wikimedia Commons.',
+    description: 'Vetores SVG puros verificados (sem rasters falsos) de equipamentos de laboratório (LabEqx), biologia celular, anatomia, microbiologia, bioquímica, biologia molecular, química e DBCLS TogoTV.'
+  },
+  {
     id: 'healthicons',
     name: 'Health Icons (Saúde/Clínico)',
     homeUrl: 'https://healthicons.org/',

@@ -7,6 +7,7 @@ import {
   CommandManager,
   createEmptyDocument,
   cullNodesToViewport,
+  distributeNodes,
   extractColorsFromSvg,
   fromCssPx,
   getVisibleWorldRect,
@@ -264,5 +265,52 @@ describe('SVG namespacing, serialization, culling & credits', () => {
     expect(ns).toContain('#pfx__grad1');
     expect(ns).toContain('id="pfx__grad1"');
     expect(ns).toContain('url(#pfx__grad1)');
+  });
+});
+
+describe('distributeNodes equal spacing', () => {
+  it('spaces 3+ nodes equally horizontally and vertically while keeping outer nodes fixed', () => {
+    const doc = createEmptyDocument();
+    const makeShape = (id: string, x: number, y: number, w: number, h: number) => ({
+      id,
+      type: 'shape' as const,
+      shapeKind: 'rect' as const,
+      parentId: null,
+      x,
+      y,
+      width: w,
+      height: h,
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
+      flipX: false,
+      flipY: false,
+      visible: true,
+      locked: false,
+      opacity: 1,
+      fill: '#ffffff',
+      stroke: '#0f172a',
+      strokeWidth: 1,
+      strokeStyle: 'solid' as const,
+      cornerRadius: 4
+    });
+
+    doc.nodes['a'] = makeShape('a', 10, 10, 20, 20);
+    doc.nodes['b'] = makeShape('b', 18, 22, 20, 20);
+    doc.nodes['c'] = makeShape('c', 90, 100, 20, 20);
+    doc.nodeOrder = ['a', 'b', 'c'];
+
+    const mgr = new CommandManager(doc);
+    mgr.execute('Distribute H', (draft) => distributeNodes(draft, ['a', 'b', 'c'], 'horizontal'));
+    // Outer span 10..110 (100px), total width 60px -> gap = 20px -> b.x = 10+20+20 = 50
+    expect(mgr.getState().nodes['a']?.x).toBe(10);
+    expect(mgr.getState().nodes['b']?.x).toBe(50);
+    expect(mgr.getState().nodes['c']?.x).toBe(90);
+
+    mgr.execute('Distribute V', (draft) => distributeNodes(draft, ['a', 'b', 'c'], 'vertical'));
+    // Outer span 10..120 (110px), total height 60px -> gap = 25px -> b.y = 10+20+25 = 55
+    expect(mgr.getState().nodes['a']?.y).toBe(10);
+    expect(mgr.getState().nodes['b']?.y).toBe(55);
+    expect(mgr.getState().nodes['c']?.y).toBe(100);
   });
 });

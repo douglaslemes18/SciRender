@@ -29,6 +29,7 @@ import {
   exportSceneTiff
 } from '../export/exporters.js';
 import { useI18n } from '../lib/i18n.js';
+import { useModalA11y } from '../lib/useModalA11y.js';
 import { useEditorStore } from '../store/editor-store.js';
 
 interface ExportModalProps {
@@ -39,6 +40,7 @@ interface ExportModalProps {
 
 export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps) {
   const { locale, t } = useI18n();
+  const en = locale === 'en';
   const doc = useEditorStore((s) => s.doc);
   const svgAssets = useEditorStore((s) => s.svgAssets);
   const setStatus = useEditorStore((s) => s.setStatus);
@@ -54,6 +56,7 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
   );
   const [copied, setCopied] = useState(false);
   const [copiedAsset, setCopiedAsset] = useState<'png' | 'svg' | null>(null);
+  const dialogRef = useModalA11y(open, onClose, busy);
 
   const credits = useMemo(() => buildCreditsReport(doc), [doc]);
   const formattedCredits = useMemo(
@@ -64,6 +67,18 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
     () => credits.warnings.filter((w) => /sharealike|by-sa/i.test(w)),
     [credits]
   );
+  const previewSrc = useMemo(() => {
+    if (!open) return '';
+    try {
+      const report = buildSceneSvgReport(doc, svgAssets, {
+        transparentBackground: transparent,
+        includeAnnotations
+      });
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(report.svg)}`;
+    } catch {
+      return '';
+    }
+  }, [open, doc, svgAssets, transparent, includeAnnotations]);
   const selectedStyleMeta = CITATION_STYLES.find((s) => s.id === citationStyle);
   const targetW = toExportPx(doc.document.width, doc.document.unit, pngDpi);
   const targetH = toExportPx(doc.document.height, doc.document.unit, pngDpi);
@@ -76,27 +91,29 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
       includeAnnotations
     });
     downloadSvgFile(report.svg, `${doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig'}.svg`);
-    const summary = `SVG exportado: ${report.widthPhysical}×${report.heightPhysical} | ${report.uniqueIds} IDs únicos | ${report.duplicateIds} colisões | ${(report.bytes / 1024).toFixed(1)} KB`;
+    const summary = en
+      ? `SVG exported: ${report.widthPhysical}×${report.heightPhysical} | ${report.uniqueIds} unique IDs | ${(report.bytes / 1024).toFixed(1)} KB`
+      : `SVG exportado: ${report.widthPhysical}×${report.heightPhysical} | ${report.uniqueIds} IDs únicos | ${report.duplicateIds} colisões | ${(report.bytes / 1024).toFixed(1)} KB`;
     onExportSummary(summary);
-    setStatus('Exportação SVG concluída.');
+    setStatus(en ? 'SVG export completed.' : 'Exportação SVG concluída.');
     onClose();
   };
 
   const handlePng = async () => {
     setBusy(true);
     try {
-      setStatus(`Renderizando PNG ${pngDpi} DPI via OffscreenCanvas…`);
+      setStatus(en ? `Rendering PNG ${pngDpi} DPI via OffscreenCanvas…` : `Renderizando PNG ${pngDpi} DPI via OffscreenCanvas…`);
       const report = await exportScenePng(doc, svgAssets, pngDpi, {
         transparentBackground: transparent,
         includeAnnotations
       });
       downloadPngBlob(report.blob, `${doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig'}-${pngDpi}dpi.png`);
-      const summary = `PNG ${pngDpi} DPI: ${report.widthPx}×${report.heightPx} px | transparente=${transparent} | OffscreenCanvas=${report.usedOffscreenCanvas}`;
+      const summary = `PNG ${pngDpi} DPI: ${report.widthPx}×${report.heightPx} px | transparent=${transparent}`;
       onExportSummary(summary);
-      setStatus(`Exportação PNG ${pngDpi} DPI concluída.`);
+      setStatus(en ? `PNG ${pngDpi} DPI export completed.` : `Exportação PNG ${pngDpi} DPI concluída.`);
       onClose();
     } catch (err) {
-      setStatus(`Erro na exportação PNG: ${String(err)}`);
+      setStatus(en ? `PNG export error: ${String(err)}` : `Erro na exportação PNG: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -142,20 +159,24 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
         transparentBackground: transparent,
         includeAnnotations
       });
-      const summary = `PDF vetorial aberto para salvar (${doc.document.width}×${doc.document.height} ${doc.document.unit}, sRGB).`;
+      const summary = en
+        ? `Vector PDF opened for saving (${doc.document.width}×${doc.document.height} ${doc.document.unit}, sRGB).`
+        : `PDF vetorial aberto para salvar (${doc.document.width}×${doc.document.height} ${doc.document.unit}, sRGB).`;
       onExportSummary(summary);
-      setStatus('Exportação PDF iniciada.');
+      setStatus(en ? 'Vector PDF export started.' : 'Exportação PDF iniciada.');
       onClose();
     } catch (err) {
-      setStatus(`Erro ao exportar PDF: ${String(err)}`);
+      setStatus(en ? `PDF export error: ${String(err)}` : `Erro ao exportar PDF: ${String(err)}`);
     }
   };
 
   const handleScifig = () => {
     downloadScifigFile(doc);
-    const summary = `Arquivo nativo "${doc.document.title}.scifig" salvo.`;
+    const summary = en
+      ? `Native file "${doc.document.title}.scifig" saved.`
+      : `Arquivo nativo "${doc.document.title}.scifig" salvo.`;
     onExportSummary(summary);
-    setStatus('Projeto .scifig baixado.');
+    setStatus(en ? '.scifig project downloaded.' : 'Projeto .scifig baixado.');
     onClose();
   };
 
@@ -236,9 +257,11 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-dialog-title"
+        tabIndex={-1}
         className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
@@ -260,7 +283,33 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
           </button>
         </div>
 
-        <div className="sf-scroll max-h-[75vh] space-y-4 overflow-y-auto p-5">
+        <div className="sf-scroll max-h-[75vh] space-y-4 overflow-y-auto overscroll-contain p-5">
+          {/* Live Export Preview */}
+          {previewSrc && (
+            <div
+              className="flex h-32 w-full items-center justify-center overflow-hidden rounded-xl border border-slate-200 p-2"
+              style={
+                transparent
+                  ? {
+                      backgroundImage:
+                        'linear-gradient(45deg, #cbd5e1 25%, transparent 25%), linear-gradient(-45deg, #cbd5e1 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #cbd5e1 75%), linear-gradient(-45deg, transparent 75%, #cbd5e1 75%)',
+                      backgroundSize: '14px 14px',
+                      backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0',
+                      backgroundColor: '#f8fafc'
+                    }
+                  : { backgroundColor: '#f8fafc' }
+              }
+            >
+              <img
+                src={previewSrc}
+                alt={en ? 'Live export preview' : 'Prévia ao vivo da exportação'}
+                width={320}
+                height={120}
+                className="max-h-full max-w-full rounded-sm object-contain shadow-xs"
+              />
+            </div>
+          )}
+
           {/* Shared Options */}
           <div className="space-y-2">
             <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">

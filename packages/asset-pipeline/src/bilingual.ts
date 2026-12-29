@@ -41,7 +41,21 @@ const EN_TO_PT_TERMS: ReadonlyArray<[RegExp, string[]]> = [
   [/\bcentrifuge\b/i, ['centrífuga', 'centrifuga']],
   [/\bpcr|thermocycler\b/i, ['pcr', 'termociclador']],
   [/\btube|eppend(o)?rf\b/i, ['tubo', 'microtubo']],
-  [/\bwell plate\b/i, ['microplaca', 'placa']]
+  [/\bwell plate\b/i, ['microplaca', 'placa']],
+  [/\bhplc|uhplc|nlc|chromatograph/i, ['hplc', 'uhplc', 'cromatografia', 'analítica']],
+  [/\borbitrap|mass spec|maldi|timstof|ft-icr|spectrometer\b/i, ['espectrômetro de massa', 'lc-ms', 'proteômica', 'analítica']],
+  [/\bspectrophotomet|uv-vis|nmr\b/i, ['espectrofotômetro', 'espectroscopia', 'analítica']],
+  [/\bdistillation|titration|burette|condenser\b/i, ['destilação', 'titulação', 'bureta', 'vidraria', 'química']],
+  [/\bmortar|pestle|spatula|crucible|clamp|watch glass\b/i, ['almofariz', 'espátula', 'vidraria', 'laboratório']],
+  [/\bglycolysis|krebs|citric acid|metabol/i, ['glicólise', 'ciclo de krebs', 'metabolismo', 'bioquímica']],
+  [/\bmitosis|meiosis|apoptosis|autophagy|endocytosis\b/i, ['mitose', 'apoptose', 'autofagia', 'processo celular']],
+  [/\bcrispr|cas9|plasmid|promoter|terminator|operon\b/i, ['crispr', 'plasmídeo', 'promotor', 'biologia molecular']],
+  [/\bpharmacolog|agonist|antagonist|inhibitor|drug|tablet|capsule\b/i, ['farmacologia', 'fármaco', 'inibidor', 'medicamento']],
+  [/\bchloroplast|photosynthesis|xylem|phloem|stomata\b/i, ['cloroplasto', 'fotossíntese', 'botânica']],
+  [/\bpelvis|femur|skull|skeleton|muscle|organ|stomach|intestine|pancreas|thyroid|spleen\b/i, ['anatomia', 'órgão', 'fisiologia']],
+  [/\be\.?\s*coli|escherichia|biofilm|yeast|fungus|protozo|archaea\b/i, ['bactéria', 'microbiologia', 'biofilme', 'fungo']],
+  [/\belectrophoresis|western blot|gel|elisa|cytometr/i, ['eletroforese', 'western blot', 'elisa', 'ensaio']],
+  [/\bresearcher|professor|student|technician|scientist\b/i, ['pesquisador', 'cientista', 'pessoa', 'laboratório']]
 ];
 
 const CATEGORY_PT: Record<string, string> = {

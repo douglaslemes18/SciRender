@@ -7,11 +7,14 @@ import {
   JOURNAL_PRESETS,
   PANEL_LAYOUT_TEMPLATES,
   SCIENTIFIC_TEMPLATES,
+  TEMPLATE_CATEGORIES,
   type PanelTemplateId,
   type ScientificTemplateCategory
 } from '@scifig/editor-core';
 import { useI18n } from '../lib/i18n.js';
+import { useModalA11y } from '../lib/useModalA11y.js';
 import { useEditorStore } from '../store/editor-store.js';
+import { TemplatePreview } from './TemplatePreview.js';
 
 export const SKIP_WELCOME_KEY = 'scirender-skip-welcome-v1';
 
@@ -49,6 +52,7 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
   const [presetId, setPresetId] = useState<string>('double-col-180');
   const [panelMode, setPanelMode] = useState<'none' | PanelTemplateId>('single');
   const [tplCat, setTplCat] = useState<'all' | ScientificTemplateCategory>('all');
+  const [tplSearch, setTplSearch] = useState('');
   const [skipNextTime, setSkipNextTime] = useState(() => {
     try {
       return localStorage.getItem(SKIP_WELCOME_KEY) === '1';
@@ -56,6 +60,7 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
       return false;
     }
   });
+  const dialogRef = useModalA11y(open, onClose);
 
   if (!open) return null;
 
@@ -94,9 +99,17 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
     onClose();
   };
 
-  const filteredTemplates = SCIENTIFIC_TEMPLATES.filter(
-    (t) => tplCat === 'all' || t.category === tplCat
-  );
+  const filteredTemplates = SCIENTIFIC_TEMPLATES.filter((t) => {
+    if (tplCat !== 'all' && t.category !== tplCat) return false;
+    const q = tplSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.namePt.toLowerCase().includes(q) ||
+      t.nameEn.toLowerCase().includes(q) ||
+      t.descPt.toLowerCase().includes(q) ||
+      t.descEn.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div
@@ -106,9 +119,11 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-figure-title"
+        tabIndex={-1}
         className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_64px_rgba(15,23,42,0.24)]"
       >
         {/* Header */}
@@ -165,7 +180,7 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
         </div>
 
         {/* Body */}
-        <div className="sf-scroll flex-1 overflow-y-auto p-5">
+        <div className="sf-scroll flex-1 overflow-y-auto overscroll-contain p-5">
           {tab === 'blank' ? (
             <div className="space-y-5">
               {/* Step 1: Size preset */}
@@ -174,14 +189,17 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
                   {en ? '1. Page / journal format' : '1. Formato da prancheta'}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {JOURNAL_PRESETS.map((p) => {
+                  {JOURNAL_PRESETS.map((p, idx) => {
                     const active = presetId === p.id;
+                    const isLastOdd = JOURNAL_PRESETS.length % 2 === 1 && idx === JOURNAL_PRESETS.length - 1;
                     return (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => setPresetId(p.id)}
                         className={`sf-focus flex items-start justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
+                          isLastOdd ? 'sm:col-span-2' : ''
+                        } ${
                           active
                             ? 'border-teal-500 bg-teal-50/70 ring-1 ring-teal-500/30'
                             : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
@@ -253,16 +271,21 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
             </div>
           ) : (
             <div className="space-y-3">
+              <input
+                type="text"
+                value={tplSearch}
+                onChange={(e) => setTplSearch(e.target.value)}
+                placeholder={en ? 'Search templates (e.g. HPLC, CRISPR, PRISMA, slide)…' : 'Buscar templates (ex.: HPLC, CRISPR, PRISMA, slide, Krebs)…'}
+                className="sf-focus w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white"
+              />
               <div className="flex flex-wrap gap-1.5 text-[11px]">
-                {(
-                  [
-                    { id: 'all', label: en ? 'All' : 'Todos' },
-                    { id: 'biologia', label: en ? 'Biology' : 'Biologia' },
-                    { id: 'analitica', label: en ? 'Analytical' : 'Analítica' },
-                    { id: 'ensaios', label: en ? 'Assays' : 'Ensaios' },
-                    { id: 'editorial', label: 'Editorial' }
-                  ] as const
-                ).map((c) => (
+                {[
+                  { id: 'all' as const, label: en ? `All (${SCIENTIFIC_TEMPLATES.length})` : `Todos (${SCIENTIFIC_TEMPLATES.length})` },
+                  ...TEMPLATE_CATEGORIES.map((c) => ({
+                    id: c.id,
+                    label: en ? c.labelEn : c.labelPt
+                  }))
+                ].map((c) => (
                   <button
                     key={c.id}
                     type="button"
@@ -278,29 +301,40 @@ export function NewFigureModal({ open, onClose, isWelcome = false }: NewFigureMo
                 ))}
               </div>
 
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2.5 sm:grid-cols-2">
                 {filteredTemplates.map((tpl) => (
                   <button
                     key={tpl.id}
                     type="button"
                     onClick={() => {
                       loadScifigDocument(tpl.build());
+                      setStatus(
+                        en
+                          ? `Template “${tpl.nameEn}” loaded.`
+                          : `Template “${tpl.namePt}” carregado.`
+                      );
                       onClose();
                     }}
-                    className="sf-focus flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-teal-500 hover:bg-teal-50/40"
+                    className="sf-focus group flex flex-col rounded-xl border border-slate-200 bg-white p-2.5 text-left transition-[border-color,box-shadow] hover:border-teal-500 hover:bg-teal-50/30 hover:shadow-sm"
                   >
-                    <span
-                      className="mt-0.5 h-3 w-3 shrink-0 rounded-full ring-2 ring-black/5"
-                      style={{ backgroundColor: tpl.accent }}
-                      aria-hidden="true"
+                    <TemplatePreview
+                      templateId={tpl.id}
+                      buildDoc={tpl.build}
+                      alt={en ? tpl.nameEn : tpl.namePt}
+                      className="h-24 w-full group-hover:border-teal-200"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-slate-900">
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: tpl.accent }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-xs font-semibold text-slate-900">
                         {en ? tpl.nameEn : tpl.namePt}
-                      </div>
-                      <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
-                        {en ? tpl.descEn : tpl.descPt}
-                      </div>
+                      </span>
+                    </div>
+                    <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-500">
+                      {en ? tpl.descEn : tpl.descPt}
                     </div>
                   </button>
                 ))}

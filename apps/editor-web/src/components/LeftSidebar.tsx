@@ -2,19 +2,26 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Atom,
+  BarChart3,
   ChevronDown,
   ChevronRight,
+  Clock,
   CopyPlus,
   Database,
   ExternalLink,
   Eye,
   EyeOff,
+  GitBranch,
   GripVertical,
   Layers,
   LayoutGrid,
   Lock,
   Plus,
+  ScanSearch,
   Search,
+  SlidersHorizontal,
+  Sparkles,
   Star,
   Trash2,
   Unlock,
@@ -25,16 +32,32 @@ import {
   JOURNAL_PRESETS,
   PANEL_LAYOUT_TEMPLATES,
   SCIENTIFIC_TEMPLATES,
+  TEMPLATE_CATEGORIES,
   type ScientificTemplateCategory
 } from '@scifig/editor-core';
 import { apiUrl } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.js';
 import { processUploadedImageFile, processUploadedSvgFile } from '../lib/upload-sanitizer.js';
 import { useEditorStore } from '../store/editor-store.js';
+import { TemplatePreview } from './TemplatePreview.js';
 
 type LeftTab = 'library' | 'templates' | 'layers';
-const QUICK_TERMS_PT = ['célula', 'mitocôndria', 'dna', 'hplc', 'atp', 'vírus'];
-const QUICK_TERMS_EN = ['cell', 'mitochondria', 'dna', 'hplc', 'atp', 'virus'];
+const QUICK_TERMS_PT: ReadonlyArray<{ q: string; label: string }> = [
+  { q: 'célula', label: 'Célula' },
+  { q: 'mitocôndria', label: 'Mitocôndria' },
+  { q: 'dna', label: 'DNA' },
+  { q: 'hplc', label: 'HPLC' },
+  { q: 'atp', label: 'ATP' },
+  { q: 'vírus', label: 'Vírus' }
+];
+const QUICK_TERMS_EN: ReadonlyArray<{ q: string; label: string }> = [
+  { q: 'cell', label: 'Cell' },
+  { q: 'mitochondria', label: 'Mitochondria' },
+  { q: 'dna', label: 'DNA' },
+  { q: 'hplc', label: 'HPLC' },
+  { q: 'atp', label: 'ATP' },
+  { q: 'virus', label: 'Virus' }
+];
 
 interface CategoryPreset {
   id: string;
@@ -46,27 +69,40 @@ interface CategoryPreset {
 
 const CATEGORY_GROUPS: ReadonlyArray<{ group: string; groupEn: string; items: readonly CategoryPreset[] }> = [
   {
-    group: 'Química & Analítica',
-    groupEn: 'Chemistry & Analytical',
+    group: 'Química Analítica & Instrumentação',
+    groupEn: 'Analytical Chemistry & Instruments',
     items: [
-      { id: 'cat:analitica', label: 'Química Analítica & HPLC', labelEn: 'Analytical Chemistry & HPLC', query: 'hplc | gc | chromatograph | agilent | column | analytical | spectrometer | burette | titration | vial | syringe' },
-      { id: 'q:hplc', label: 'HPLC, GC & Cromatografia', labelEn: 'HPLC, GC & Chromatography', query: 'hplc | gc | chromatograph | agilent | column | vial | syringe' },
+      { id: 'cat:lcms', label: 'LC-MS, Orbitrap & UHPLC (LabIcons)', labelEn: 'LC-MS, Orbitrap & UHPLC (LabIcons)', category: 'LC-MS & Proteômica (LabIcons)' },
+      { id: 'cat:analitica', label: 'Química Analítica & HPLC', labelEn: 'Analytical Chemistry & HPLC', query: 'hplc | uhplc | gc | chromatograph | agilent | orbitrap | column | analytical | spectrometer | burette | titration | vial | syringe' },
+      { id: 'q:hplc', label: 'HPLC, GC & Cromatografia', labelEn: 'HPLC, GC & Chromatography', query: 'hplc | uhplc | gc | chromatograph | agilent | column | vial | syringe | nlc' },
+      { id: 'q:ms', label: 'Espectrometria de Massa / UV-Vis', labelEn: 'Mass Spec & Spectroscopy', query: 'orbitrap | maldi | timstof | ft-icr | mass spectrometer | spectrophotometer | uv-vis | nmr' },
       { id: 'cat:moleculas', label: 'Moléculas Químicas 2D (ChEMBL)', labelEn: '2D Chemical Molecules (ChEMBL)', category: 'Moléculas Químicas' },
-      { id: 'cat:farmacos', label: 'Fármacos Aprovados (ChEMBL)', labelEn: 'Approved Drugs (ChEMBL)', category: 'Fármacos Aprovados (ChEMBL)' },
       { id: 'cat:quimica', label: 'Química Geral', labelEn: 'General Chemistry', category: 'Química' },
-      { id: 'cat:amino', label: 'Aminoácidos', labelEn: 'Amino Acids', category: 'Amino Acids' },
-      { id: 'cat:compound', label: 'Compostos (Reactome)', labelEn: 'Compounds (Reactome)', category: 'compound' },
-      { id: 'cat:pathway', label: 'Vias Metabólicas & Bioquímica', labelEn: 'Pathways & Biochemistry', category: 'pathway' },
       { id: 'cat:ghs', label: 'Segurança Química (GHS / ADR)', labelEn: 'Chemical Safety (GHS / ADR)', category: 'Segurança Química (GHS)' }
     ]
   },
   {
-    group: 'Laboratório & Vidrarias',
-    groupEn: 'Laboratory & Glassware',
+    group: 'Farmacologia & Bioquímica',
+    groupEn: 'Pharmacology & Biochemistry',
     items: [
-      { id: 'q:vidraria', label: 'Vidrarias (béquer, balão, funil…)', labelEn: 'Glassware (beaker, flask, funnel…)', query: 'beaker | flask | funnel | burette | cylinder | tube | vial | condenser' },
+      { id: 'cat:farmacos', label: 'Fármacos Aprovados (ChEMBL)', labelEn: 'Approved Drugs (ChEMBL)', category: 'Fármacos Aprovados (ChEMBL)' },
+      { id: 'cat:meds', label: 'Medicamentos & Farmácia', labelEn: 'Medications & Pharmacy', category: 'Medicamentos & Farmácia' },
+      { id: 'q:farmacologia', label: 'Receptores, Agonistas & Inibidores', labelEn: 'Receptors, Agonists & Inhibitors', query: 'receptor | agonist | antagonist | inhibitor | gpcr | antibody | kinase | enzyme' },
+      { id: 'cat:amino', label: 'Aminoácidos', labelEn: 'Amino Acids', category: 'Amino Acids' },
+      { id: 'cat:compound', label: 'Compostos (Reactome)', labelEn: 'Compounds (Reactome)', category: 'compound' },
+      { id: 'cat:pathway', label: 'Vias Metabólicas & Bioquímica', labelEn: 'Pathways & Biochemistry', category: 'pathway' },
+      { id: 'q:metabolismo', label: 'Glicólise, Krebs & ATP', labelEn: 'Glycolysis, Krebs & ATP', query: 'glycolysis | krebs | citric | atp | nadh | metabol | mitochondr' }
+    ]
+  },
+  {
+    group: 'Laboratório, Vidrarias & Ensaios',
+    groupEn: 'Laboratory, Glassware & Assays',
+    items: [
+      { id: 'cat:labeqx', label: 'Vidrarias Técnicas (LabEqx)', labelEn: 'Lab Glassware (LabEqx)', category: 'Vidrarias LabEqx' },
+      { id: 'q:vidraria', label: 'Vidrarias (béquer, balão, funil…)', labelEn: 'Glassware (beaker, flask, funnel…)', query: 'beaker | flask | funnel | burette | cylinder | tube | vial | condenser | mortar | pestle | spatula' },
       { id: 'cat:equip', label: 'Equipamentos de Laboratório', labelEn: 'Lab Apparatus & Equipment', category: 'Equipamentos de Laboratório' },
-      { id: 'cat:proc', label: 'Procedimentos', labelEn: 'Procedures', category: 'Procedures' },
+      { id: 'cat:proc', label: 'Procedimentos & Protocolos', labelEn: 'Procedures & Protocols', category: 'Procedures' },
+      { id: 'q:ensaios', label: 'ELISA, Western Blot, PCR & Citometria', labelEn: 'ELISA, Western Blot, PCR & Flow', query: 'elisa | western | blot | pcr | qpcr | gel | electrophoresis | cytometr | plate | 96 well' },
       { id: 'cat:graphs', label: 'Gráficos Científicos', labelEn: 'Scientific Graphs', category: 'Scientific graphs' },
       { id: 'cat:imaging', label: 'Microscopia & Imagem', labelEn: 'Microscopy & Imaging', category: 'Imaging' },
       { id: 'cat:safety', label: 'Símbolos de Segurança', labelEn: 'Safety Symbols', category: 'Safety symbols' },
@@ -74,39 +110,39 @@ const CATEGORY_GROUPS: ReadonlyArray<{ group: string; groupEn: string; items: re
     ]
   },
   {
-    group: 'Sistemas do Corpo & Saúde',
-    groupEn: 'Body Systems & Health',
+    group: 'Anatomia, Sistemas & Saúde',
+    groupEn: 'Anatomy, Systems & Health',
     items: [
-      { id: 'q:reprodutivo', label: 'Aparelho Reprodutivo', labelEn: 'Reproductive System', query: 'ovary | uterus | testis | sperm | oocyte | embryo | placenta | fetus | mammary | prostate | reproductive | vagina | fallopian | contraceptive' },
-      { id: 'q:neuro', label: 'Sistema Nervoso / Neuro', labelEn: 'Nervous System / Neuro', query: 'neuron | brain | synapse | axon | nerve | glial | cerebellum | cortex | astrocyte' },
+      { id: 'cat:fisio', label: 'Fisiologia Humana & Órgãos', labelEn: 'Human Physiology & Organs', category: 'Fisiologia Humana' },
+      { id: 'cat:anat_hi', label: 'Anatomia & Corpo Humano', labelEn: 'Anatomy & Human Body', category: 'Anatomia & Corpo Humano' },
+      { id: 'q:neuro', label: 'Sistema Nervoso / Neurociência', labelEn: 'Nervous System / Neuro', query: 'neuron | brain | synapse | axon | nerve | glial | cerebellum | cortex | astrocyte' },
       { id: 'q:cardio', label: 'Sistema Cardiovascular', labelEn: 'Cardiovascular System', query: 'heart | artery | vein | vessel | capillary | aorta | erythrocyte' },
       { id: 'q:resp', label: 'Sistema Respiratório', labelEn: 'Respiratory System', query: 'lung | trachea | bronchus | alveoli | respiratory | pulmonary' },
       { id: 'q:digest', label: 'Sistema Digestório', labelEn: 'Digestive System', query: 'stomach | liver | intestine | pancreas | colon | esophagus | hepatocyte' },
       { id: 'q:renal', label: 'Sistema Renal / Urinário', labelEn: 'Renal / Urinary System', query: 'kidney | nephron | bladder | renal | glomerulus | ureter' },
+      { id: 'q:reprodutivo', label: 'Aparelho Reprodutivo', labelEn: 'Reproductive System', query: 'ovary | uterus | testis | sperm | oocyte | embryo | placenta | fetus | mammary | prostate | reproductive | vagina | fallopian | contraceptive' },
+      { id: 'cat:imuno', label: 'Imunologia & Sangue', labelEn: 'Immunology & Blood', category: 'Blood Immunology' },
       { id: 'cat:saude', label: 'Saúde & Medicina (Health Icons)', labelEn: 'Health & Medicine (Health Icons)', category: 'Saúde & Medicina' },
-      { id: 'cat:diag', label: 'Diagnósticos & Exames', labelEn: 'Diagnostics & Tests', category: 'Diagnósticos & Exames' },
-      { id: 'cat:meds', label: 'Medicamentos & Farmácia', labelEn: 'Medications & Pharmacy', category: 'Medicamentos & Farmácia' }
+      { id: 'cat:diag', label: 'Diagnósticos & Exames', labelEn: 'Diagnostics & Tests', category: 'Diagnósticos & Exames' }
     ]
   },
   {
-    group: 'Biológicas, Genética & Bioinfo',
-    groupEn: 'Biology, Genetics & Bioinfo',
+    group: 'Biologia Celular, Micro & Molecular',
+    groupEn: 'Cell Biology, Micro & Molecular',
     items: [
-      { id: 'cat:fisio', label: 'Fisiologia Humana', labelEn: 'Human Physiology', category: 'Fisiologia Humana' },
-      { id: 'cat:imuno', label: 'Imunologia & Sangue', labelEn: 'Immunology & Blood', category: 'Blood Immunology' },
-      { id: 'cat:micro', label: 'Microbiologia', labelEn: 'Microbiology', category: 'Microbiologia' },
-      { id: 'cat:virus', label: 'Vírus', labelEn: 'Viruses', category: 'Viruses' },
-      { id: 'cat:parasitas', label: 'Parasitas', labelEn: 'Parasites', category: 'Parasites' },
       { id: 'cat:organelas', label: 'Organelas & Intracelular', labelEn: 'Organelles & Intracellular', category: 'Componentes Intracelulares' },
       { id: 'cat:membrana', label: 'Membrana Celular', labelEn: 'Cell Membrane', category: 'Membrana Celular' },
       { id: 'cat:receptores', label: 'Receptores e Canais', labelEn: 'Receptors & Channels', category: 'Receptores e Canais' },
-      { id: 'cat:dna', label: 'Ácidos Nucleicos / DNA', labelEn: 'Nucleic Acids / DNA', category: 'Ácidos Nucleicos' },
-      { id: 'cat:genetica', label: 'Genética', labelEn: 'Genetics', category: 'Genética' },
-      { id: 'cat:sbol', label: 'Biologia Sintética (SBOL)', labelEn: 'Synthetic Biology (SBOL)', category: 'Biologia Sintética (SBOL)' },
-      { id: 'cat:bioinfo', label: 'Bioinformática & Genômica', labelEn: 'Bioinformatics & Genomics', category: 'Bioinformática & Genômica' },
-      { id: 'cat:tecidos', label: 'Tecidos', labelEn: 'Tissues', category: 'Tecidos' },
       { id: 'cat:cultura', label: 'Cultura Celular', labelEn: 'Cell Culture', category: 'Cell culture' },
       { id: 'cat:tipos', label: 'Tipos Celulares', labelEn: 'Cell Types', category: 'Tipos Celulares' },
+      { id: 'cat:tecidos', label: 'Tecidos', labelEn: 'Tissues', category: 'Tecidos' },
+      { id: 'cat:micro', label: 'Microbiologia & Bactérias', labelEn: 'Microbiology & Bacteria', category: 'Microbiologia' },
+      { id: 'cat:virus', label: 'Vírus & Virologia', labelEn: 'Viruses & Virology', category: 'Viruses' },
+      { id: 'cat:parasitas', label: 'Parasitas', labelEn: 'Parasites', category: 'Parasites' },
+      { id: 'cat:dna', label: 'Ácidos Nucleicos / DNA / RNA', labelEn: 'Nucleic Acids / DNA / RNA', category: 'Ácidos Nucleicos' },
+      { id: 'cat:genetica', label: 'Genética & Biologia Molecular', labelEn: 'Genetics & Molecular Biology', category: 'Genética' },
+      { id: 'cat:sbol', label: 'Biologia Sintética (SBOL)', labelEn: 'Synthetic Biology (SBOL)', category: 'Biologia Sintética (SBOL)' },
+      { id: 'cat:bioinfo', label: 'Bioinformática & Genômica', labelEn: 'Bioinformatics & Genomics', category: 'Bioinformática & Genômica' },
       { id: 'cat:onco', label: 'Oncologia', labelEn: 'Oncology', category: 'Oncologia' },
       { id: 'cat:labanim', label: 'Animais de Lab & Anatomia', labelEn: 'Lab Animals & Anatomy', category: 'Animais de Lab & Anatomia' },
       { id: 'cat:animais', label: 'Modelos Animais', labelEn: 'Animal Models', category: 'Modelos Animais' },
@@ -263,6 +299,8 @@ const SOURCE_NAME_EN: Readonly<Record<string, string>> = {
   phylopic: 'PhyloPic (Silhouettes)',
   chembl: 'ChEMBL (2D Molecules)',
   'lab-equipment': 'Analytical & Lab (HPLC/Glassware)',
+  labicons: 'LabIcons (LC-MS / Orbitrap / UHPLC)',
+  'wikimedia-sci': 'Wikimedia / DBCLS TogoTV / LabEqx',
   healthicons: 'Health Icons (Clinical)',
   'colony-care': 'Colony-Care (Lab & Anatomy)',
   sbol: 'SBOL Visual (Synthetic Biology)',
@@ -285,23 +323,50 @@ const PANEL_LAYOUT_EN: Readonly<Record<string, { name: string; desc: string }>> 
   'four-grid': { name: '4 Panels (2×2)', desc: 'Editorial grid A, B, C, D' }
 };
 
-export function LeftSidebar() {
+interface LeftSidebarProps {
+  mobileMode?: boolean;
+  requestedTab?: LeftTab;
+  requestedSubTab?: 'catalog' | 'uploads';
+  onInserted?: () => void;
+}
+
+export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab, onInserted }: LeftSidebarProps = {}) {
   const { locale, t } = useI18n();
   const en = locale === 'en';
   const [initialFilters] = useState<SavedCatalogFilters>(loadCatalogFilters);
-  const [tab, setTab] = useState<LeftTab>(initialFilters.tab);
-  const [librarySubTab, setLibrarySubTab] = useState<'catalog' | 'uploads'>(initialFilters.librarySubTab);
+  const [tab, setTab] = useState<LeftTab>(requestedTab ?? initialFilters.tab);
+  const [librarySubTab, setLibrarySubTab] = useState<'catalog' | 'uploads'>(requestedSubTab ?? initialFilters.librarySubTab);
+
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab);
+    if (requestedSubTab) setLibrarySubTab(requestedSubTab);
+  }, [requestedTab, requestedSubTab]);
   const [query, setQuery] = useState(initialFilters.query);
   const [selectedSource, setSelectedSource] = useState(initialFilters.selectedSource);
+  const [selectedLicense, setSelectedLicense] = useState<string>('all');
   const [disabledSources, setDisabledSources] = useState<string[]>(loadDisabledSources);
   const [selectedCategoryPresets, setSelectedCategoryPresets] = useState<string[]>(initialFilters.selectedCategoryPresets);
   const [excludeShareAlike, setExcludeShareAlike] = useState(initialFilters.excludeShareAlike);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
   const [catPrefs, setCatPrefs] = useState<SavedCategoryPrefs>(loadCategoryPrefs);
   const [draggedCat, setDraggedCat] = useState<{ scope: string; id: string } | null>(null);
   const [dragOverCatId, setDragOverCatId] = useState<string | null>(null);
   const [showSourcePicker, setShowSourcePicker] = useState(false);
+
+  // Close category/source pickers cleanly with Escape
+  useEffect(() => {
+    if (!showCategoryPicker && !showSourcePicker) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowCategoryPicker(false);
+        setShowSourcePicker(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [showCategoryPicker, showSourcePicker]);
 
   useEffect(() => {
     try {
@@ -429,15 +494,25 @@ export function LeftSidebar() {
   const [importingSource, setImportingSource] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
+  const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
+  const draggedLayerIdRef = useRef<string | null>(null);
+  const [layerDropTarget, setLayerDropTarget] = useState<{ id: string; above: boolean } | null>(null);
   const [editingLayerName, setEditingLayerName] = useState('');
   const [tplFilter, setTplFilter] = useState<'all' | ScientificTemplateCategory | 'mine'>('all');
+  const [tplSubTab, setTplSubTab] = useState<'models' | 'panels'>('models');
+  const [tplShowAll, setTplShowAll] = useState(false);
+  const [showSaveTplForm, setShowSaveTplForm] = useState(false);
   const [tplSearch, setTplSearch] = useState('');
   const [newTplName, setNewTplName] = useState('');
+  const [confirmDeleteTplId, setConfirmDeleteTplId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const doc = useEditorStore((s) => s.doc);
   const catalogItems = useEditorStore((s) => s.catalogItems);
   const catalogTotal = useEditorStore((s) => s.catalogTotal);
+  const recentIcons = useEditorStore((s) => s.recentIcons);
+  const favIcons = useEditorStore((s) => s.favIcons);
+  const toggleFavIcon = useEditorStore((s) => s.toggleFavIcon);
   const sources = useEditorStore((s) => s.sources);
   const loadingCatalog = useEditorStore((s) => s.loadingCatalog);
   const loadingMoreCatalog = useEditorStore((s) => s.loadingMoreCatalog);
@@ -455,7 +530,26 @@ export function LeftSidebar() {
   const applyJournalPresetAction = useEditorStore((s) => s.applyJournalPresetAction);
   const applyPanelTemplateAction = useEditorStore((s) => s.applyPanelTemplateAction);
   const duplicatePanelAction = useEditorStore((s) => s.duplicatePanelAction);
+  const updatePanel = useEditorStore((s) => s.updatePanel);
   const deletePanelAction = useEditorStore((s) => s.deletePanelAction);
+
+  // Allow empty-canvas onboarding pill or Ctrl+K to jump straight to any rail section
+  useEffect(() => {
+    const onOpenTab = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === 'templates') setTab('templates');
+      else if (detail === 'layers') setTab('layers');
+      else if (detail === 'uploads') {
+        setTab('library');
+        setLibrarySubTab('uploads');
+      } else {
+        setTab('library');
+        setLibrarySubTab('catalog');
+      }
+    };
+    window.addEventListener('scirender:open-tab', onOpenTab);
+    return () => window.removeEventListener('scirender:open-tab', onOpenTab);
+  }, []);
   const loadScifigDocument = useEditorStore((s) => s.loadScifigDocument);
   const userTemplates = useEditorStore((s) => s.userTemplates);
   const saveCurrentAsTemplate = useEditorStore((s) => s.saveCurrentAsTemplate);
@@ -466,6 +560,7 @@ export function LeftSidebar() {
   const toggleNodeVisibility = useEditorStore((s) => s.toggleNodeVisibility);
   const toggleNodeLock = useEditorStore((s) => s.toggleNodeLock);
   const moveNodeOrder = useEditorStore((s) => s.moveNodeOrder);
+  const reorderLayer = useEditorStore((s) => s.reorderLayer);
 
   const activePresets = ALL_CATEGORY_PRESETS.filter((p) => selectedCategoryPresets.includes(p.id));
   const selectedCats = activePresets.map((p) => p.category).filter((c): c is string => Boolean(c));
@@ -482,6 +577,7 @@ export function LeftSidebar() {
   const hasAnyFilter =
     Boolean(query.trim()) ||
     selectedSource !== 'all' ||
+    selectedLicense !== 'all' ||
     selectedCategoryPresets.length > 0 ||
     excludeShareAlike ||
     disabledSources.length > 0;
@@ -503,6 +599,7 @@ export function LeftSidebar() {
         source: selectedSource,
         excludeSources: disabledSources,
         category: effectiveCategory,
+        license: selectedLicense,
         excludeShareAlike,
         limit: 60,
         offset: 0,
@@ -510,7 +607,7 @@ export function LeftSidebar() {
       });
     }, 180);
     return () => clearTimeout(timer);
-  }, [effectiveQuery, selectedSource, disabledSources, effectiveCategory, excludeShareAlike, searchCatalog]);
+  }, [effectiveQuery, selectedSource, disabledSources, effectiveCategory, selectedLicense, excludeShareAlike, searchCatalog]);
 
   const loadMoreCatalog = () => {
     if (!hasMoreCatalog || loadingCatalog || loadingMoreCatalog) return;
@@ -519,6 +616,7 @@ export function LeftSidebar() {
       source: selectedSource,
       excludeSources: disabledSources,
       category: effectiveCategory,
+      license: selectedLicense,
       excludeShareAlike,
       limit: 60,
       offset: catalogItems.length,
@@ -564,78 +662,221 @@ export function LeftSidebar() {
   return (
     <aside
       aria-label={en ? 'Resources sidebar' : 'Painel lateral de recursos'}
-      className="flex h-full w-full min-w-0 flex-col bg-white"
+      className={`flex h-full w-full min-w-0 bg-white ${mobileMode ? 'flex-col' : 'flex-row'}`}
     >
-      {/* 3-Tab Switcher */}
-      <div
-        role="tablist"
-        aria-label={en ? 'Left sidebar sections' : 'Seções do painel esquerdo'}
-        className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1 text-[11px]"
-      >
-        {(
-          [
-            { id: 'library', label: t('sidebar.tab.library'), Icon: Database },
-            { id: 'templates', label: t('sidebar.tab.panels'), Icon: LayoutGrid },
-            { id: 'layers', label: `${t('sidebar.tab.layers')} (${doc.nodeOrder.length})`, Icon: Layers }
-          ] as const
-        ).map(({ id, label, Icon }) => {
-          const active = tab === id;
-          return (
+      {/* Mobile full-width horizontal segmented tab bar (desktop rail stays untouched below) */}
+      {mobileMode ? (
+        <nav
+          role="tablist"
+          aria-label={en ? 'Mobile library navigation' : 'Navegação da biblioteca móvel'}
+          className="grid shrink-0 grid-cols-4 gap-1 border-b border-slate-200 bg-slate-50 px-2.5 py-2"
+        >
+          {(
+            [
+              {
+                key: 'icons',
+                label: en ? 'Icons' : 'Ícones',
+                Icon: Database,
+                active: tab === 'library' && librarySubTab === 'catalog',
+                onClick: () => {
+                  setTab('library');
+                  setLibrarySubTab('catalog');
+                }
+              },
+              {
+                key: 'templates',
+                label: 'Templates',
+                Icon: Sparkles,
+                active: tab === 'templates',
+                onClick: () => setTab('templates')
+              },
+              {
+                key: 'uploads',
+                label: 'Uploads',
+                Icon: Upload,
+                active: tab === 'library' && librarySubTab === 'uploads',
+                onClick: () => {
+                  setTab('library');
+                  setLibrarySubTab('uploads');
+                }
+              },
+              {
+                key: 'layers',
+                label: en ? 'Layers' : 'Camadas',
+                Icon: Layers,
+                active: tab === 'layers',
+                onClick: () => setTab('layers')
+              }
+            ] as const
+          ).map(({ key, label, Icon, active, onClick }) => (
             <button
-              key={id}
+              key={key}
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setTab(id)}
-              className={`sf-focus flex items-center justify-center gap-1 rounded-md py-1.5 font-medium transition-colors ${
+              onClick={onClick}
+              className={`sf-focus flex h-10 items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
                 active
-                  ? 'bg-white text-teal-800 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-teal-700 text-white shadow-xs'
+                  : 'bg-white text-slate-600 ring-1 ring-slate-200/80'
               }`}
             >
-              <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{label}</span>
+            </button>
+          ))}
+        </nav>
+      ) : (
+      /* BioRender-style Primary Vertical Icon Rail (single-click access, zero nested clutter) */
+      <nav
+        role="tablist"
+        aria-orientation="vertical"
+        aria-label={en ? 'Studio library navigation' : 'Navegação da biblioteca'}
+        className="flex w-[58px] shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-slate-50 py-2"
+      >
+        {(
+          [
+            {
+              key: 'icons',
+              label: en ? 'Icons' : 'Ícones',
+              Icon: Database,
+              active: tab === 'library' && librarySubTab === 'catalog',
+              onClick: () => {
+                setTab('library');
+                setLibrarySubTab('catalog');
+              }
+            },
+            {
+              key: 'templates',
+              label: 'Templates',
+              Icon: Sparkles,
+              active: tab === 'templates',
+              onClick: () => setTab('templates')
+            },
+            {
+              key: 'uploads',
+              label: 'Uploads',
+              Icon: Upload,
+              badge: userUploads.length > 0 ? userUploads.length : undefined,
+              active: tab === 'library' && librarySubTab === 'uploads',
+              onClick: () => {
+                setTab('library');
+                setLibrarySubTab('uploads');
+              }
+            },
+            {
+              key: 'layers',
+              label: en ? 'Layers' : 'Camadas',
+              Icon: Layers,
+              badge: doc.nodeOrder.length > 0 ? doc.nodeOrder.length : undefined,
+              active: tab === 'layers',
+              onClick: () => setTab('layers')
+            }
+          ] as const
+        ).map((item) => {
+          const { key, label, Icon, active, onClick } = item;
+          const badge = 'badge' in item ? item.badge : undefined;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={onClick}
+              className={`sf-focus relative flex w-[48px] flex-col items-center justify-center gap-1 rounded-xl py-2 text-[9px] font-semibold transition-colors ${
+                active
+                  ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200/80'
+                  : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900'
+              }`}
+            >
+              <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-700' : ''}`} aria-hidden="true" />
+              <span className="max-w-full truncate leading-none">{label}</span>
+              {badge !== undefined && (
+                <span className="absolute top-1 right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-teal-600 px-1 text-[8px] font-bold text-white tabular-nums">
+                  {badge > 99 ? '99+' : badge}
+                </span>
+              )}
             </button>
           );
         })}
-      </div>
+        <div className="mt-auto space-y-0.5 pt-1.5">
+          <button
+            type="button"
+            title={en ? '2D Chemical Structures (Free ChEMBL API)' : 'Moléculas 2D (ChEMBL Gratuito)'}
+            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-chem'))}
+            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-semibold text-slate-600 hover:bg-slate-200/60 hover:text-teal-800"
+          >
+            <Atom className="h-4 w-4 text-teal-700" aria-hidden="true" />
+            <span className="leading-none">{en ? 'Chem' : 'Quím.'}</span>
+          </button>
+          <button
+            type="button"
+            title={en ? 'Text-to-Protocol Flowchart Wizard' : 'Assistente de Fluxograma de Protocolo'}
+            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-flow-wizard'))}
+            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-semibold text-slate-600 hover:bg-slate-200/60 hover:text-teal-800"
+          >
+            <GitBranch className="h-4 w-4 text-teal-700" aria-hidden="true" />
+            <span className="leading-none">{en ? 'Flow' : 'Fluxo'}</span>
+          </button>
+          <button
+            type="button"
+            title={en ? 'Scientific Chart Generator (CSV, Error bars, R²)' : 'Gerador de Gráficos Científicos (CSV, Erro, R²)'}
+            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-charts'))}
+            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-semibold text-slate-600 hover:bg-slate-200/60 hover:text-teal-800"
+          >
+            <BarChart3 className="h-4 w-4 text-teal-700" aria-hidden="true" />
+            <span className="leading-none">{en ? 'Charts' : 'Gráficos'}</span>
+          </button>
+          <button
+            type="button"
+            title={en ? 'AI Visual Search (photo/image)' : 'Busca Visual IA (foto/imagem)'}
+            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-visual-search'))}
+            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl bg-teal-50/80 py-1 text-[9px] font-semibold text-teal-800 ring-1 ring-teal-200/70 hover:bg-teal-100"
+          >
+            <ScanSearch className="h-4 w-4 text-teal-700" aria-hidden="true" />
+            <span className="leading-none">{en ? 'Photo' : 'Foto IA'}</span>
+          </button>
+          <button
+            type="button"
+            title={en ? 'Quick search (Ctrl+K)' : 'Busca rápida (Ctrl+K)'}
+            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-palette'))}
+            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-medium text-slate-400 hover:bg-slate-200/60 hover:text-teal-700"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+            <span className="leading-none">Ctrl+K</span>
+          </button>
+        </div>
+      </nav>
+      )}
+
+      {/* Content Drawer */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
 
       {/* TAB 1: Library */}
       {tab === 'library' && (
         <div className="flex min-h-0 flex-1 flex-col">
-          {/* Sub-switcher: Catalog vs Meus Uploads */}
-          <div className="grid grid-cols-2 gap-1 border-b border-slate-100 bg-slate-50/60 px-2.5 py-1.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setLibrarySubTab('catalog')}
-              className={`sf-focus rounded-md py-1 font-medium transition-colors ${
-                librarySubTab === 'catalog'
-                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t('sidebar.sub.catalog')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setLibrarySubTab('uploads')}
-              className={`sf-focus rounded-md py-1 font-medium transition-colors tabular-nums ${
-                librarySubTab === 'uploads'
-                  ? 'bg-white text-teal-800 shadow-xs ring-1 ring-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t('sidebar.sub.uploads')} ({userUploads.length})
-            </button>
-          </div>
+          {/* Sub-header (hidden on mobile catalog so icons start immediately above the fold) */}
+          {(!mobileMode || librarySubTab === 'uploads') && (
+            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+              <span className="text-[11px] font-semibold text-slate-900">
+                {librarySubTab === 'uploads'
+                  ? `${t('sidebar.sub.uploads')} (${userUploads.length})`
+                  : en ? 'Scientific Icons' : 'Ícones Científicos'}
+              </span>
+            </div>
+          )}
 
-          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-1 border-b border-slate-100 px-2.5 py-2 ${
+              mobileMode && librarySubTab === 'catalog' ? 'hidden' : ''
+            }`}
+          >
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="sf-focus flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+              className="sf-focus flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 transition-colors hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
             >
-              <Upload className="h-3 w-3" aria-hidden="true" />
+              <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>{t('sidebar.uploadBtn')}</span>
             </button>
             <input
@@ -650,7 +891,7 @@ export function LeftSidebar() {
               type="button"
               onClick={() => setShowSourcesDrawer((v) => !v)}
               aria-expanded={showSourcesDrawer}
-              className="sf-focus flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 transition-colors hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
+              className="sf-focus flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-700 transition-colors hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
             >
               <span
                 aria-hidden="true"
@@ -847,7 +1088,10 @@ export function LeftSidebar() {
                     >
                       <button
                         type="button"
-                        onClick={() => insertSavedUserUpload(rec)}
+                        onClick={() => {
+                          insertSavedUserUpload(rec);
+                          onInserted?.();
+                        }}
                         title={`Clique para inserir “${rec.title}” na prancheta`}
                         className="sf-focus flex flex-col text-left"
                       >
@@ -883,55 +1127,103 @@ export function LeftSidebar() {
           ) : (
             <>
           <div className="space-y-2 border-b border-slate-100 p-3">
-            <div className="relative">
-              <label htmlFor="catalog-search" className="sr-only">
-                Buscar ícones científicos em português ou inglês
-              </label>
-              <Search
-                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-                aria-hidden="true"
-              />
-              <input
-                id="catalog-search"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('sidebar.searchPlaceholder')}
-                className="sf-focus w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-7 pl-8 text-xs text-slate-900 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:border-teal-600 focus:bg-white"
-              />
-              {query && (
+            {(() => {
+              const activeFilterCount =
+                (selectedCategoryPresets.length > 0 ? 1 : 0) +
+                (selectedSource !== 'all' || disabledSources.length > 0 ? 1 : 0) +
+                (selectedLicense !== 'all' ? 1 : 0) +
+                (excludeShareAlike ? 1 : 0);
+              return (
+                <>
+            <div className="flex items-center gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <label htmlFor="catalog-search" className="sr-only">
+                  Buscar ícones científicos em português ou inglês
+                </label>
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="catalog-search"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={mobileMode ? (en ? 'Search icons (PT/EN)…' : 'Buscar ícones…') : t('sidebar.searchPlaceholder')}
+                  className={`sf-focus w-full rounded-lg border border-slate-200 bg-slate-50 pr-12 pl-8 text-xs text-slate-900 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:border-teal-600 focus:bg-white ${
+                    mobileMode ? 'py-2.5' : 'py-2'
+                  }`}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    aria-label="Limpar busca"
+                    className="sf-focus absolute top-1/2 right-7 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setQuery('')}
-                  aria-label="Limpar busca"
-                  className="sf-focus absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                  onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-visual-search'))}
+                  aria-label={en ? 'Search by photo (AI Visual Search)' : 'Buscar por foto (IA visual)'}
+                  title={en ? 'Search by photo (free local AI)' : 'Buscar por foto (IA local gratuita)'}
+                  className="sf-focus absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-teal-700 hover:bg-teal-50"
                 >
-                  <X className="h-3 w-3" aria-hidden="true" />
+                  <ScanSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              {mobileMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowMobileFilters((v) => !v)}
+                  aria-expanded={showMobileFilters}
+                  className={`sf-focus flex h-[40px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
+                    showMobileFilters || activeFilterCount > 0
+                      ? 'border-teal-500 bg-teal-50 text-teal-900'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{en ? 'Filters' : 'Filtros'}</span>
+                  {activeFilterCount > 0 && (
+                    <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-teal-700 px-1 text-[9px] font-bold text-white tabular-nums">
+                      {activeFilterCount}
+                    </span>
+                  )}
                 </button>
               )}
             </div>
 
-            <div className="flex flex-wrap gap-1" aria-label={en ? 'Quick search terms' : 'Sugestões rápidas de busca'}>
-              {(en ? QUICK_TERMS_EN : QUICK_TERMS_PT).map((term) => {
-                const active = query.toLowerCase() === term;
+            <div
+              className={mobileMode ? 'sf-scroll flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5' : 'flex flex-wrap gap-1'}
+              aria-label={en ? 'Quick search terms' : 'Sugestões rápidas de busca'}
+            >
+              {(en ? QUICK_TERMS_EN : QUICK_TERMS_PT).map((item) => {
+                const active = query.toLowerCase() === item.q;
                 return (
                   <button
-                    key={term}
+                    key={item.q}
                     type="button"
-                    onClick={() => setQuery(active ? '' : term)}
-                    className={`sf-focus rounded-full px-2 py-0.5 text-[10px] font-medium capitalize transition-colors ${
+                    onClick={() => setQuery(active ? '' : item.q)}
+                    className={`sf-focus shrink-0 rounded-full font-medium transition-colors ${
+                      mobileMode ? 'px-2.5 py-1 text-[11px]' : 'px-2 py-0.5 text-[10px]'
+                    } ${
                       active
                         ? 'bg-teal-700 text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-teal-50 hover:text-teal-800'
                     }`}
                   >
-                    {term}
+                    {item.label}
                   </button>
                 );
               })}
             </div>
+
+            <div className={mobileMode && !showMobileFilters ? 'hidden' : 'space-y-2'}>
 
             {/* Multi-select Categories */}
             <div className="relative space-y-1.5">
@@ -1360,6 +1652,7 @@ export function LeftSidebar() {
                     onClick={() => {
                       setQuery('');
                       setSelectedSource('all');
+                      setSelectedLicense('all');
                       setSelectedCategoryPresets([]);
                       setExcludeShareAlike(false);
                     }}
@@ -1463,15 +1756,42 @@ export function LeftSidebar() {
               )}
             </div>
 
-            <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-slate-600">
-              <input
-                type="checkbox"
-                checked={excludeShareAlike}
-                onChange={(e) => setExcludeShareAlike(e.target.checked)}
-                className="h-3 w-3 shrink-0 accent-teal-700"
-              />
-              <span>{t('sidebar.noShareAlike')}</span>
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap gap-1 text-[9px]" role="group" aria-label={en ? 'License filter' : 'Filtro de licença'}>
+                {(
+                  [
+                    { id: 'all', label: en ? 'All lic.' : 'Todas' },
+                    { id: 'CC0', label: 'CC0' },
+                    { id: 'CC-BY', label: 'CC-BY' },
+                    { id: 'MIT', label: 'MIT' }
+                  ] as const
+                ).map((lic) => (
+                  <button
+                    key={lic.id}
+                    type="button"
+                    aria-pressed={selectedLicense === lic.id}
+                    onClick={() => setSelectedLicense(lic.id)}
+                    className={`sf-focus rounded-full border px-1.5 py-0.5 font-semibold transition-colors ${
+                      selectedLicense === lic.id
+                        ? 'border-teal-600 bg-teal-700 text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:text-teal-800'
+                    }`}
+                  >
+                    {lic.label}
+                  </button>
+                ))}
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-1 text-[10px] text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={excludeShareAlike}
+                  onChange={(e) => setExcludeShareAlike(e.target.checked)}
+                  className="h-3 w-3 shrink-0 accent-teal-700"
+                />
+                <span>{t('sidebar.noShareAlike')}</span>
+              </label>
+            </div>
 
             {disabledSources.length > 0 && (
               <div className="flex items-center justify-between rounded-md bg-amber-50 px-2 py-1 text-[10px] text-amber-900 ring-1 ring-amber-200/70">
@@ -1485,69 +1805,200 @@ export function LeftSidebar() {
                 </button>
               </div>
             )}
+            {mobileMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="sf-focus inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t('sidebar.uploadBtn')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSourcesDrawer((v) => !v)}
+                    aria-expanded={showSourcesDrawer}
+                    className="sf-focus inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${activeCount > 0 ? 'bg-teal-600' : 'bg-slate-400'}`}
+                    />
+                    <span className="tabular-nums">{activeCount}/{sources.length}</span>
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSource('all');
+                        setSelectedLicense('all');
+                        setSelectedCategoryPresets([]);
+                        setExcludeShareAlike(false);
+                        setDisabledSources([]);
+                      }}
+                      className="sf-focus rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-600"
+                    >
+                      {t('common.clear')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileFilters(false)}
+                    className="sf-focus rounded-lg bg-[#0b6e66] px-3.5 py-1.5 text-[11px] font-semibold text-white"
+                  >
+                    {en ? 'View icons' : 'Ver ícones'}
+                  </button>
+                </div>
+              </div>
+            )}
+            </div>
+                </>
+              );
+            })()}
           </div>
 
-          <div className="flex items-center justify-between px-3.5 py-2 text-[10px] font-medium text-slate-500 tabular-nums">
+          <div className="flex items-center justify-between px-3.5 py-1.5 text-[10px] font-medium text-slate-500 tabular-nums">
             <span>
               {loadingCatalog
                 ? t('sidebar.searching')
                 : `${catalogItems.length.toLocaleString(locale)} ${t('sidebar.ofItems')} ${catalogTotal.toLocaleString(locale)} ${t('sidebar.items')}`}
             </span>
-            <span className="text-slate-400">{t('sidebar.clickToInsert')}</span>
+            <span className="text-slate-400">{mobileMode ? (en ? 'Tap to insert' : 'Toque p/ inserir') : t('sidebar.clickToInsert')}</span>
           </div>
+
+          {/* BioRender-style Pinned Favorites & Recently Used Icon Shelves */}
+          {(favIcons.length > 0 || recentIcons.length > 0) && !query.trim() && selectedCategoryPresets.length === 0 && (
+            <div className="space-y-2 border-b border-slate-100 bg-slate-50/70 px-3 py-2">
+              {favIcons.length > 0 && (
+                <div>
+                  <div className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-amber-700">
+                    <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-500" aria-hidden="true" />
+                    <span>{en ? 'Pinned icons' : 'Ícones favoritos'} ({favIcons.length})</span>
+                  </div>
+                  <div className="flex gap-1.5 overflow-x-auto pb-0.5 sf-scroll">
+                    {favIcons.slice(0, 12).map((item) => (
+                      <button
+                        key={`fav-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                      void addIconToCanvas(item);
+                      onInserted?.();
+                    }}
+                        title={item.titleEn}
+                        className="sf-focus flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-slate-50/90 p-1 hover:border-teal-500"
+                      >
+                        <img src={apiUrl(item.thumbnailUrl)} alt={item.titleEn} width={32} height={32} className="max-h-8 max-w-full object-contain" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {recentIcons.length > 0 && (
+                <div>
+                  <div className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide text-slate-500">
+                    <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>{en ? 'Recently used' : 'Usados recentemente'}</span>
+                  </div>
+                  <div className="flex gap-1.5 overflow-x-auto pb-0.5 sf-scroll">
+                    {recentIcons.slice(0, 10).map((item) => (
+                      <button
+                        key={`rec-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                      void addIconToCanvas(item);
+                      onInserted?.();
+                    }}
+                        title={item.titleEn}
+                        className="sf-focus flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50/90 p-1 hover:border-teal-500"
+                      >
+                        <img src={apiUrl(item.thumbnailUrl)} alt={item.titleEn} width={28} height={28} className="max-h-7 max-w-full object-contain" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div
             ref={gridRef}
             onScroll={handleGridScroll}
-            className="sf-scroll grid flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] content-start gap-2 overflow-y-auto px-3 pb-3"
+            className="sf-scroll grid flex-1 grid-cols-[repeat(auto-fill,minmax(108px,1fr))] content-start gap-2 overflow-y-auto px-2.5 pb-3"
           >
             {loadingCatalog && catalogItems.length === 0 &&
               Array.from({ length: 8 }).map((_, idx) => (
                 <div key={idx} className="h-28 animate-pulse rounded-xl border border-slate-100 bg-slate-100/80" aria-hidden="true" />
               ))}
 
-            {catalogItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-scirender-icon', JSON.stringify(item));
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-                onClick={() => void addIconToCanvas(item)}
-                title={`${item.titlePt}\n${item.source} · ${item.author} · ${item.license}`}
-                className="sf-focus group relative flex cursor-grab flex-col rounded-xl border border-slate-200/90 bg-white p-2 text-left transition-[color,border-color,box-shadow] hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)] active:cursor-grabbing"
-              >
-                <div className="relative flex h-[72px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
-                  <img
-                    src={apiUrl(item.thumbnailUrl)}
-                    alt={item.titleEn}
-                    width={64}
-                    height={64}
-                    loading="lazy"
-                    className="max-h-14 max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-teal-700 text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100"
+            {catalogItems.map((item) => {
+              const isFav = favIcons.some((x) => x.id === item.id);
+              return (
+                <div
+                  key={item.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-scirender-icon', JSON.stringify(item));
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  className="group relative flex cursor-grab flex-col rounded-xl border border-slate-200/85 bg-white p-1.5 text-left transition-[color,border-color,box-shadow] hover:border-teal-500 hover:shadow-[0_4px_14px_rgba(11,110,102,0.12)] active:cursor-grabbing"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void addIconToCanvas(item);
+                      onInserted?.();
+                    }}
+                    title={`${item.titlePt}\n${item.source} · ${item.author} · ${item.license}`}
+                    className="sf-focus flex flex-col text-left"
                   >
-                    <Plus className="h-3 w-3" />
-                  </span>
-                </div>
-                <div className="mt-2 w-full truncate text-[11px] font-medium text-slate-800">{item.titleEn}</div>
-                <div className="mt-0.5 flex w-full items-center justify-between gap-1 text-[9px] text-slate-500">
-                  <span className="truncate">{item.source}</span>
-                  <span
-                    className={`shrink-0 rounded px-1 py-0.5 font-medium ${
-                      item.shareAlike ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                    <div className="relative flex h-[66px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
+                      <img
+                        src={apiUrl(item.thumbnailUrl)}
+                        alt={item.titleEn}
+                        width={56}
+                        height={56}
+                        loading="lazy"
+                        className="max-h-12 max-w-full object-contain transition-transform duration-150 group-hover:scale-110"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-1 bottom-1 flex h-5 w-5 items-center justify-center rounded-full bg-teal-700 text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </span>
+                    </div>
+                    <div className="mt-1.5 w-full truncate text-[10px] font-medium text-slate-800">{item.titleEn}</div>
+                    <div className="mt-0.5 flex w-full items-center justify-between gap-1 text-[8.5px] text-slate-500">
+                      <span className="truncate">{item.source}</span>
+                      <span
+                        className={`shrink-0 rounded px-1 py-0.5 font-medium ${
+                          item.shareAlike ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {item.license}
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleFavIcon(item);
+                    }}
+                    aria-label={isFav ? (en ? 'Remove favorite icon' : 'Remover dos favoritos') : en ? 'Pin icon to favorites' : 'Favoritar ícone'}
+                    className={`sf-focus absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-full bg-white/95 shadow-xs transition-opacity ${
+                      isFav ? 'text-amber-500 opacity-100' : 'text-slate-300 opacity-0 hover:text-amber-500 group-hover:opacity-100'
                     }`}
                   >
-                    {item.license}
-                  </span>
+                    <Star className={`h-3 w-3 ${isFav ? 'fill-amber-400' : ''}`} aria-hidden="true" />
+                  </button>
                 </div>
-              </button>
-            ))}
+              );
+            })}
 
             {!loadingCatalog && catalogItems.length === 0 && (
               <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-8 text-center">
@@ -1578,122 +2029,209 @@ export function LeftSidebar() {
 
       {/* TAB 2: Templates & Panels */}
       {tab === 'templates' && (
-        <div className="sf-scroll flex-1 space-y-5 overflow-y-auto p-3.5 text-xs">
-          {/* Ready Scientific Templates Gallery */}
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-semibold text-slate-900">
-                {en ? 'Scientific Templates' : 'Templates Científicos'} ({SCIENTIFIC_TEMPLATES.length + userTemplates.length})
-              </h3>
-            </div>
-
-            {/* Save current figure as reusable local template */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveCurrentAsTemplate(newTplName.trim() || doc.document.title);
-                setNewTplName('');
-              }}
-              className="flex gap-1.5 rounded-lg border border-teal-200 bg-teal-50/50 p-1.5"
-            >
-              <input
-                type="text"
-                value={newTplName}
-                onChange={(e) => setNewTplName(e.target.value)}
-                placeholder={en ? 'Save current as template…' : 'Salvar figura como template…'}
-                className="sf-focus min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px]"
-              />
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
+          {/* Pinned 2-subtab header so Journal Presets & Panel Layouts are never buried at the bottom */}
+          <div className="shrink-0 space-y-2 border-b border-slate-100 bg-slate-50/70 px-3 pt-2.5 pb-2">
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-0.5">
               <button
-                type="submit"
-                className="sf-focus shrink-0 rounded bg-[#0b6e66] px-2 py-1 text-[10px] font-medium text-white hover:bg-[#085952]"
+                type="button"
+                onClick={() => setTplSubTab('models')}
+                aria-pressed={tplSubTab === 'models'}
+                className={`sf-focus flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                  tplSubTab === 'models'
+                    ? 'bg-[#0b6e66] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
               >
-                {en ? 'Save' : 'Salvar'}
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {en ? `Templates (${SCIENTIFIC_TEMPLATES.length + userTemplates.length})` : `Modelos (${SCIENTIFIC_TEMPLATES.length + userTemplates.length})`}
+                </span>
               </button>
-            </form>
-
-            {/* Search templates */}
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-              <input
-                type="text"
-                value={tplSearch}
-                onChange={(e) => setTplSearch(e.target.value)}
-                placeholder={en ? 'Search templates…' : 'Buscar templates…'}
-                className="sf-focus w-full rounded-md border border-slate-200 bg-white py-1 pr-6 pl-7 text-[10px]"
-              />
-              {tplSearch && (
-                <button
-                  type="button"
-                  onClick={() => setTplSearch('')}
-                  className="absolute top-1/2 right-1.5 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            {/* Category filter chips */}
-            <div className="flex flex-wrap gap-1 text-[10px]">
-              {(
-                [
-                  { id: 'all', label: en ? 'All' : 'Todos' },
-                  { id: 'biologia', label: en ? 'Biology' : 'Biologia' },
-                  { id: 'analitica', label: en ? 'Analytical' : 'Analítica' },
-                  { id: 'ensaios', label: en ? 'Assays' : 'Ensaios' },
-                  { id: 'editorial', label: 'Editorial' },
-                  { id: 'mine', label: en ? `Mine (${userTemplates.length})` : `Meus (${userTemplates.length})` }
-                ] as const
-              ).map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setTplFilter(chip.id)}
-                  className={`sf-focus rounded-full border px-2 py-0.5 font-medium transition-colors ${
-                    tplFilter === chip.id
-                      ? 'border-teal-500 bg-teal-50 text-teal-800'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-
-            {/* User-saved templates */}
-            {(tplFilter === 'all' || tplFilter === 'mine') && userTemplates.length > 0 && (
-              <div className="space-y-1.5">
-                {userTemplates.map((tpl) => (
-                  <div
-                    key={tpl.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/40 px-2.5 py-2"
+              <button
+                type="button"
+                onClick={() => setTplSubTab('panels')}
+                aria-pressed={tplSubTab === 'panels'}
+                className={`sf-focus flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                  tplSubTab === 'panels'
+                    ? 'bg-[#0b6e66] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {en ? 'Panels' : 'Painéis'}
+                </span>
+                {doc.panels.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 text-[9px] font-bold tabular-nums ${
+                      tplSubTab === 'panels' ? 'bg-white/25 text-white' : 'bg-teal-100 text-teal-800'
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => openUserTemplate(tpl)}
-                      className="sf-focus min-w-0 flex-1 text-left"
-                    >
-                      <div className="truncate font-semibold text-slate-900">{tpl.title}</div>
-                      <div className="text-[10px] text-slate-500 tabular-nums">
-                        {en ? 'Local template' : 'Template local'} · {tpl.panelCount}P · {tpl.nodeCount} {en ? 'items' : 'itens'}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void deleteUserTemplate(tpl.id)}
-                      aria-label={en ? `Delete template ${tpl.title}` : `Remover template ${tpl.title}`}
-                      className="sf-focus shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+                    {doc.panels.length}
+                  </span>
+                )}
+              </button>
+            </div>
 
-            {/* Built-in scientific templates */}
-            {tplFilter !== 'mine' && (
-              <div className="space-y-1.5">
-                {SCIENTIFIC_TEMPLATES.filter((tItem) => {
+            {tplSubTab === 'models' && (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                    <input
+                      type="text"
+                      value={tplSearch}
+                      onChange={(e) => setTplSearch(e.target.value)}
+                      placeholder={en ? 'Search templates…' : 'Buscar templates…'}
+                      className="sf-focus w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-6 pl-7 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-teal-600"
+                    />
+                    {tplSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setTplSearch('')}
+                        aria-label="Limpar busca"
+                        className="absolute top-1/2 right-1.5 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveTplForm((v) => !v)}
+                    aria-expanded={showSaveTplForm}
+                    title={en ? 'Save current figure as a reusable template' : 'Salvar figura atual como template'}
+                    className={`sf-focus flex h-[30px] shrink-0 items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold transition-colors ${
+                      showSaveTplForm
+                        ? 'border-teal-500 bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-teal-800 hover:border-teal-400 hover:bg-teal-50'
+                    }`}
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <span>{en ? 'Save' : 'Salvar'}</span>
+                  </button>
+                </div>
+
+                {showSaveTplForm && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveCurrentAsTemplate(newTplName.trim() || doc.document.title);
+                      setNewTplName('');
+                      setShowSaveTplForm(false);
+                    }}
+                    className="flex gap-1.5 rounded-lg border border-teal-200 bg-teal-50/60 p-1.5"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newTplName}
+                      onChange={(e) => setNewTplName(e.target.value)}
+                      placeholder={en ? 'Template name…' : 'Nome do novo template…'}
+                      className="sf-focus min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 text-[10px]"
+                    />
+                    <button
+                      type="submit"
+                      className="sf-focus shrink-0 rounded bg-[#0b6e66] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#085952]"
+                    >
+                      {en ? 'Save' : 'OK'}
+                    </button>
+                  </form>
+                )}
+
+                {/* Compact single-row horizontal scrollable category chips */}
+                <div className="sf-scroll flex flex-nowrap gap-1 overflow-x-auto pb-0.5 text-[10px]">
+                  {[
+                    { id: 'all' as const, label: en ? 'All' : 'Todos' },
+                    { id: 'mine' as const, label: en ? `Mine (${userTemplates.length})` : `Meus (${userTemplates.length})` },
+                    ...TEMPLATE_CATEGORIES.map((c) => ({
+                      id: c.id,
+                      label: en ? c.labelEn : c.labelPt
+                    }))
+                  ].map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => {
+                        setTplFilter(chip.id);
+                        setTplShowAll(false);
+                      }}
+                      className={`sf-focus shrink-0 rounded-full border px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${
+                        tplFilter === chip.id
+                          ? 'border-teal-600 bg-teal-700 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:text-teal-800'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          {tplSubTab === 'models' ? (
+            <div className="sf-scroll flex-1 space-y-2.5 overflow-y-auto p-3">
+              {/* User-saved templates */}
+              {(tplFilter === 'all' || tplFilter === 'mine') && userTemplates.length > 0 && (
+                <div className="space-y-1.5">
+                  {userTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/40 px-2.5 py-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openUserTemplate(tpl);
+                          onInserted?.();
+                        }}
+                        className="sf-focus min-w-0 flex-1 text-left"
+                      >
+                        <div className="truncate font-semibold text-slate-900">{tpl.title}</div>
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          {en ? 'Local template' : 'Template local'} · {tpl.panelCount}P · {tpl.nodeCount} {en ? 'items' : 'itens'}
+                        </div>
+                      </button>
+                      {confirmDeleteTplId === tpl.id ? (
+                        <div className="flex shrink-0 items-center gap-1 rounded border border-red-200 bg-red-50 px-1 py-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void deleteUserTemplate(tpl.id);
+                              setConfirmDeleteTplId(null);
+                            }}
+                            className="sf-focus rounded px-1 py-0.5 text-[9px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            {en ? 'Yes' : 'Sim'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTplId(null)}
+                            className="sf-focus rounded px-1 py-0.5 text-[9px] text-slate-600 hover:bg-white"
+                          >
+                            {en ? 'No' : 'Não'}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTplId(tpl.id)}
+                          aria-label={en ? `Delete template ${tpl.title}` : `Remover template ${tpl.title}`}
+                          className="sf-focus shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Built-in scientific templates in compact 2-column grid with Show All toggle */}
+              {tplFilter !== 'mine' && (() => {
+                const matching = SCIENTIFIC_TEMPLATES.filter((tItem) => {
                   if (tplFilter !== 'all' && tItem.category !== tplFilter) return false;
                   const q = tplSearch.trim().toLowerCase();
                   if (!q) return true;
@@ -1703,144 +2241,215 @@ export function LeftSidebar() {
                     tItem.descPt.toLowerCase().includes(q) ||
                     tItem.descEn.toLowerCase().includes(q)
                   );
-                }).map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => loadScifigDocument(tpl.build())}
-                    className="sf-focus flex w-full items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-left transition-colors hover:border-teal-400 hover:bg-teal-50/40"
-                  >
-                    <span
-                      className="mt-0.5 h-3 w-3 shrink-0 rounded-full ring-2 ring-black/5"
-                      style={{ backgroundColor: tpl.accent }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-slate-900">
-                        {en ? tpl.nameEn : tpl.namePt}
-                      </div>
-                      <div className="mt-0.5 text-[10px] leading-snug text-slate-500">
-                        {en ? tpl.descEn : tpl.descPt}
-                      </div>
+                });
+                const isFiltering = tplFilter !== 'all' || tplSearch.trim().length > 0;
+                const INITIAL_CAP = 8;
+                const visibleTpls = isFiltering || tplShowAll ? matching : matching.slice(0, INITIAL_CAP);
+                const hiddenCount = matching.length - visibleTpls.length;
+
+                if (matching.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-6 text-center text-[11px] text-slate-500">
+                      {en ? 'No templates match this search.' : 'Nenhum template encontrado.'}
                     </div>
-                  </button>
-                ))}
-              </div>
-            )}
+                  );
+                }
 
-            {tplFilter === 'mine' && userTemplates.length === 0 && (
-              <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-[11px] text-slate-500">
-                {en
-                  ? 'No saved templates yet. Use the field above to save your current figure.'
-                  : 'Nenhum template salvo ainda. Use o campo acima para salvar a figura atual.'}
-              </p>
-            )}
-          </section>
-
-          <section>
-            <h3 className="mb-2 text-[11px] font-semibold text-slate-900">{t('sidebar.journalPresets')}</h3>
-            <div className="space-y-1.5">
-              {JOURNAL_PRESETS.map((preset) => {
-                const active =
-                  doc.document.unit === preset.unit &&
-                  Math.abs(doc.document.width - preset.width) < 0.5 &&
-                  Math.abs(doc.document.height - preset.height) < 0.5;
                 return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => applyJournalPresetAction(preset.id)}
-                    className={`sf-focus flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                      active
-                        ? 'border-teal-500 bg-teal-50/70'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-slate-900">
-                        {en ? JOURNAL_PRESET_EN[preset.id]?.name ?? preset.name : preset.name}
-                      </div>
-                      <div className="text-[10px] text-slate-500">
-                        {en ? JOURNAL_PRESET_EN[preset.id]?.desc ?? preset.description : preset.description}
-                      </div>
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      {visibleTpls.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          title={en ? `${tpl.nameEn} — ${tpl.descEn}` : `${tpl.namePt} — ${tpl.descPt}`}
+                          onClick={() => {
+                            loadScifigDocument(tpl.build());
+                            setStatus(
+                              en
+                                ? `Template “${tpl.nameEn}” loaded.`
+                                : `Template “${tpl.namePt}” carregado.`
+                            );
+                            onInserted?.();
+                          }}
+                          className="sf-focus group flex flex-col rounded-xl border border-slate-200 bg-white p-1.5 text-left transition-[border-color,box-shadow] hover:border-teal-500 hover:bg-teal-50/30 hover:shadow-sm"
+                        >
+                          <TemplatePreview
+                            templateId={tpl.id}
+                            buildDoc={tpl.build}
+                            alt={en ? tpl.nameEn : tpl.namePt}
+                            className="h-[68px] w-full group-hover:border-teal-200"
+                          />
+                          <div className="mt-1.5 flex items-center gap-1">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: tpl.accent }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate text-[10px] font-semibold leading-tight text-slate-900">
+                              {en ? tpl.nameEn : tpl.namePt}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
                     </div>
-                    <span className="shrink-0 pl-2 text-[10px] text-slate-600 tabular-nums">
-                      {Math.round(preset.width)}×{Math.round(preset.height)}
-                    </span>
-                  </button>
+
+                    {!isFiltering && matching.length > INITIAL_CAP && (
+                      <button
+                        type="button"
+                        onClick={() => setTplShowAll((v) => !v)}
+                        className="sf-focus w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-teal-800 transition-colors hover:border-teal-400 hover:bg-teal-50"
+                      >
+                        {tplShowAll
+                          ? en ? 'Show fewer templates' : 'Mostrar menos templates'
+                          : en ? `Show all templates (+${hiddenCount})` : `Ver todos os templates (+${hiddenCount})`}
+                      </button>
+                    )}
+                  </div>
                 );
-              })}
-            </div>
-          </section>
+              })()}
 
-          <section>
-            <h3 className="mb-2 text-[11px] font-semibold text-slate-900">{t('sidebar.panelLayouts')}</h3>
-            <div className="grid grid-cols-2 gap-1.5">
-              {PANEL_LAYOUT_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => applyPanelTemplateAction(tpl.id)}
-                  className="sf-focus rounded-lg border border-slate-200 bg-white p-2 text-left transition-colors hover:border-teal-400 hover:bg-teal-50/40"
-                >
-                  <div className="text-[11px] font-semibold text-slate-900">
-                    {en ? PANEL_LAYOUT_EN[tpl.id]?.name ?? tpl.name : tpl.name}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-slate-500">
-                    {en ? PANEL_LAYOUT_EN[tpl.id]?.desc ?? tpl.description : tpl.description}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
+              {tplFilter === 'mine' && userTemplates.length === 0 && (
+                <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-[11px] text-slate-500">
+                  {en
+                    ? 'No saved templates yet. Tap “+ Save” above to save your current figure.'
+                    : 'Nenhum template salvo ainda. Clique em “+ Salvar” acima para guardar a figura atual.'}
+                </p>
+              )}
 
-          <section>
-            <h3 className="mb-2 text-[11px] font-semibold text-slate-900">
-              {t('sidebar.activePanels')} ({doc.panels.length})
-            </h3>
-            {doc.panels.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-200 p-3 text-[11px] text-slate-500">
-                {en ? 'Choose a layout above to create panels A, B, C.' : 'Escolha um layout acima para criar painéis A, B, C.'}
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {doc.panels.map((panel) => (
-                  <div
-                    key={panel.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-semibold text-slate-900">
-                        {en ? `Panel ${panel.label}` : `Painel ${panel.label}`}
-                      </span>
-                      <div className="text-[10px] text-slate-500 tabular-nums">
-                        {Math.round(panel.width)}×{Math.round(panel.height)} px
+              {/* Quick shortcut jump to Journal Presets / Panels */}
+              <button
+                type="button"
+                onClick={() => setTplSubTab('panels')}
+                className="sf-focus flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-left text-[11px] font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-900"
+              >
+                <span className="flex items-center gap-1.5">
+                  <LayoutGrid className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                  {en ? 'Journal sizes & A/B/C panels' : 'Tamanhos de periódico e painéis A/B/C'}
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div className="sf-scroll flex-1 space-y-5 overflow-y-auto p-3.5">
+              <section>
+                <h3 className="mb-2 text-[11px] font-semibold text-slate-900">{t('sidebar.journalPresets')}</h3>
+                <div className="space-y-1.5">
+                  {JOURNAL_PRESETS.map((preset) => {
+                    const active =
+                      doc.document.unit === preset.unit &&
+                      Math.abs(doc.document.width - preset.width) < 0.5 &&
+                      Math.abs(doc.document.height - preset.height) < 0.5;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyJournalPresetAction(preset.id)}
+                        className={`sf-focus flex w-full items-center justify-between rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                          active
+                            ? 'border-teal-500 bg-teal-50/70'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900">
+                            {en ? JOURNAL_PRESET_EN[preset.id]?.name ?? preset.name : preset.name}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {en ? JOURNAL_PRESET_EN[preset.id]?.desc ?? preset.description : preset.description}
+                          </div>
+                        </div>
+                        <span className="shrink-0 pl-2 text-[10px] text-slate-600 tabular-nums">
+                          {Math.round(preset.width)}×{Math.round(preset.height)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section>
+                <h3 className="mb-2 text-[11px] font-semibold text-slate-900">{t('sidebar.panelLayouts')}</h3>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PANEL_LAYOUT_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyPanelTemplateAction(tpl.id)}
+                      className="sf-focus rounded-lg border border-slate-200 bg-white p-2 text-left transition-colors hover:border-teal-400 hover:bg-teal-50/40"
+                    >
+                      <div className="text-[11px] font-semibold text-slate-900">
+                        {en ? PANEL_LAYOUT_EN[tpl.id]?.name ?? tpl.name : tpl.name}
                       </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => duplicatePanelAction(panel.id)}
-                        title={en ? 'Clones this panel and all its contents in the same relative position' : 'Clona este painel e todo o seu conteúdo na mesma posição relativa'}
-                        className="sf-focus flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-1 text-[10px] font-medium text-teal-800 transition-colors hover:bg-teal-50"
+                      <div className="mt-0.5 text-[10px] text-slate-500">
+                        {en ? PANEL_LAYOUT_EN[tpl.id]?.desc ?? tpl.description : tpl.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section>
+                <h3 className="mb-2 text-[11px] font-semibold text-slate-900">
+                  {t('sidebar.activePanels')} ({doc.panels.length})
+                </h3>
+                {doc.panels.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-200 p-3 text-[11px] text-slate-500">
+                    {en ? 'Choose a layout above to create panels A, B, C.' : 'Escolha um layout acima para criar painéis A, B, C.'}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {doc.panels.map((panel) => (
+                      <div
+                        key={panel.id}
+                        className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2"
                       >
-                        <CopyPlus className="h-3 w-3" aria-hidden="true" />
-                        <span>{t('sidebar.duplicateStage')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deletePanelAction(panel.id)}
-                        aria-label={en ? `Remove panel ${panel.label}` : `Remover painel ${panel.label}`}
-                        className="sf-focus rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="color"
+                            aria-label={en ? `Panel ${panel.label} background` : `Fundo do painel ${panel.label}`}
+                            title={en ? 'Panel tint color' : 'Cor de fundo do painel'}
+                            value={panel.backgroundColor && panel.backgroundColor.startsWith('#') ? panel.backgroundColor : '#f8fafc'}
+                            onChange={(e) => updatePanel(panel.id, { backgroundColor: e.target.value })}
+                            className="h-5 w-5 shrink-0 cursor-pointer"
+                          />
+                          <input
+                            type="text"
+                            aria-label={en ? 'Panel label' : 'Rótulo do painel'}
+                            value={panel.label}
+                            onChange={(e) => updatePanel(panel.id, { label: e.target.value || 'A' })}
+                            className="sf-focus min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-900 focus:border-teal-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => deletePanelAction(panel.id)}
+                            aria-label={en ? `Remove panel ${panel.label}` : `Remover painel ${panel.label}`}
+                            className="sf-focus shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[9.5px] text-slate-500 tabular-nums">
+                            {Math.round(panel.width)}×{Math.round(panel.height)} px
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => duplicatePanelAction(panel.id)}
+                            title={en ? 'Clones this panel and all its contents in the same relative position' : 'Clona este painel e todo o seu conteúdo na mesma posição relativa'}
+                            className="sf-focus flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-200 bg-white px-2 py-0.5 text-[10px] font-medium text-teal-800 transition-colors hover:bg-teal-50"
+                          >
+                            <CopyPlus className="h-3 w-3" aria-hidden="true" />
+                            <span>{t('sidebar.duplicateStage')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                )}
+              </section>
+            </div>
+          )}
         </div>
       )}
 
@@ -1853,20 +2462,76 @@ export function LeftSidebar() {
             </div>
           ) : (
             <div className="space-y-1">
+              <div className="mb-1.5 flex items-center justify-between px-1 text-[10px] text-slate-400">
+                <span>{en ? 'Drag handle to reorder' : 'Arraste para reordenar'}</span>
+                <span className="tabular-nums">{reversedLayers.length}</span>
+              </div>
               {reversedLayers.map((id) => {
                 const node = doc.nodes[id];
                 if (!node) return null;
                 const selected = selectedNodeIds.includes(id);
                 const isEditing = editingLayerId === id;
+                const isDragging = draggedLayerId === id;
+                const dropHere = layerDropTarget?.id === id;
                 return (
                   <div
                     key={id}
-                    className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 transition-colors ${
-                      selected
+                    draggable={!isEditing}
+                    onDragStart={(e) => {
+                      draggedLayerIdRef.current = id;
+                      setDraggedLayerId(id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', id);
+                    }}
+                    onDragOver={(e) => {
+                      const activeId = draggedLayerIdRef.current || e.dataTransfer.getData('text/plain');
+                      if (!activeId || activeId === id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const above = e.clientY < rect.top + rect.height / 2;
+                      if (layerDropTarget?.id !== id || layerDropTarget.above !== above) {
+                        setLayerDropTarget({ id, above });
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      // Ignore dragleave when moving onto a child button/icon inside the same row
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                      if (layerDropTarget?.id === id) setLayerDropTarget(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const activeId = draggedLayerIdRef.current || e.dataTransfer.getData('text/plain');
+                      if (activeId && activeId !== id) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const above = e.clientY < rect.top + rect.height / 2;
+                        reorderLayer(activeId, id, above);
+                      }
+                      draggedLayerIdRef.current = null;
+                      setDraggedLayerId(null);
+                      setLayerDropTarget(null);
+                    }}
+                    onDragEnd={() => {
+                      draggedLayerIdRef.current = null;
+                      setDraggedLayerId(null);
+                      setLayerDropTarget(null);
+                    }}
+                    className={`group flex items-center gap-1 rounded-lg border px-1.5 py-1.5 transition-colors ${
+                      dropHere && layerDropTarget.above
+                        ? 'border-t-2 border-t-teal-500 border-x-slate-200 border-b-slate-200 bg-teal-50/40'
+                        : dropHere && !layerDropTarget.above
+                        ? 'border-b-2 border-b-teal-500 border-x-slate-200 border-t-slate-200 bg-teal-50/40'
+                        : selected
                         ? 'border-teal-400 bg-teal-50/70'
                         : 'border-slate-100 bg-white hover:border-slate-200 hover:bg-slate-50'
-                    }`}
+                    } ${isDragging ? 'opacity-45' : ''}`}
                   >
+                    {!isEditing && (
+                      <GripVertical
+                        className="h-3.5 w-3.5 shrink-0 cursor-grab text-slate-300 group-hover:text-slate-500 active:cursor-grabbing"
+                        aria-hidden="true"
+                      />
+                    )}
                     {isEditing ? (
                       <input
                         autoFocus
@@ -1949,6 +2614,7 @@ export function LeftSidebar() {
           )}
         </div>
       )}
+      </div>
     </aside>
   );
 }

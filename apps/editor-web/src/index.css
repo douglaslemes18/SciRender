@@ -75,6 +75,55 @@ body {
   background: #94a3b8;
 }
 
+/* Smooth anchor jumps beneath sticky header */
+section[id] {
+  scroll-margin-top: 76px;
+}
+
+/* Disable transitions for 1-2 frames during atomic Light/Dark theme switch */
+.sf-no-transitions,
+.sf-no-transitions *,
+.sf-no-transitions *::before,
+.sf-no-transitions *::after {
+  transition: none !important;
+}
+
+/* Crisp toast enter animation (compositor-friendly transform + opacity only) */
+@keyframes sf-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.sf-toast-in {
+  animation: sf-toast-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Consistent color swatch framing so dark colors stay clearly visible */
+input[type="color"] {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 1px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+}
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+input[type="color"]::-webkit-color-swatch {
+  border: none;
+  border-radius: 4px;
+}
+input[type="color"]::-moz-color-swatch {
+  border: none;
+  border-radius: 4px;
+}
+
 /* Consistent focus ring for keyboard accessibility */
 .sf-focus:focus-visible {
   outline: none;
@@ -95,6 +144,61 @@ body {
 @media (pointer: fine) {
   html {
     overscroll-behavior: none;
+  }
+}
+
+/* Native mobile ergonomics: safe-area helpers, instant tap feedback & zero iOS input auto-zoom */
+.sf-safe-b {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.sf-safe-t {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.sf-safe-x {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+button,
+a,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+@keyframes sf-sheet-up {
+  from {
+    opacity: 0.7;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.sf-sheet-in {
+  animation: sf-sheet-up 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* Native full-height mobile modal sheets without clipped footers or keyboard overflow */
+  [role="dialog"][aria-modal="true"] {
+    max-height: 94dvh !important;
+    width: 100% !important;
+  }
+}
+
+/* Extra-compact height handling for landscape phones (e.g. 844×390) */
+@media (max-height: 500px) and (max-width: 900px) {
+  [role="dialog"][aria-modal="true"] {
+    max-height: 96dvh !important;
+    border-radius: 12px !important;
   }
 }
 
@@ -149,6 +253,11 @@ body {
   background-color: #111827 !important;
 }
 
+/* Keep scientific SVG paper previews crisp white even in dark mode (black skeletal bonds/axes) */
+:root[data-theme="dark"] .sf-paper-preview {
+  background-color: #ffffff !important;
+}
+
 :root[data-theme="dark"] .bg-\[\#f7f9fb\],
 :root[data-theme="dark"] .bg-\[\#eef2f5\] {
   background-color: #0b1120 !important;
@@ -157,6 +266,8 @@ body {
 :root[data-theme="dark"] .bg-slate-50,
 :root[data-theme="dark"] .bg-slate-50\/80,
 :root[data-theme="dark"] .bg-slate-50\/70,
+:root[data-theme="dark"] .bg-slate-50\/60,
+:root[data-theme="dark"] .bg-slate-50\/50,
 :root[data-theme="dark"] .bg-slate-50\/30 {
   background-color: #182234 !important;
 }
@@ -263,12 +374,48 @@ body {
 }
 
 /* Form controls */
-:root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+:root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.sf-bare-input),
 :root[data-theme="dark"] select,
 :root[data-theme="dark"] textarea {
   background-color: #0f172a !important;
   color: #f1f5f9 !important;
   border-color: #334663 !important;
+}
+
+:root[data-theme="dark"] input.sf-bare-input {
+  background-color: transparent !important;
+  color: #f1f5f9 !important;
+  border: none !important;
+}
+
+:root[data-theme="dark"] select option,
+:root[data-theme="dark"] select optgroup {
+  background-color: #0f172a;
+  color: #f1f5f9;
+}
+
+:root[data-theme="dark"] input[type="color"] {
+  border-color: rgba(248, 250, 252, 0.42) !important;
+  background-color: #1e293b !important;
+}
+
+:root[data-theme="dark"] kbd {
+  background-color: #1e293b !important;
+  border-color: #475f82 !important;
+  color: #f1f5f9 !important;
+}
+
+:root[data-theme="dark"] .bg-red-50 {
+  background-color: #3b1219 !important;
+}
+:root[data-theme="dark"] .border-red-300,
+:root[data-theme="dark"] .border-red-200 {
+  border-color: #7f1d1d !important;
+}
+:root[data-theme="dark"] .text-red-950,
+:root[data-theme="dark"] .text-red-700,
+:root[data-theme="dark"] .text-red-600 {
+  color: #fca5a5 !important;
 }
 
 :root[data-theme="dark"] input::placeholder,

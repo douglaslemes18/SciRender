@@ -32,12 +32,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
+    const root = document.documentElement;
+    // Prevent staggered transition-colors flash (e.g., dark-on-dark catalog cards for 200ms)
+    root.classList.add('sf-no-transitions');
+    root.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0b1120' : '#0b6e66');
+    }
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage errors
     }
+    const id1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        root.classList.remove('sf-no-transitions');
+      });
+    });
+    return () => {
+      cancelAnimationFrame(id1);
+      root.classList.remove('sf-no-transitions');
+    };
   }, [theme]);
 
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));

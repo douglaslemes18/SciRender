@@ -11,11 +11,36 @@ import { toCssPx } from '../units/units.js';
 import { recomputeConnectorBounds } from '../geometry/connectors.js';
 import { computePathBrushBounds } from '../geometry/path-brush.js';
 
+import { EXTENDED_SCIENTIFIC_TEMPLATES } from './scientific-templates-extended.js';
+
 export type ScientificTemplateCategory =
-  | 'biologia'
+  | 'artigos'
+  | 'apresentacoes'
+  | 'mecanismos'
+  | 'metabolismo'
   | 'analitica'
+  | 'protocolos'
   | 'ensaios'
-  | 'editorial';
+  | 'celular'
+  | 'fluxogramas';
+
+export interface TemplateCategoryMeta {
+  id: ScientificTemplateCategory;
+  labelPt: string;
+  labelEn: string;
+}
+
+export const TEMPLATE_CATEGORIES: readonly TemplateCategoryMeta[] = [
+  { id: 'artigos', labelPt: 'Artigos', labelEn: 'Articles' },
+  { id: 'apresentacoes', labelPt: 'Slides & Pôster', labelEn: 'Slides & Poster' },
+  { id: 'mecanismos', labelPt: 'Mecanismos', labelEn: 'Mechanisms' },
+  { id: 'metabolismo', labelPt: 'Vias Metabólicas', labelEn: 'Pathways' },
+  { id: 'analitica', labelPt: 'Analítica', labelEn: 'Analytical' },
+  { id: 'protocolos', labelPt: 'Protocolos', labelEn: 'Protocols' },
+  { id: 'ensaios', labelPt: 'Ensaios', labelEn: 'Assays' },
+  { id: 'celular', labelPt: 'Celular', labelEn: 'Cell Biology' },
+  { id: 'fluxogramas', labelPt: 'Fluxogramas', labelEn: 'Flowcharts' }
+];
 
 export interface ScientificTemplateMeta {
   id: string;
@@ -769,7 +794,7 @@ function buildCellCycleApoptosis(): SceneGraph {
 export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   {
     id: 'signaling-pathway',
-    category: 'biologia',
+    category: 'metabolismo',
     namePt: 'Via de Sinalização Celular',
     nameEn: 'Cell Signaling Pathway',
     descPt: 'Membrana lipídica, receptor RTK, cascata Ras/MAPK, inibidor ⊣, núcleo e DNA.',
@@ -809,7 +834,7 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'rt-qpcr',
-    category: 'ensaios',
+    category: 'protocolos',
     namePt: 'Fluxo RT-qPCR',
     nameEn: 'RT-qPCR Workflow',
     descPt: 'RNA fita simples, DNA dupla hélice, 40 ciclos e curva sigmoidal Cq.',
@@ -819,7 +844,7 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'vascular-microenv',
-    category: 'biologia',
+    category: 'celular',
     namePt: 'Microambiente Vascular',
     nameEn: 'Vascular Microenvironment',
     descPt: 'Vaso sanguíneo paramétrico, neutrófilo e diapedese para sítio inflamatório.',
@@ -829,7 +854,7 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'control-vs-treatment',
-    category: 'editorial',
+    category: 'artigos',
     namePt: 'Controle vs. Tratamento',
     nameEn: 'Control vs. Treatment',
     descPt: '3 painéis (A, B, C) com comparação visual e gráfico estatístico p < 0,01.',
@@ -839,7 +864,7 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'graphical-abstract',
-    category: 'editorial',
+    category: 'artigos',
     namePt: 'Graphical Abstract (16:9)',
     nameEn: 'Graphical Abstract (16:9)',
     descPt: 'Resumo gráfico panorâmico em 3 colunas (Hipótese → Método → Conclusão).',
@@ -849,7 +874,7 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'inhaled-therapy',
-    category: 'biologia',
+    category: 'mecanismos',
     namePt: 'Terapia Inalatória (Asma / DPOC)',
     nameEn: 'Inhaled Therapy (Asthma / COPD)',
     descPt: 'Mecanismo de β2-agonista (salbutamol/formoterol) e corticoide (budesonida).',
@@ -869,7 +894,7 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'western-blot',
-    category: 'ensaios',
+    category: 'protocolos',
     namePt: 'Fluxo Western Blot (ECL)',
     nameEn: 'Western Blot Workflow (ECL)',
     descPt: 'Eletroforese SDS-PAGE, transferência para membrana PVDF e quimioluminescência.',
@@ -879,12 +904,13 @@ export const SCIENTIFIC_TEMPLATES: readonly ScientificTemplateMeta[] = [
   },
   {
     id: 'cell-cycle-apoptosis',
-    category: 'biologia',
+    category: 'celular',
     namePt: 'Ciclo Celular & Apoptose',
     nameEn: 'Cell Cycle & Apoptosis',
     descPt: 'Fases G1 → S → G2 → M com checkpoint p53 e via de caspases.',
     descEn: 'G1 → S → G2 → M phases with p53 checkpoint and caspase pathway.',
     accent: '#be123c',
     build: buildCellCycleApoptosis
-  }
+  },
+  ...EXTENDED_SCIENTIFIC_TEMPLATES
 ];

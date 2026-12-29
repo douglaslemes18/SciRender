@@ -108,7 +108,7 @@ export function PanelResizeHandle({
         onClick={onToggleCollapse}
         aria-label={en ? `Collapse ${label}` : `Encolher ${label}`}
         title={en ? `Collapse ${label}` : `Encolher ${label}`}
-        className="sf-focus relative z-10 flex h-11 w-4 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-500 opacity-75 shadow-sm transition-all group-hover:border-teal-500 group-hover:text-teal-700 group-hover:opacity-100 hover:bg-teal-50"
+        className="sf-focus relative z-10 flex h-11 w-4 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-500 opacity-75 shadow-sm transition-[color,background-color,border-color,opacity] group-hover:border-teal-500 group-hover:text-teal-700 group-hover:opacity-100 hover:bg-teal-50"
       >
         <CollapseIcon className="h-3 w-3" aria-hidden="true" />
       </button>

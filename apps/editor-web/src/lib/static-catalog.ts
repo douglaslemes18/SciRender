@@ -1,33 +1,28 @@
+import {
+  decodeCompactShard,
+  type CatalogManifestV2,
+  type CatalogRecord,
+  type CatalogShardManifestEntry,
+  type CompactCatalogShardV2
+} from '@scifig/editor-core';
 import type { CatalogItem } from '@scifig/editor-core';
 import type { SourceStatus } from '../store/editor-store.js';
 
-type CompactCatalogTuple = [
-  id: string,
-  titleEn: string,
-  titlePt: string,
-  source: string,
-  author: string,
-  license: string,
-  shareAlike: 0 | 1,
-  categoryPath: string,
-  tags: string,
-  sourceUrl: string,
-  remoteSvgUrl: string
-];
-
 interface IndexedStaticItem {
-  tuple: CompactCatalogTuple;
+  rec: CatalogRecord;
   titleEnFold: string;
   titlePtFold: string;
   titleFold: string;
   tagsFold: string;
   catFold: string;
-  searchFold: string;
+  sourceFold: string;
 }
 
 let cachedSources: SourceStatus[] | null = null;
-let cachedItems: IndexedStaticItem[] | null = null;
-let loadingPromise: Promise<IndexedStaticItem[]> | null = null;
+let manifestPromise: Promise<CatalogManifestV2> | null = null;
+let cachedManifest: CatalogManifestV2 | null = null;
+const shardPromises = new Map<string, Promise<IndexedStaticItem[]>>();
+const loadedShards = new Map<string, IndexedStaticItem[]>();
 
 function fold(s: string): string {
   return s
@@ -47,7 +42,7 @@ const STOP_WORDS = new Set([
 
 /**
  * Bidirectional scientific synonym groups so searching or filtering in PT or EN
- * automatically discovers matching items across ALL 12 sources regardless of how
+ * automatically discovers matching items across ALL sources regardless of how
  * each upstream repository categorized or named them.
  */
 const SCIENTIFIC_SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
@@ -73,7 +68,13 @@ const SCIENTIFIC_SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
   ['microscopio', 'microscope', 'centrifuga', 'centrifuge', 'vortex', 'incubator', 'incubadora'],
   ['reprodutivo', 'reproductive', 'ovary', 'ovario', 'uterus', 'utero', 'testis', 'testiculo', 'sperm', 'embryo', 'embriao'],
   ['eletrodo', 'electrode', 'voltammetry', 'voltametria', 'sensor', 'biosensor'],
-  ['farmaco', 'drug', 'medicine', 'compound', 'composto', 'molecule', 'molecula', 'chemical', 'quimica']
+  ['farmaco', 'drug', 'medicine', 'compound', 'composto', 'molecule', 'molecula', 'chemical', 'quimica', 'farmacologia', 'pharmacology', 'inhibitor', 'inibidor', 'agonist', 'antagonist'],
+  ['proteomica', 'proteomics', 'orbitrap', 'maldi', 'timstof', 'astral', 'exploris', 'lumos', 'solarix', 'rapiflex', 'lc-ms', 'uhplc'],
+  ['metabolismo', 'metabolism', 'glycolysis', 'glicolise', 'krebs', 'citric', 'atp', 'nadh', 'bioquimica', 'biochemistry'],
+  ['microbiologia', 'microbiology', 'biofilm', 'biofilme', 'yeast', 'levedura', 'fungus', 'fungo', 'e. coli', 'escherichia', 'archaea'],
+  ['anatomia', 'anatomy', 'organ', 'orgao', 'tissue', 'tecido', 'physiology', 'fisiologia', 'muscle', 'musculo', 'skeleton', 'esqueleto'],
+  ['crispr', 'cas9', 'eletroforese', 'electrophoresis', 'western', 'elisa', 'citometria', 'cytometry', 'assay', 'ensaio'],
+  ['vidraria', 'glassware', 'spatula', 'espatula', 'mortar', 'almofariz', 'pestle', 'destilacao', 'distillation', 'titulacao', 'titration']
 ];
 
 const SYNONYM_MAP = new Map<string, readonly string[]>();
@@ -149,60 +150,102 @@ export async function loadStaticSources(): Promise<SourceStatus[]> {
   return cachedSources;
 }
 
-async function ensureStaticItems(): Promise<IndexedStaticItem[]> {
-  if (cachedItems) return cachedItems;
-  if (!loadingPromise) {
-    loadingPromise = fetch('/data/catalog-static.json')
+async function ensureManifest(): Promise<CatalogManifestV2> {
+  if (cachedManifest) return cachedManifest;
+  if (!manifestPromise) {
+    manifestPromise = fetch('/data/catalog-manifest.json')
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<{ items: CompactCatalogTuple[] }>;
+        return res.json() as Promise<CatalogManifestV2>;
       })
-      .then((data) => {
-        const indexed: IndexedStaticItem[] = (data.items ?? []).map((tuple) => {
-          const titleEnFold = fold(tuple[1]);
-          const titlePtFold = fold(tuple[2]);
-          const titleFold = `${titleEnFold} ${titlePtFold}`;
-          const tagsFold = fold(tuple[8]);
-          const catFold = fold(tuple[7]);
-          return {
-            tuple,
-            titleEnFold,
-            titlePtFold,
-            titleFold,
-            tagsFold,
-            catFold,
-            searchFold: `${titleFold} ${tagsFold} ${catFold} ${fold(tuple[3])}`
-          };
-        });
-        cachedItems = indexed;
-        return indexed;
+      .then((manifest) => {
+        cachedManifest = manifest;
+        return manifest;
       })
       .catch((err) => {
-        loadingPromise = null;
+        manifestPromise = null;
         throw err;
       });
   }
-  return loadingPromise;
+  return manifestPromise;
 }
 
-function tupleToCatalogItem(t: CompactCatalogTuple): CatalogItem {
-  const svgUrl = resolveStaticSvgUrl(t[10]);
+function indexShard(shard: CompactCatalogShardV2): IndexedStaticItem[] {
+  const records = decodeCompactShard(shard);
+  return records.map((rec) => {
+    const titleEnFold = fold(rec.titleEn);
+    const titlePtFold = fold(rec.titlePt);
+    const titleFold = titlePtFold === titleEnFold ? titleEnFold : `${titleEnFold} ${titlePtFold}`;
+    return {
+      rec,
+      titleEnFold,
+      titlePtFold,
+      titleFold,
+      tagsFold: fold(rec.tags),
+      catFold: fold(rec.categoryPath),
+      sourceFold: fold(rec.source)
+    };
+  });
+}
+
+function ensureShard(entry: CatalogShardManifestEntry): Promise<IndexedStaticItem[]> {
+  const existing = loadedShards.get(entry.id);
+  if (existing) return Promise.resolve(existing);
+  const inflight = shardPromises.get(entry.id);
+  if (inflight) return inflight;
+
+  const p = fetch(entry.file)
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status} (${entry.file})`);
+      return res.json() as Promise<CompactCatalogShardV2>;
+    })
+    .then((shard) => {
+      const indexed = indexShard(shard);
+      loadedShards.set(entry.id, indexed);
+      return indexed;
+    })
+    .catch((err) => {
+      shardPromises.delete(entry.id);
+      throw err;
+    });
+  shardPromises.set(entry.id, p);
+  return p;
+}
+
+function warmRemainingShardsInBackground(manifest: CatalogManifestV2): void {
+  const pending = manifest.shards.filter((s) => !loadedShards.has(s.id) && !shardPromises.has(s.id));
+  if (pending.length === 0) return;
+  const kick = () => {
+    for (const s of pending) {
+      void ensureShard(s).catch(() => {});
+    }
+  };
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(kick);
+  } else {
+    setTimeout(kick, 120);
+  }
+}
+
+function recordToCatalogItem(r: CatalogRecord): CatalogItem {
+  const svgUrl = resolveStaticSvgUrl(r.remoteSvgUrl);
+  const tagList = r.tags ? r.tags.split(' ').filter(Boolean) : [];
   return {
-    id: t[0],
-    hash: t[0],
-    titleEn: t[1],
-    titlePt: t[2],
-    tagsEn: t[8] ? t[8].split(' ') : [],
-    tagsPt: t[8] ? t[8].split(' ') : [],
-    categoryPath: t[7] ? t[7].split(' / ') : ['Geral'],
+    id: r.id,
+    hash: r.id,
+    titleEn: r.titleEn,
+    titlePt: r.titlePt,
+    tagsEn: tagList,
+    tagsPt: tagList,
+    categoryPath: r.categoryPath ? r.categoryPath.split(' / ') : ['Geral'],
     thumbnailUrl: svgUrl,
     svgUrl,
     extractedColors: [],
-    source: t[3],
-    author: t[4],
-    license: t[5],
-    sourceUrl: t[9] || 'https://scirender.local',
-    shareAlike: t[6] === 1,
+    source: r.source,
+    author: r.author,
+    license: r.license,
+    sourceUrl: r.sourceUrl || 'https://scirender.local',
+    shareAlike: r.shareAlike,
     format: 'svg',
     cached: false
   };
@@ -217,6 +260,7 @@ function scoreTokenMatch(entry: IndexedStaticItem, tok: string): number {
   if (entry.titleFold.includes(tok)) return 32;
   if (entry.tagsFold.includes(tok)) return 10;
   if (entry.catFold.includes(tok)) return 4;
+  if (entry.sourceFold.includes(tok)) return 3;
   return 0;
 }
 
@@ -230,7 +274,7 @@ export async function searchStaticCatalog(params: {
   limit?: number;
   offset?: number;
 }): Promise<{ total: number; items: CatalogItem[] }> {
-  const all = await ensureStaticItems();
+  const manifest = await ensureManifest();
   const {
     q = '',
     source = 'all',
@@ -244,6 +288,35 @@ export async function searchStaticCatalog(params: {
 
   const excludedSet = new Set(excludeSources);
   const licFold = license && license !== 'all' ? license.toLowerCase() : '';
+  const hasFilter =
+    Boolean(q.trim()) ||
+    Boolean(category && category !== 'all') ||
+    Boolean(licFold) ||
+    excludeShareAlike ||
+    Boolean(source && source !== 'all');
+
+  const eligibleShards = manifest.shards.filter((sh) => {
+    if (source && source !== 'all') return sh.sources.includes(source);
+    if (excludedSet.size > 0) return sh.sources.some((srcId) => !excludedSet.has(srcId));
+    return true;
+  });
+
+  // Fast initial browse: serve curated priority-0 shard immediately, warm the rest in background.
+  let all: IndexedStaticItem[];
+  let optimisticTotal: number | null = null;
+  if (!hasFilter && offset === 0) {
+    const coreShards = eligibleShards.filter((s) => s.priority === 0);
+    const initialShards = coreShards.length > 0 ? coreShards : eligibleShards.slice(0, 1);
+    const chunks = await Promise.all(initialShards.map((s) => ensureShard(s)));
+    all = chunks.flat();
+    if (initialShards.length < eligibleShards.length) {
+      optimisticTotal = eligibleShards.reduce((acc, s) => acc + s.count, 0);
+      warmRemainingShardsInBackground(manifest);
+    }
+  } else {
+    const chunks = await Promise.all(eligibleShards.map((s) => ensureShard(s)));
+    all = chunks.flat();
+  }
 
   const catOptions =
     category && category !== 'all'
@@ -265,15 +338,15 @@ export async function searchStaticCatalog(params: {
         .filter((arr) => arr.length > 0)
     : [];
 
-  const matched: Array<{ tuple: CompactCatalogTuple; score: number }> = [];
+  const matched: Array<{ rec: CatalogRecord; score: number }> = [];
 
   for (let i = 0; i < all.length; i++) {
     const entry = all[i]!;
-    const t = entry.tuple;
-    if (source && source !== 'all' && t[3] !== source) continue;
-    if (excludedSet.size > 0 && excludedSet.has(t[3])) continue;
-    if (excludeShareAlike && t[6] === 1) continue;
-    if (licFold && !t[5].toLowerCase().includes(licFold)) continue;
+    const r = entry.rec;
+    if (source && source !== 'all' && r.source !== source) continue;
+    if (excludedSet.size > 0 && excludedSet.has(r.source)) continue;
+    if (excludeShareAlike && r.shareAlike) continue;
+    if (licFold && !r.license.toLowerCase().includes(licFold)) continue;
 
     // Smart cross-source category matching: matches upstream categoryPath
     // OR title/tags containing the category's bilingual scientific keywords.
@@ -308,7 +381,6 @@ export async function searchStaticCatalog(params: {
           let bestTokScore = 0;
           for (const cand of candidates) {
             const s = scoreTokenMatch(entry, cand);
-            // Slight preference for the exact term the user typed over synonyms
             const weighted = cand === tok ? s : s * 0.8;
             if (weighted > bestTokScore) bestTokScore = weighted;
           }
@@ -327,8 +399,8 @@ export async function searchStaticCatalog(params: {
     }
 
     const totalScore =
-      qScore + catScore - (orGroups.length > 0 || catOptions.length > 0 ? Math.min(18, t[1].length * 0.06) : 0);
-    matched.push({ tuple: t, score: totalScore });
+      qScore + catScore - (orGroups.length > 0 || catOptions.length > 0 ? Math.min(18, r.titleEn.length * 0.06) : 0);
+    matched.push({ rec: r, score: totalScore });
   }
 
   // Automatic fuzzy typo-tolerant fallback if user typed a single/short query with 0 exact hits
@@ -337,10 +409,10 @@ export async function searchStaticCatalog(params: {
     if (queryTok.length >= 4) {
       for (let i = 0; i < all.length; i++) {
         const entry = all[i]!;
-        const t = entry.tuple;
-        if (source && source !== 'all' && t[3] !== source) continue;
-        if (excludedSet.size > 0 && excludedSet.has(t[3])) continue;
-        if (excludeShareAlike && t[6] === 1) continue;
+        const r = entry.rec;
+        if (source && source !== 'all' && r.source !== source) continue;
+        if (excludedSet.size > 0 && excludedSet.has(r.source)) continue;
+        if (excludeShareAlike && r.shareAlike) continue;
         const words = entry.titleFold.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
         let bestDist = 3;
         for (const w of words) {
@@ -348,16 +420,16 @@ export async function searchStaticCatalog(params: {
           if (d < bestDist) bestDist = d;
         }
         if (bestDist <= 2) {
-          matched.push({ tuple: t, score: (3 - bestDist) * 20 - t[1].length * 0.05 });
+          matched.push({ rec: r, score: (3 - bestDist) * 20 - r.titleEn.length * 0.05 });
         }
       }
     }
   }
 
   if (orGroups.length > 0 || catOptions.length > 0) {
-    matched.sort((a, b) => b.score - a.score || a.tuple[1].localeCompare(b.tuple[1]));
+    matched.sort((a, b) => b.score - a.score || a.rec.titleEn.localeCompare(b.rec.titleEn));
   }
 
-  const slice = matched.slice(offset, offset + limit).map((m) => tupleToCatalogItem(m.tuple));
-  return { total: matched.length, items: slice };
+  const slice = matched.slice(offset, offset + limit).map((m) => recordToCatalogItem(m.rec));
+  return { total: optimisticTotal ?? matched.length, items: slice };
 }

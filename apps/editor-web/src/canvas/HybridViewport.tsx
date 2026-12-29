@@ -2,17 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
 import {
   Activity,
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  Bold,
-  Italic,
   Maximize2,
   Minus,
   Plus,
   Ruler,
   SlidersHorizontal,
-  Trash2
+  X
 } from 'lucide-react';
 import {
   buildPathBrushPrimitives,
@@ -43,11 +38,12 @@ import {
   type ShapeNode,
   type TextNode
 } from '@scifig/editor-core';
+import { CanvasContextMenu, type ContextMenuState } from '../components/CanvasContextMenu.js';
+import { ContextualSelectionBar } from '../components/ContextualSelectionBar.js';
+import { NextElementBar } from '../components/NextElementBar.js';
 import { SvgBitmapCache } from '../lib/bitmap-cache.js';
 import {
   listCustomFonts,
-  loadGoogleFontIfNeeded,
-  SCIENTIFIC_FONT_PRESETS,
   type CustomFontRecord
 } from '../lib/fonts.js';
 import { useI18n } from '../lib/i18n.js';
@@ -106,7 +102,7 @@ function addKonvaMarker(
   );
 }
 
-export function HybridViewport() {
+export function HybridViewport({ compactMobile = false }: { compactMobile?: boolean } = {}) {
   const { locale } = useI18n();
   const en = locale === 'en';
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -120,6 +116,9 @@ export function HybridViewport() {
   const lastVisibleRef = useRef<number>(-1);
   const lastFrameRef = useRef<number>(performance.now());
   const redrawRef = useRef<(() => void) | null>(null);
+  const bgSigRef = useRef<string>('');
+  const lastBoardSigRef = useRef<string>('');
+  const hasInitialFitRef = useRef<boolean>(false);
 
   const doc = useEditorStore((s) => s.doc);
   const svgAssets = useEditorStore((s) => s.svgAssets);
@@ -139,19 +138,21 @@ export function HybridViewport() {
   const setCamera = useEditorStore((s) => s.setCamera);
   const setCvdMode = useEditorStore((s) => s.setCvdMode);
   const selectNode = useEditorStore((s) => s.selectNode);
+  const setSelection = useEditorStore((s) => s.setSelection);
   const setSnapGuides = useEditorStore((s) => s.setSnapGuides);
   const setEnableCache = useEditorStore((s) => s.setEnableCache);
   const setEnableCulling = useEditorStore((s) => s.setEnableCulling);
   const setShowRulers = useEditorStore((s) => s.setShowRulers);
   const beginDrag = useEditorStore((s) => s.beginDrag);
   const dragTo = useEditorStore((s) => s.dragTo);
+  const dragSelectionBy = useEditorStore((s) => s.dragSelectionBy);
   const resizeTo = useEditorStore((s) => s.resizeTo);
   const endDrag = useEditorStore((s) => s.endDrag);
   const activeEndpoint = useEditorStore((s) => s.activeEndpoint);
   const setActiveEndpoint = useEditorStore((s) => s.setActiveEndpoint);
   const updateNode = useEditorStore((s) => s.updateNode);
-  const updateTextFontSizePt = useEditorStore((s) => s.updateTextFontSizePt);
-  const deleteSelected = useEditorStore((s) => s.deleteSelected);
+  const setConnectorControlPoint = useEditorStore((s) => s.setConnectorControlPoint);
+  const resetConnectorCurve = useEditorStore((s) => s.resetConnectorCurve);
   const showAnnotations = useEditorStore((s) => s.showAnnotations);
   const activeAnnotationId = useEditorStore((s) => s.activeAnnotationId);
   const setActiveAnnotationId = useEditorStore((s) => s.setActiveAnnotationId);
@@ -180,6 +181,21 @@ export function HybridViewport() {
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextVal, setEditingTextVal] = useState('');
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [touchTipDismissed, setTouchTipDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('scirender-touch-tip-done-v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dismissTouchTip = useCallback(() => {
+    setTouchTipDismissed(true);
+    try {
+      localStorage.setItem('scirender-touch-tip-done-v1', '1');
+    } catch {}
+  }, []);
 
   useEffect(() => {
     void listCustomFonts().then(setCustomFonts);
@@ -205,9 +221,28 @@ export function HybridViewport() {
     matchedArrows: Array<{ x1: number; y1: number; x2: number; y2: number }>;
   } | null>(null);
 
+  const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    worldMidX: number;
+    worldMidY: number;
+  } | null>(null);
+  const lastEmptyTapRef = useRef<number>(0);
+
   const interactionRef = useRef<
     | { kind: 'pan'; startClientX: number; startClientY: number; startCamX: number; startCamY: number }
-    | { kind: 'drag-node'; nodeId: string; startClientX: number; startClientY: number; startNodeX: number; startNodeY: number }
+    | { kind: 'marquee'; startWorldX: number; startWorldY: number; curWorldX: number; curWorldY: number; additive: boolean }
+    | {
+        kind: 'drag-node';
+        nodeId: string;
+        startClientX: number;
+        startClientY: number;
+        startNodeX: number;
+        startNodeY: number;
+        multiStarts?: Record<string, { x: number; y: number; points?: Point2D[]; sx?: number; sy?: number; tx?: number; ty?: number; cps?: Point2D[] }>;
+      }
+    | { kind: 'drag-bezier'; connId: string }
     | {
         kind: 'resize-node';
         nodeId: string;
@@ -293,54 +328,61 @@ export function HybridViewport() {
     const boardW = toCssPx(doc.document.width, doc.document.unit);
     const boardH = toCssPx(doc.document.height, doc.document.unit);
 
-    bgLayer.destroyChildren();
-    bgLayer.add(
-      new Konva.Rect({
-        x: 0,
-        y: 0,
-        width: boardW,
-        height: boardH,
-        fill: doc.document.backgroundColor,
-        stroke: '#cbd5e1',
-        strokeWidth: 1 / camera.zoom,
-        cornerRadius: 2,
-        shadowColor: 'rgba(15, 23, 42, 0.12)',
-        shadowBlur: 24,
-        shadowOffsetY: 8
-      })
-    );
+    // Performance: cache static bgLayer (artboard + panels + support grid) so dragging nodes
+    // never destroys and regenerates dozens of grid lines on every pointer move.
+    const showGrid = doc.document.grid.enabled && doc.nodeOrder.length < 200;
+    const stepCss = toCssPx(doc.document.grid.spacing, doc.document.unit === 'px' ? 'px' : 'mm');
+    const gridBucket = Math.round(camera.zoom * 20);
+    const bgSig = `${boardW}x${boardH}|${doc.document.backgroundColor}|${showGrid ? 1 : 0}|${stepCss}|${gridBucket}|${JSON.stringify(doc.panels)}`;
 
-    for (const panel of doc.panels) {
+    if (bgSig !== bgSigRef.current) {
+      bgSigRef.current = bgSig;
+      bgLayer.destroyChildren();
       bgLayer.add(
         new Konva.Rect({
-          x: panel.x,
-          y: panel.y,
-          width: panel.width,
-          height: panel.height,
-          fill: panel.backgroundColor ?? 'transparent',
-          stroke: '#d5dde7',
-          strokeWidth: 1,
-          cornerRadius: 6
+          x: 0,
+          y: 0,
+          width: boardW,
+          height: boardH,
+          fill: doc.document.backgroundColor,
+          stroke: '#cbd5e1',
+          strokeWidth: 1 / camera.zoom,
+          cornerRadius: 2,
+          shadowColor: 'rgba(15, 23, 42, 0.12)',
+          shadowBlur: 24,
+          shadowOffsetY: 8
         })
       );
-      bgLayer.add(
-        new Konva.Text({
-          x: panel.x + 12,
-          y: panel.y + 10,
-          text: panel.label,
-          fontSize: 15,
-          fontStyle: 'bold',
-          fontFamily: 'Inter, Segoe UI, Liberation Sans, Arial, sans-serif',
-          fill: '#0f172a'
-        })
-      );
-    }
 
-    // Draw support grid ON TOP of panel backgrounds so it stays visible across panels
-    // (still behind all user elements on contentLayer, and never exported).
-    if (doc.document.grid.enabled && doc.nodeOrder.length < 200) {
-      const stepCss = toCssPx(doc.document.grid.spacing, doc.document.unit === 'px' ? 'px' : 'mm');
-      if (stepCss * camera.zoom >= 8) {
+      for (const panel of doc.panels) {
+        bgLayer.add(
+          new Konva.Rect({
+            x: panel.x,
+            y: panel.y,
+            width: panel.width,
+            height: panel.height,
+            fill: panel.backgroundColor ?? 'transparent',
+            stroke: '#d5dde7',
+            strokeWidth: 1,
+            cornerRadius: 6
+          })
+        );
+        bgLayer.add(
+          new Konva.Text({
+            x: panel.x + 12,
+            y: panel.y + 10,
+            text: panel.label,
+            fontSize: 15,
+            fontStyle: 'bold',
+            fontFamily: 'Inter, Segoe UI, Liberation Sans, Arial, sans-serif',
+            fill: '#0f172a'
+          })
+        );
+      }
+
+      // Draw support grid ON TOP of panel backgrounds so it stays visible across panels
+      // (still behind all user elements on contentLayer, and never exported).
+      if (showGrid && stepCss * camera.zoom >= 8) {
         for (let gx = stepCss; gx < boardW; gx += stepCss) {
           bgLayer.add(
             new Konva.Line({
@@ -362,6 +404,7 @@ export function HybridViewport() {
           );
         }
       }
+      bgLayer.batchDraw();
     }
 
     const worldRect = getVisibleWorldRect(camera, size.width, size.height, 96);
@@ -423,28 +466,85 @@ export function HybridViewport() {
       } else if (node.type === 'text') {
         const t = node as TextNode;
         const fontSizePx = ptToCssPx(t.fontSizePt);
+        const lineStepPx = fontSizePx * t.lineHeight;
         const baselineOff = textBaselineOffsetPx(fontSizePx, t.lineHeight);
-        const konvaYOffset = Math.max(0, baselineOff - fontSizePx * 0.82);
-        // Convert _{...} / ^{...} cleanly to readable preview text on Canvas 2D
-        const previewLines = t.text
-          .split(/\r?\n/)
-          .map((line) => parseScientificRuns(line).map((r) => r.text).join(''))
-          .join('\n');
+        // True WYSIWYG scientific text rendering: real subscript/superscript runs
+        // with word wrapping & alignment matching SVG/PNG/PDF exports pixel-for-pixel.
         contentLayer.add(
-          new Konva.Text({
+          new Konva.Shape({
             x: t.x,
-            y: t.y + konvaYOffset,
+            y: t.y,
             width: t.width,
-            text: previewLines,
-            fontFamily: t.fontFamily,
-            fontSize: fontSizePx,
-            fontStyle: `${t.fontStyle === 'italic' ? 'italic ' : ''}${t.fontWeight === 'bold' ? 'bold' : 'normal'}`,
-            fill: t.fill,
-            align: t.textAlign,
-            lineHeight: t.lineHeight,
-            wrap: 'word',
+            height: t.height,
             rotation: t.rotation,
-            opacity: t.opacity
+            opacity: t.opacity,
+            sceneFunc: (ctx) => {
+              const rawCtx = ctx._context;
+              rawCtx.fillStyle = t.fill;
+              rawCtx.textBaseline = 'alphabetic';
+              rawCtx.textAlign = 'left';
+
+              const measureRun = (text: string, script: 'normal' | 'sub' | 'super', bold?: boolean, italic?: boolean) => {
+                const sz = script === 'normal' ? fontSizePx : fontSizePx * 0.72;
+                const w = bold ? 'bold' : t.fontWeight;
+                const st = italic ? 'italic' : t.fontStyle;
+                rawCtx.font = `${st} ${w} ${sz}px ${t.fontFamily}`;
+                return rawCtx.measureText(text).width;
+              };
+
+              type StyledTok = { text: string; script: 'normal' | 'sub' | 'super'; bold?: boolean; italic?: boolean; w: number };
+              const wrappedLines: StyledTok[][] = [];
+              const maxLineW = Math.max(24, t.width);
+
+              for (const rawLine of t.text.split(/\r?\n/)) {
+                const runs = parseScientificRuns(rawLine);
+                if (runs.length === 0 || (runs.length === 1 && runs[0]!.text === '')) {
+                  wrappedLines.push([]);
+                  continue;
+                }
+                let curLine: StyledTok[] = [];
+                let curW = 0;
+
+                for (const run of runs) {
+                  // Split preserving whitespace so wrapping matches CSS word wrap
+                  const pieces = run.text.split(/(\s+)/).filter((p) => p.length > 0);
+                  for (const piece of pieces) {
+                    const isSpace = /^\s+$/.test(piece);
+                    const pw = measureRun(piece, run.script, run.bold, run.italic);
+                    if (!isSpace && curW > 0 && curW + pw > maxLineW) {
+                      wrappedLines.push(curLine);
+                      curLine = [];
+                      curW = 0;
+                    }
+                    if (isSpace && curW === 0) continue;
+                    curLine.push({ text: piece, script: run.script, bold: run.bold, italic: run.italic, w: pw });
+                    curW += pw;
+                  }
+                }
+                wrappedLines.push(curLine);
+              }
+
+              wrappedLines.forEach((lineTokens, li) => {
+                const totalW = lineTokens.reduce((acc, tok) => acc + tok.w, 0);
+                let cursorX =
+                  t.textAlign === 'center'
+                    ? (t.width - totalW) / 2
+                    : t.textAlign === 'right'
+                    ? t.width - totalW
+                    : 0;
+                const yBase = baselineOff + li * lineStepPx;
+
+                for (const tok of lineTokens) {
+                  const sz = tok.script === 'normal' ? fontSizePx : fontSizePx * 0.72;
+                  const w = tok.bold ? 'bold' : t.fontWeight;
+                  const st = tok.italic ? 'italic' : t.fontStyle;
+                  const yShift = tok.script === 'sub' ? fontSizePx * 0.22 : tok.script === 'super' ? -fontSizePx * 0.32 : 0;
+                  rawCtx.font = `${st} ${w} ${sz}px ${t.fontFamily}`;
+                  rawCtx.fillText(tok.text, cursorX, yBase + yShift);
+                  cursorX += tok.w;
+                }
+              });
+            }
           })
         );
       } else if (node.type === 'connector') {
@@ -608,7 +708,6 @@ export function HybridViewport() {
       }
     }
 
-    bgLayer.batchDraw();
     contentLayer.batchDraw();
 
     const frameEnd = performance.now();
@@ -620,15 +719,22 @@ export function HybridViewport() {
     samples.push(dt);
     if (samples.length > 90) samples.shift();
     const sorted = [...samples].sort((a, b) => a - b);
+    const p50 = percentile(sorted, 50);
     const cacheStats = cache.getStats();
+
+    // Report real animation FPS during active pan/zoom sweep; when idle/discrete
+    // edits happen, report sustainable FPS capacity from actual render time `p50`.
+    const measuredFps = sweeping
+      ? Math.round(Math.min(120, 1000 / wallDt))
+      : Math.round(Math.min(60, 1000 / Math.max(16.6, p50 || dt)));
 
     frameCountRef.current += 1;
     const visChanged = nodeIds.length !== lastVisibleRef.current;
     lastVisibleRef.current = nodeIds.length;
     if (visChanged || frameCountRef.current < 8 || frameCountRef.current % 4 === 0) {
       updateMetrics({
-        fps: Math.round(Math.min(120, 1000 / wallDt)),
-        frameMsP50: Math.round(percentile(sorted, 50) * 100) / 100,
+        fps: measuredFps,
+        frameMsP50: Math.round(p50 * 100) / 100,
         frameMsP95: Math.round(percentile(sorted, 95) * 100) / 100,
         totalNodes: doc.nodeOrder.length,
         visibleNodes: nodeIds.length,
@@ -638,7 +744,7 @@ export function HybridViewport() {
         cacheMisses: cacheStats.misses
       });
     }
-  }, [doc, svgAssets, camera, size, enableCache, enableCulling, bitmapVersion, updateMetrics, bumpBitmapVersion]);
+  }, [doc, svgAssets, camera, size, enableCache, enableCulling, bitmapVersion, sweeping, updateMetrics, bumpBitmapVersion]);
 
   redrawRef.current = drawScene;
   useEffect(() => {
@@ -649,10 +755,49 @@ export function HybridViewport() {
   const fitToView = useCallback(() => {
     const boardW = toCssPx(doc.document.width, doc.document.unit);
     const boardH = toCssPx(doc.document.height, doc.document.unit);
-    const pad = 48;
-    const nextZoom = Math.max(0.15, Math.min(1.5, Math.min((size.width - pad * 2) / boardW, (size.height - pad * 2) / boardH)));
-    setCamera({ x: (size.width - boardW * nextZoom) / 2, y: (size.height - boardH * nextZoom) / 2, zoom: nextZoom });
-  }, [doc.document.width, doc.document.height, doc.document.unit, size.width, size.height, setCamera]);
+    const rulerPad = showRulers ? 22 : 0;
+    const padX = size.width < 520 ? 20 : 48;
+    const padY = size.width < 520 ? 48 : 52;
+    const availW = Math.max(80, size.width - rulerPad - padX * 2);
+    const availH = Math.max(80, size.height - rulerPad - padY * 2);
+    const nextZoom = Math.max(0.15, Math.min(1.35, Math.min(availW / boardW, availH / boardH)));
+    setCamera({
+      x: Math.round(rulerPad + (size.width - rulerPad - boardW * nextZoom) / 2),
+      y: Math.round(rulerPad + (size.height - rulerPad - boardH * nextZoom) / 2),
+      zoom: nextZoom
+    });
+  }, [doc.document.width, doc.document.height, doc.document.unit, showRulers, size.width, size.height, setCamera]);
+
+  // Auto-center and fit the artboard once viewport measures accurately, and whenever page size changes
+  useEffect(() => {
+    if (size.width <= 120 || size.height <= 120) return;
+    const boardSig = `${doc.document.width}x${doc.document.height}${doc.document.unit}`;
+    if (!hasInitialFitRef.current || boardSig !== lastBoardSigRef.current) {
+      hasInitialFitRef.current = true;
+      lastBoardSigRef.current = boardSig;
+      fitToView();
+    }
+  }, [size.width, size.height, doc.document.width, doc.document.height, doc.document.unit, fitToView]);
+
+  // Allow keyboard shortcuts (Ctrl+0 / Ctrl+1) in App.tsx to trigger Fit / 100%
+  useEffect(() => {
+    const onFit = () => fitToView();
+    const onActual = () => {
+      const bw = toCssPx(doc.document.width, doc.document.unit);
+      const bh = toCssPx(doc.document.height, doc.document.unit);
+      setCamera({
+        x: Math.round((size.width - bw) / 2),
+        y: Math.round((size.height - bh) / 2),
+        zoom: 1
+      });
+    };
+    window.addEventListener('scirender:fit', onFit);
+    window.addEventListener('scirender:zoom-100', onActual);
+    return () => {
+      window.removeEventListener('scirender:fit', onFit);
+      window.removeEventListener('scirender:zoom-100', onActual);
+    };
+  }, [fitToView, doc.document.width, doc.document.height, doc.document.unit, size.width, size.height, setCamera]);
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -710,6 +855,45 @@ export function HybridViewport() {
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
+    const isTouch = e.pointerType === 'touch';
+
+    // Track multi-touch pointers for native pinch-to-zoom & 2-finger pan
+    if (isTouch) {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchesRef.current.size === 2) {
+        // Cancel any single-finger drag/marquee cleanly when entering pinch gesture
+        if (interactionRef.current) {
+          if (interactionRef.current.kind === 'drag-node' || interactionRef.current.kind === 'resize-node') {
+            endDrag();
+          }
+          interactionRef.current = null;
+          setMarquee(null);
+          setDraftConnector(null);
+          setDraftBrushPts(null);
+          setSnapGuides([]);
+          setResizeHud(null);
+          setEndpointHud(null);
+        }
+        const pts = Array.from(activeTouchesRef.current.values());
+        const p1 = pts[0]!;
+        const p2 = pts[1]!;
+        const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const midX = (p1.x + p2.x) / 2 - rect.left;
+        const midY = (p1.y + p2.y) / 2 - rect.top;
+        pinchRef.current = {
+          startDist: dist,
+          startZoom: camera.zoom,
+          worldMidX: (midX - camera.x) / camera.zoom,
+          worldMidY: (midY - camera.y) / camera.zoom
+        };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {}
+        return;
+      }
+      if (activeTouchesRef.current.size > 2) return;
+    }
+
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const worldX = (sx - camera.x) / camera.zoom;
@@ -732,7 +916,7 @@ export function HybridViewport() {
     }
     if (currentTool === 'connector') {
       e.currentTarget.setPointerCapture(e.pointerId);
-      const port = findNearestAnchorPort(worldX, worldY, doc, new Set(), 22 / camera.zoom);
+      const port = findNearestAnchorPort(worldX, worldY, doc, new Set(), (isTouch ? 30 : 22) / camera.zoom);
       const source: ConnectorAnchor = port
         ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
         : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(worldX * 10) / 10, y: Math.round(worldY * 10) / 10 };
@@ -760,7 +944,7 @@ export function HybridViewport() {
     if (selectedNodeIds.length === 1) {
       const sel = doc.nodes[selectedNodeIds[0]!];
       if (sel && sel.type !== 'connector' && !sel.locked) {
-        const hitR = 9 / camera.zoom;
+        const hitR = (isTouch ? 20 : 9) / camera.zoom;
         const corners: ReadonlyArray<{ corner: 'nw' | 'ne' | 'sw' | 'se'; cx: number; cy: number }> = [
           { corner: 'nw', cx: sel.x, cy: sel.y },
           { corner: 'ne', cx: sel.x + sel.width, cy: sel.y },
@@ -790,7 +974,7 @@ export function HybridViewport() {
     if (selectedNodeIds.length === 1) {
       const sel = doc.nodes[selectedNodeIds[0]!];
       if (sel && sel.type === 'connector' && !sel.locked) {
-        const hitR = 14 / camera.zoom;
+        const hitR = (isTouch ? 24 : 14) / camera.zoom;
         if (Math.hypot(sel.sourceAnchor.x - worldX, sel.sourceAnchor.y - worldY) <= hitR) {
           setActiveEndpoint({ connId: sel.id, end: 'source' });
           commandManager.beginTransaction('Mover origem da seta');
@@ -808,28 +992,113 @@ export function HybridViewport() {
       }
     }
 
+    if (e.button === 2) return; // Right-click opens context menu
+
     const hit = hitTestWorld(worldX, worldY);
     if (hit) {
-      selectNode(hit.id, e.shiftKey);
+      const alreadyMulti = selectedNodeIds.length > 1 && selectedNodeIds.includes(hit.id);
+      if (!alreadyMulti) {
+        selectNode(hit.id, e.shiftKey);
+      }
       if (!hit.locked) {
         beginDrag(hit.id);
+        const dragIds = alreadyMulti ? selectedNodeIds : null;
+        let multiStarts: Record<string, { x: number; y: number; points?: Point2D[]; sx?: number; sy?: number; tx?: number; ty?: number; cps?: Point2D[] }> | undefined;
+        if (dragIds && dragIds.length > 1) {
+          multiStarts = {};
+          for (const did of dragIds) {
+            const dn = doc.nodes[did];
+            if (!dn || dn.locked) continue;
+            multiStarts[did] = {
+              x: dn.x,
+              y: dn.y,
+              ...(dn.type === 'pathBrush' ? { points: dn.points.map((p) => ({ ...p })) } : {}),
+              ...(dn.type === 'connector'
+                ? {
+                    sx: dn.sourceAnchor.x,
+                    sy: dn.sourceAnchor.y,
+                    tx: dn.targetAnchor.x,
+                    ty: dn.targetAnchor.y,
+                    cps: dn.controlPoints.map((p) => ({ ...p }))
+                  }
+                : {})
+            };
+          }
+        }
         interactionRef.current = {
           kind: 'drag-node',
           nodeId: hit.id,
           startClientX: e.clientX,
           startClientY: e.clientY,
           startNodeX: hit.x,
-          startNodeY: hit.y
+          startNodeY: hit.y,
+          multiStarts
         };
       }
     } else {
-      selectNode(null);
-      interactionRef.current = { kind: 'pan', startClientX: e.clientX, startClientY: e.clientY, startCamX: camera.x, startCamY: camera.y };
+      if (isTouch) {
+        const now = Date.now();
+        if (now - lastEmptyTapRef.current < 320) {
+          lastEmptyTapRef.current = 0;
+          if (Math.abs(camera.zoom - 1) < 0.08) fitToView();
+          else {
+            const bw = toCssPx(doc.document.width, doc.document.unit);
+            const bh = toCssPx(doc.document.height, doc.document.unit);
+            setCamera({
+              x: Math.round((size.width - bw) / 2),
+              y: Math.round((size.height - bh) / 2),
+              zoom: 1
+            });
+          }
+          return;
+        }
+        lastEmptyTapRef.current = now;
+      }
+      if (!e.shiftKey) selectNode(null);
+      if (isTouch) {
+        // On phones, single-finger drag on empty space pans smoothly instead of drawing a rubber-band box
+        interactionRef.current = {
+          kind: 'pan',
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startCamX: camera.x,
+          startCamY: camera.y
+        };
+      } else {
+        setMarquee({ x1: worldX, y1: worldY, x2: worldX, y2: worldY });
+        interactionRef.current = {
+          kind: 'marquee',
+          startWorldX: worldX,
+          startWorldY: worldY,
+          curWorldX: worldX,
+          curWorldY: worldY,
+          additive: e.shiftKey
+        };
+      }
     }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = containerRef.current?.getBoundingClientRect();
+    if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchesRef.current.size >= 2 && pinchRef.current && rect) {
+        const pts = Array.from(activeTouchesRef.current.values());
+        const p1 = pts[0]!;
+        const p2 = pts[1]!;
+        const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const midX = (p1.x + p2.x) / 2 - rect.left;
+        const midY = (p1.y + p2.y) / 2 - rect.top;
+        const nextZoom = Math.max(0.15, Math.min(6, pinchRef.current.startZoom * (dist / pinchRef.current.startDist)));
+        setCamera({
+          x: midX - pinchRef.current.worldMidX * nextZoom,
+          y: midY - pinchRef.current.worldMidY * nextZoom,
+          zoom: nextZoom
+        });
+        if (!touchTipDismissed) dismissTouchTip();
+        return;
+      }
+    }
     const act = interactionRef.current;
 
     // Show magnetic anchor ports while hovering with the connector tool
@@ -1090,10 +1359,32 @@ export function HybridViewport() {
       return;
     }
     if (act.kind === 'pan') {
+      if (e.pointerType === 'touch' && !touchTipDismissed && Math.hypot(dx, dy) > 10) {
+        dismissTouchTip();
+      }
       setCamera({ x: act.startCamX + dx, y: act.startCamY + dy, zoom: camera.zoom });
       return;
     }
+    if (act.kind === 'marquee' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      act.curWorldX = wx;
+      act.curWorldY = wy;
+      setMarquee({ x1: act.startWorldX, y1: act.startWorldY, x2: wx, y2: wy });
+      return;
+    }
+    if (act.kind === 'drag-bezier' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      setConnectorControlPoint(act.connId, { x: wx, y: wy }, false);
+      return;
+    }
     if (act.kind === 'drag-node') {
+      if (act.multiStarts && Object.keys(act.multiStarts).length > 1) {
+        setSnapGuides([]);
+        dragSelectionBy(act.multiStarts, dx / camera.zoom, dy / camera.zoom);
+        return;
+      }
       let nextX = act.startNodeX + dx / camera.zoom;
       let nextY = act.startNodeY + dy / camera.zoom;
       const moving = doc.nodes[act.nodeId];
@@ -1117,8 +1408,40 @@ export function HybridViewport() {
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.delete(e.pointerId);
+      if (activeTouchesRef.current.size < 2 && pinchRef.current) {
+        pinchRef.current = null;
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {}
+        return;
+      }
+    }
     const act = interactionRef.current;
     if (!act) return;
+    if (act.kind === 'marquee') {
+      const minX = Math.min(act.startWorldX, act.curWorldX);
+      const maxX = Math.max(act.startWorldX, act.curWorldX);
+      const minY = Math.min(act.startWorldY, act.curWorldY);
+      const maxY = Math.max(act.startWorldY, act.curWorldY);
+      if (maxX - minX > 4 || maxY - minY > 4) {
+        const hitIds = doc.nodeOrder.filter((id) => {
+          const n = doc.nodes[id];
+          if (!n || !n.visible || n.locked) return false;
+          return n.x + n.width >= minX && n.x <= maxX && n.y + n.height >= minY && n.y <= maxY;
+        });
+        if (act.additive) {
+          setSelection(Array.from(new Set([...selectedNodeIds, ...hitIds])));
+        } else {
+          setSelection(hitIds);
+        }
+      }
+      setMarquee(null);
+    }
+    if (act.kind === 'drag-bezier') {
+      endDrag();
+    }
     if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') {
       setResizeHud(null);
       setEndpointHud(null);
@@ -1229,16 +1552,39 @@ export function HybridViewport() {
   return (
     <div
       ref={containerRef}
-      className={`sf-canvas-grid relative flex-1 overflow-hidden select-none ${cursorClass}`}
+      className={`sf-canvas-grid relative flex-1 touch-none overflow-hidden select-none ${cursorClass}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => {
+      onPointerCancel={(e) => {
+        if (e.pointerType === 'touch') {
+          activeTouchesRef.current.delete(e.pointerId);
+          if (activeTouchesRef.current.size < 2) pinchRef.current = null;
+        }
         setResizeHud(null);
         setEndpointHud(null);
         setHoveredPort(null);
+        setMarquee(null);
         setSnapGuides([]);
         interactionRef.current = null;
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+        const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+        const hit = hitTestWorld(wx, wy);
+        if (hit && !selectedNodeIds.includes(hit.id)) {
+          selectNode(hit.id, false);
+        }
+        setContextMenu({
+          screenX: e.clientX,
+          screenY: e.clientY,
+          worldX: wx,
+          worldY: wy,
+          targetNodeId: hit ? hit.id : null
+        });
       }}
       onDoubleClick={onDoubleClick}
       onDragOver={(e) => {
@@ -1340,7 +1686,7 @@ export function HybridViewport() {
                     pointerEvents: 'none'
                   }}
                 />
-                {(['source', 'target'] as const).map((end) => {
+                {selectedNodeIds.length === 1 && (['source', 'target'] as const).map((end) => {
                   const anchor = end === 'source' ? n.sourceAnchor : n.targetAnchor;
                   const anchored = Boolean(anchor.nodeId);
                   const isActiveEp = activeEndpoint?.connId === n.id && activeEndpoint?.end === end;
@@ -1394,6 +1740,56 @@ export function HybridViewport() {
                     />
                   );
                 })}
+                {/* Draggable Bézier curve midpoint handle for curved arrows (BioRender/Figma style) */}
+                {n.curveStyle === 'bezier' && selectedNodeIds.length === 1 && (() => {
+                  const sx = n.sourceAnchor.x;
+                  const sy = n.sourceAnchor.y;
+                  const ex = n.targetAnchor.x;
+                  const ey = n.targetAnchor.y;
+                  const c1 = n.controlPoints[0] ?? {
+                    x: sx + (ex - sx) * 0.45,
+                    y: sy - Math.min(60, Math.abs(ey - sy) * 0.4 + 28)
+                  };
+                  const c2 = n.controlPoints[1] ?? {
+                    x: ex - (ex - sx) * 0.45,
+                    y: ey + Math.min(60, Math.abs(ey - sy) * 0.4 + 28)
+                  };
+                  const mx = 0.125 * sx + 0.375 * c1.x + 0.375 * c2.x + 0.125 * ex;
+                  const my = 0.125 * sy + 0.375 * c1.y + 0.375 * c2.y + 0.125 * ey;
+                  const hs = 9 / camera.zoom;
+                  return (
+                    <div
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        resetConnectorCurve(n.id);
+                      }}
+                      title={
+                        en
+                          ? 'Drag to bend curve · Double-click to reset'
+                          : 'Arraste para curvar a seta · Duplo clique redefine'
+                      }
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        commandManager.beginTransaction('Ajustar curva Bézier');
+                        interactionRef.current = { kind: 'drag-bezier', connId: n.id };
+                        containerRef.current?.setPointerCapture(e.pointerId);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        left: mx - hs / 2,
+                        top: my - hs / 2,
+                        width: hs,
+                        height: hs,
+                        background: '#14b8a6',
+                        border: `${1.8 / camera.zoom}px solid #ffffff`,
+                        boxShadow: `0 0 0 ${1.5 / camera.zoom}px #0f766e`,
+                        transform: 'rotate(45deg)',
+                        pointerEvents: 'auto',
+                        cursor: 'move'
+                      }}
+                    />
+                  );
+                })()}
                 {selectedNodeIds.length === 1 && (
                   <div
                     style={{
@@ -1428,12 +1824,12 @@ export function HybridViewport() {
                 top: y,
                 width: w,
                 height: h,
-                border: `${1.5 / camera.zoom}px solid #0b6e66`,
-                boxShadow: `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.85)`
+                border: `${(selectedNodeIds.length > 1 ? 1.1 : 1.5) / camera.zoom}px solid ${selectedNodeIds.length > 1 ? 'rgba(11,110,102,0.68)' : '#0b6e66'}`,
+                boxShadow: selectedNodeIds.length === 1 ? `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.85)` : 'none'
               }}
             >
-              {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
-                const s = 7 / camera.zoom;
+              {selectedNodeIds.length === 1 && (['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                const s = (size.width < 768 ? 11 : 7) / camera.zoom;
                 const style: React.CSSProperties = {
                   position: 'absolute',
                   width: s,
@@ -1699,6 +2095,23 @@ export function HybridViewport() {
           </svg>
         )}
 
+        {/* Marquee / Rubber-band Drag Selection Rectangle */}
+        {marquee && (Math.abs(marquee.x2 - marquee.x1) > 2 || Math.abs(marquee.y2 - marquee.y1) > 2) && (
+          <div
+            style={{
+              position: 'absolute',
+              left: Math.min(marquee.x1, marquee.x2),
+              top: Math.min(marquee.y1, marquee.y2),
+              width: Math.abs(marquee.x2 - marquee.x1),
+              height: Math.abs(marquee.y2 - marquee.y1),
+              border: `${1.2 / camera.zoom}px solid #0b6e66`,
+              background: 'rgba(13, 148, 136, 0.12)',
+              borderRadius: 2 / camera.zoom,
+              pointerEvents: 'none'
+            }}
+          />
+        )}
+
         {/* Draft preview stroke while drawing a scientific path brush */}
         {draftBrushPts && draftBrushPts.length > 1 && (
           <svg
@@ -1764,136 +2177,51 @@ export function HybridViewport() {
         </div>
       )}
 
-      {/* Canva-style Floating Quick-Toolbar right above selected Text node */}
-      {!editingTextId && selectedNodeIds.length === 1 && (() => {
-        const tn = doc.nodes[selectedNodeIds[0]!];
-        if (!tn || tn.type !== 'text') return null;
-        const textNode = tn as TextNode;
-        const leftPx = Math.max(12, Math.min(size.width - 390, camera.x + textNode.x * camera.zoom));
-        const aboveTop = camera.y + textNode.y * camera.zoom - 46;
-        const topPx = aboveTop < 28 ? camera.y + (textNode.y + textNode.height) * camera.zoom + 10 : aboveTop;
-        return (
-          <div
-            className="pointer-events-auto absolute z-30 flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 text-[11px] shadow-[0_8px_24px_rgba(15,23,42,0.14)] backdrop-blur-xs"
-            style={{ left: leftPx, top: topPx }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <select
-              aria-label={en ? 'Font family' : 'Tipografia'}
-              value={textNode.fontFamily}
-              onChange={(e) => {
-                const val = e.target.value;
-                loadGoogleFontIfNeeded(val);
-                updateNode(textNode.id, (n) => { if (n.type === 'text') n.fontFamily = val; }, 'Trocar tipografia');
-                setTimeout(() => bumpBitmapVersion(), 250);
-              }}
-              className="sf-focus h-7 max-w-[132px] rounded-md border border-slate-200 bg-white px-1.5 text-[11px] text-slate-800"
-            >
-              {customFonts.length > 0 && (
-                <optgroup label={en ? 'Imported' : 'Importadas'}>
-                  {customFonts.map((f) => (
-                    <option key={f.id} value={f.family}>{f.name}</option>
-                  ))}
-                </optgroup>
-              )}
-              {SCIENTIFIC_FONT_PRESETS.map((p) => (
-                <option key={p.family} value={p.family}>{p.label}</option>
-              ))}
-            </select>
-
-            <div className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
-
+      {/* Empty Canvas Onboarding Hint (disappears as soon as the first element is added) */}
+      {doc.nodeOrder.length === 0 && tool === 'select' && (
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-14 z-10 flex justify-center px-3"
+        >
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2 text-[11px] text-slate-600 shadow-[0_6px_20px_rgba(15,23,42,0.08)] backdrop-blur-xs">
+            <span className="font-medium text-slate-800">
+              {en ? 'Empty artboard — start here:' : 'Prancheta vazia — comece por aqui:'}
+            </span>
             <button
               type="button"
-              onClick={() => updateTextFontSizePt(textNode.id, textNode.fontSizePt - (textNode.fontSizePt <= 8 ? 0.5 : 1))}
-              aria-label={en ? 'Decrease size' : 'Diminuir letra'}
-              className="sf-focus flex h-7 w-6 items-center justify-center rounded-md text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+              onClick={() => addShape('roundedRect')}
+              className="sf-focus rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
             >
-              A−
-            </button>
-            <input
-              type="number"
-              min={2}
-              max={96}
-              step={0.5}
-              value={textNode.fontSizePt}
-              onChange={(e) => updateTextFontSizePt(textNode.id, parseFloat(e.target.value) || 8)}
-              className="sf-focus h-7 w-11 rounded-md border border-slate-200 bg-white px-1 text-center text-[11px] font-semibold tabular-nums"
-            />
-            <button
-              type="button"
-              onClick={() => updateTextFontSizePt(textNode.id, textNode.fontSizePt + (textNode.fontSizePt < 8 ? 0.5 : 1))}
-              aria-label={en ? 'Increase size' : 'Aumentar letra'}
-              className="sf-focus flex h-7 w-6 items-center justify-center rounded-md text-[10px] font-bold text-slate-700 hover:bg-slate-100"
-            >
-              A+
-            </button>
-
-            <div className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
-
-            <button
-              type="button"
-              onClick={() => updateNode(textNode.id, (n) => {
-                if (n.type === 'text') n.fontWeight = n.fontWeight === 'bold' ? 'normal' : 'bold';
-              }, 'Negrito')}
-              aria-label={en ? 'Bold' : 'Negrito'}
-              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
-                textNode.fontWeight === 'bold' ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-300' : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Bold className="h-3.5 w-3.5" aria-hidden="true" />
+              {en ? '+ Shape' : '+ Forma'}
             </button>
             <button
               type="button"
-              onClick={() => updateNode(textNode.id, (n) => {
-                if (n.type === 'text') n.fontStyle = n.fontStyle === 'italic' ? 'normal' : 'italic';
-              }, 'Itálico')}
-              aria-label={en ? 'Italic' : 'Itálico'}
-              className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md ${
-                textNode.fontStyle === 'italic' ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-300' : 'text-slate-600 hover:bg-slate-100'
-              }`}
+              onClick={() => addText('H_{2}O → Ca^{2+}')}
+              className="sf-focus rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
             >
-              <Italic className="h-3.5 w-3.5" aria-hidden="true" />
+              {en ? '+ Text H₂O' : '+ Texto H₂O'}
             </button>
-
             <button
               type="button"
-              title={en ? 'Cycle alignment' : 'Alternar alinhamento'}
-              onClick={() => updateNode(textNode.id, (n) => {
-                if (n.type === 'text') {
-                  n.textAlign = n.textAlign === 'left' ? 'center' : n.textAlign === 'center' ? 'right' : 'left';
-                }
-              }, 'Alinhamento')}
-              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100"
+              onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-tab', { detail: 'templates' }))}
+              className="sf-focus rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
             >
-              {textNode.textAlign === 'center' ? (
-                <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : textNode.textAlign === 'right' ? (
-                <AlignRight className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
+              {en ? 'Templates' : 'Templates'}
             </button>
-
-            <input
-              type="color"
-              aria-label={en ? 'Text color' : 'Cor do texto'}
-              value={textNode.fill}
-              onChange={(e) => updateNode(textNode.id, (n) => { if (n.type === 'text') n.fill = e.target.value; }, 'Cor do texto')}
-              className="h-6 w-6 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
-            />
-
-            <button
-              type="button"
-              onClick={deleteSelected}
-              aria-label={en ? 'Delete text' : 'Excluir texto'}
-              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <span className="hidden text-[10px] text-slate-400 sm:inline">
+              {en ? 'or drag icons / paste Ctrl+V' : 'ou arraste ícones / cole Ctrl+V'}
+            </span>
           </div>
-        );
-      })()}
+        </div>
+      )}
+
+      {/* Universal BioRender/Canva-style Contextual Top-Center Floating Bar */}
+      <ContextualSelectionBar
+        customFonts={customFonts}
+        hidden={Boolean(editingTextId) || cvdMode !== 'none' || tool === 'connector' || tool === 'pathBrush' || tool === 'comment'}
+      />
+
+      {/* Right-click Canvas Context Menu */}
+      <CanvasContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
 
       {/* Inline Text Editor Overlay (on double-click of a text node) */}
       {editingTextId && (() => {
@@ -2051,9 +2379,11 @@ export function HybridViewport() {
         </>
       )}
 
-      {/* Collapsible Diagnostics Pill */}
+      {/* Collapsible Diagnostics Pill (desktop/tablet; hidden on phones to keep canvas uncluttered) */}
       <div
-        className="pointer-events-auto absolute bottom-3 left-7 flex flex-col items-start gap-2"
+        className={`pointer-events-auto absolute bottom-3 left-3 flex-col items-start gap-2 sm:left-7 ${
+          compactMobile ? 'hidden' : 'hidden sm:flex'
+        }`}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {diagOpen && (
@@ -2107,22 +2437,57 @@ export function HybridViewport() {
           type="button"
           onClick={() => setDiagOpen((v) => !v)}
           aria-expanded={diagOpen}
-          className="sf-focus flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-[0_2px_8px_rgba(15,23,42,0.08)] hover:border-teal-300 tabular-nums"
+          className="sf-focus flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 shadow-[0_2px_8px_rgba(15,23,42,0.08)] hover:border-teal-300 tabular-nums sm:gap-2 sm:px-3"
         >
           <Activity className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-          <span>{metrics.fps} FPS</span>
-          <span className="text-slate-300">|</span>
+          <span className="hidden sm:inline">{metrics.fps} FPS</span>
+          <span className="hidden text-slate-300 sm:inline">|</span>
           <span>{metrics.frameMsP50} ms</span>
-          <span className="text-slate-300">|</span>
-          <span className="text-slate-500">
+          <span className="hidden text-slate-300 md:inline">|</span>
+          <span className="hidden text-slate-500 md:inline">
             {diagOpen ? (en ? 'Close' : 'Fechar') : en ? 'Diagnostics' : 'Diagnóstico'}
           </span>
         </button>
       </div>
 
-      {/* Floating Zoom Bar */}
+      {/* One-time dismissible touch gesture tip (mobile phones only) */}
+      {compactMobile && !touchTipDismissed && !editingTextId && selectedNodeIds.length === 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900/88 px-3 py-1.5 text-[11px] font-medium text-white shadow-lg backdrop-blur-xs ${
+            doc.nodeOrder.length > 0 ? 'bottom-[52px]' : 'top-8'
+          }`}
+        >
+          <span className="truncate">
+            {en
+              ? '1 finger pans · 2 fingers zoom · tap + to add'
+              : '1 dedo move · 2 dedos dão zoom · toque em + p/ criar'}
+          </span>
+          <button
+            type="button"
+            onClick={dismissTouchTip}
+            aria-label={en ? 'Dismiss tip' : 'Dispensar dica'}
+            className="sf-focus flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Contextual zero-model "Next likely element" ribbon (hidden while mobile touch tip is visible) */}
+      {(!compactMobile || touchTipDismissed) && (
+        <NextElementBar compactMobile={compactMobile} />
+      )}
+
+      {/* Floating Zoom Bar (centered thumb-friendly pill on phones; bottom-right on desktop/tablet) */}
       <div
-        className="pointer-events-auto absolute right-3 bottom-3 flex items-center gap-0.5 rounded-full border border-slate-200 bg-white p-1 text-[11px] shadow-[0_2px_8px_rgba(15,23,42,0.08)] tabular-nums"
+        className={`pointer-events-auto absolute flex items-center gap-0.5 rounded-full border border-slate-200 p-1 text-[11px] backdrop-blur-xs tabular-nums ${
+          compactMobile
+            ? 'bottom-2.5 left-1/2 -translate-x-1/2 bg-white/95 shadow-[0_4px_14px_rgba(15,23,42,0.12)]'
+            : 'bottom-2.5 left-1/2 -translate-x-1/2 bg-white/95 shadow-[0_4px_14px_rgba(15,23,42,0.12)] sm:right-3 sm:bottom-3 sm:left-auto sm:translate-x-0 sm:bg-white sm:shadow-[0_2px_8px_rgba(15,23,42,0.08)]'
+        }`}
         onPointerDown={(e) => e.stopPropagation()}
         role="group"
         aria-label={en ? 'Zoom controls' : 'Controles de zoom'}
@@ -2131,16 +2496,24 @@ export function HybridViewport() {
           type="button"
           onClick={() => zoomBy(1 / 1.2)}
           aria-label={en ? 'Zoom out' : 'Diminuir zoom'}
-          className="sf-focus flex h-6 w-6 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+          className="sf-focus flex h-8 w-8 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 sm:h-6 sm:w-6"
         >
           <Minus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
-          onClick={() => setCamera({ x: 64, y: 44, zoom: 1 })}
+          onClick={() => {
+            const bw = toCssPx(doc.document.width, doc.document.unit);
+            const bh = toCssPx(doc.document.height, doc.document.unit);
+            setCamera({
+              x: Math.round((size.width - bw) / 2),
+              y: Math.round((size.height - bh) / 2),
+              zoom: 1
+            });
+          }}
           aria-label={en ? 'Actual size 100%' : 'Tamanho real 100%'}
-          title={en ? 'Actual size (100%)' : 'Tamanho real (100%)'}
-          className="sf-focus min-w-[46px] rounded-full px-1.5 py-0.5 text-center font-medium text-slate-800 hover:bg-slate-100"
+          title={en ? 'Actual size (100% · Ctrl+1)' : 'Tamanho real (100% · Ctrl+1)'}
+          className="sf-focus min-w-[46px] rounded-full px-1.5 py-1 text-center font-medium text-slate-800 hover:bg-slate-100 sm:min-w-[44px] sm:py-0.5"
         >
           {Math.round(camera.zoom * 100)}%
         </button>
@@ -2148,7 +2521,7 @@ export function HybridViewport() {
           type="button"
           onClick={() => zoomBy(1.2)}
           aria-label={en ? 'Zoom in' : 'Aumentar zoom'}
-          className="sf-focus flex h-6 w-6 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+          className="sf-focus flex h-8 w-8 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 sm:h-6 sm:w-6"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -2159,20 +2532,20 @@ export function HybridViewport() {
           aria-pressed={showRulers}
           aria-label={showRulers ? (en ? 'Hide rulers' : 'Ocultar régua') : en ? 'Show rulers' : 'Mostrar régua'}
           title={showRulers ? (en ? 'Hide rulers' : 'Ocultar régua') : en ? 'Show rulers' : 'Mostrar régua'}
-          className={`sf-focus flex h-6 w-6 items-center justify-center rounded-full ${
+          className={`sf-focus flex h-8 w-8 items-center justify-center rounded-full sm:h-6 sm:w-6 ${
             showRulers ? 'bg-teal-50 text-teal-800' : 'text-slate-500 hover:bg-slate-100'
           }`}
         >
-          <Ruler className="h-3 w-3" aria-hidden="true" />
+          <Ruler className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />
         </button>
         <button
           type="button"
           onClick={fitToView}
           aria-label={en ? 'Fit artboard to screen' : 'Ajustar prancheta à tela'}
           title={en ? 'Fit to screen' : 'Ajustar à tela'}
-          className="sf-focus flex h-6 w-6 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+          className="sf-focus flex h-8 w-8 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 sm:h-6 sm:w-6"
         >
-          <Maximize2 className="h-3 w-3" aria-hidden="true" />
+          <Maximize2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />
         </button>
       </div>
     </div>

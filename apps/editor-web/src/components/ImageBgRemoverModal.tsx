@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Cpu,
   Eraser,
+  Loader2,
   Paintbrush,
   Pipette,
   RotateCcw,
@@ -9,7 +12,10 @@ import {
   Wand2,
   X
 } from 'lucide-react';
+import { runAiBackgroundMask } from '../lib/bg-ai-client.js';
 import { useI18n } from '../lib/i18n.js';
+import { detectHardwareProfile } from '../lib/ocr-client.js';
+import { useModalA11y } from '../lib/useModalA11y.js';
 
 type BgTool = 'wand' | 'eyedropper' | 'erase' | 'restore';
 type AutoMode = 'flood' | 'global';
@@ -249,13 +255,16 @@ export function ImageBgRemoverModal({
   onKeepOriginal,
   onApply
 }: ImageBgRemoverModalProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const en = locale === 'en';
+  const dialogRef = useModalA11y(open, onCancel);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const origImageDataRef = useRef<ImageData | null>(null);
   const maskRef = useRef<Uint8Array | null>(null);
   const historyRef = useRef<Uint8Array[]>([]);
   const dimsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const paintingRef = useRef(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   const [ready, setReady] = useState(false);
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -268,6 +277,11 @@ export function ImageBgRemoverModal({
   const [backdrop, setBackdrop] = useState<PreviewBackdrop>('checker');
   const [undoCount, setUndoCount] = useState(0);
   const [transparentPct, setTransparentPct] = useState(0);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiProgress, setAiProgress] = useState<{ label: string; pct: number } | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const hw = detectHardwareProfile();
 
   const paintPreview = useCallback(() => {
     const canvas = canvasRef.current;
@@ -350,6 +364,80 @@ export function ImageBgRemoverModal({
       cancelled = true;
     };
   }, [open, sourceDataUrl]);
+
+  // Cancel any in-flight AI worker when closing
+  useEffect(() => {
+    if (!open) {
+      aiAbortRef.current?.abort();
+      setAiRunning(false);
+      setAiPanelOpen(false);
+      setAiError(null);
+    }
+  }, [open]);
+
+  const handleRunAiBg = async () => {
+    if (!sourceDataUrl || aiRunning) return;
+    setAiRunning(true);
+    setAiError(null);
+    setAiProgress({ label: en ? 'Starting AI model…' : 'Iniciando modelo IA…', pct: 4 });
+    const ac = new AbortController();
+    aiAbortRef.current = ac;
+
+    try {
+      const res = await runAiBackgroundMask(sourceDataUrl, {
+        signal: ac.signal,
+        onProgress: (label, pct) => setAiProgress({ label, pct })
+      });
+      const orig = origImageDataRef.current;
+      if (!orig) return;
+
+      // Scale returned alpha mask smoothly to current preview dimensions
+      const mCanvas = document.createElement('canvas');
+      mCanvas.width = res.width;
+      mCanvas.height = res.height;
+      const mCtx = mCanvas.getContext('2d');
+      if (!mCtx) throw new Error('Canvas unavailable');
+      const mImg = mCtx.createImageData(res.width, res.height);
+      for (let i = 0; i < res.width * res.height; i++) {
+        const a = res.alpha[i] ?? 255;
+        mImg.data[i * 4] = a;
+        mImg.data[i * 4 + 1] = a;
+        mImg.data[i * 4 + 2] = a;
+        mImg.data[i * 4 + 3] = 255;
+      }
+      mCtx.putImageData(mImg, 0, 0);
+
+      const sCanvas = document.createElement('canvas');
+      sCanvas.width = orig.width;
+      sCanvas.height = orig.height;
+      const sCtx = sCanvas.getContext('2d');
+      if (!sCtx) throw new Error('Canvas unavailable');
+      sCtx.drawImage(mCanvas, 0, 0, orig.width, orig.height);
+      const scaled = sCtx.getImageData(0, 0, orig.width, orig.height);
+
+      pushHistory();
+      const nextMask = new Uint8Array(orig.width * orig.height);
+      for (let i = 0; i < nextMask.length; i++) {
+        const origA = orig.data[i * 4 + 3] ?? 255;
+        nextMask[i] = Math.round(((scaled.data[i * 4] ?? 255) * origA) / 255);
+      }
+      maskRef.current = nextMask;
+      paintPreview();
+      setAiPanelOpen(false);
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        setAiError(
+          en
+            ? `AI mode failed (${err instanceof Error ? err.message : String(err)}). Reverted safely to fast color/tolerance mode.`
+            : `Modo IA falhou (${err instanceof Error ? err.message : String(err)}). Mantido o modo rápido por cor/tolerância.`
+        );
+      }
+    } finally {
+      setAiRunning(false);
+      setAiProgress(null);
+      aiAbortRef.current = null;
+    }
+  };
 
   // Paint initial preview once canvas mounts with dimensions
   useEffect(() => {
@@ -506,9 +594,11 @@ export function ImageBgRemoverModal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="bg-remover-title"
+        tabIndex={-1}
         className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.28)]"
       >
         {/* Header */}
@@ -595,6 +685,94 @@ export function ImageBgRemoverModal({
 
           {/* Right: Controls */}
           <div className="sf-scroll flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t border-slate-200 bg-white p-4 text-xs md:w-[272px] md:border-t-0 md:border-l">
+            {/* Optional AI Mode (explicit pre-download transparency notice) */}
+            <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                  {en ? 'Smart cutout' : 'Recorte inteligente'}
+                </span>
+                <span className="rounded bg-white px-1.5 py-0.5 text-[9px] font-medium text-teal-800 ring-1 ring-slate-200">
+                  {en ? 'Fast · 0 MB' : 'Rápido · 0 MB'}
+                </span>
+              </div>
+              {!aiPanelOpen ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiError(null);
+                    setAiPanelOpen(true);
+                  }}
+                  className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
+                >
+                  <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                  {en ? 'AI Mode (complex objects)' : 'Modo IA (objetos complexos)'}
+                </button>
+              ) : (
+                <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-[10px] text-amber-950">
+                  <div className="flex items-start gap-1.5 font-semibold">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                    <span>{en ? 'One-time download: ~45 MB (RMBG-1.4 q8)' : 'Download único: ~45 MB (RMBG-1.4 q8)'}</span>
+                  </div>
+                  <p className="leading-snug text-amber-900/90">
+                    {hw.hasWebGpu
+                      ? en
+                        ? 'WebGPU detected — cached locally for offline reuse.'
+                        : 'WebGPU disponível — salvo em cache local para reuso.'
+                      : en
+                      ? 'No WebGPU: runs on CPU/WASM, may be slow and use high RAM/battery on phones.'
+                      : 'Sem WebGPU: executa em CPU/WASM, pode ficar lento e usar bastante memória/bateria em celulares.'}
+                  </p>
+                  {aiRunning && aiProgress && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between font-medium">
+                        <span className="flex items-center gap-1 truncate">
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          {aiProgress.label}
+                        </span>
+                        <span className="tabular-nums">{aiProgress.pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-amber-200/70">
+                        <div className="h-full bg-teal-600" style={{ width: `${Math.max(4, aiProgress.pct)}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  {aiError && (
+                    <div className="rounded border border-red-200 bg-red-50 p-1.5 text-[10px] text-red-900">
+                      {aiError}
+                    </div>
+                  )}
+                  <div className="flex gap-1.5">
+                    {aiRunning ? (
+                      <button
+                        type="button"
+                        onClick={() => aiAbortRef.current?.abort()}
+                        className="sf-focus flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700"
+                      >
+                        {en ? 'Cancel' : 'Cancelar'}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setAiPanelOpen(false)}
+                          className="sf-focus flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-medium text-slate-700"
+                        >
+                          {en ? 'Fast mode' : 'Modo rápido'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunAiBg()}
+                          className="sf-focus flex-1 rounded-md bg-[#0b6e66] px-2 py-1 font-semibold text-white hover:bg-[#085952]"
+                        >
+                          {en ? 'Load (~45 MB)' : 'Iniciar IA'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+
             {/* Automatic Removal */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">

@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { I18nProvider } from './lib/i18n.js';
+import { ErrorBoundary } from './components/ErrorBoundary.js';
+import { I18nProvider, useI18n } from './lib/i18n.js';
 import { ThemeProvider } from './lib/theme.js';
 import { LandingPage } from './pages/LandingPage.js';
 import './index.css';
@@ -11,42 +12,76 @@ const EditorApp = lazy(() =>
 );
 
 function Router() {
-  const [path, setPath] = useState(() => window.location.pathname);
+  const { locale } = useI18n();
+  const [loc, setLoc] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search
+  }));
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => setLoc({ pathname: window.location.pathname, search: window.location.search });
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const navigate = (nextPath: string) => {
-    window.history.pushState({}, '', nextPath);
-    setPath(nextPath);
+  useEffect(() => {
+    const isEditor = loc.pathname.startsWith('/editor');
+    if (isEditor) {
+      document.title =
+        locale === 'en'
+          ? 'SciRender Studio — Scientific Illustration Editor'
+          : 'SciRender Studio — Editor de Ilustração Científica';
+    } else {
+      document.title =
+        locale === 'en'
+          ? 'SciRender — Free BioRender Alternative | Scientific Illustration Studio'
+          : 'SciRender — Alternativa Gratuita ao BioRender | Estúdio de Ilustração Científica';
+    }
+  }, [loc.pathname, locale]);
+
+  const navigate = (nextUrl: string) => {
+    window.history.pushState({}, '', nextUrl);
+    const parsed = new URL(nextUrl, window.location.origin);
+    setLoc({ pathname: parsed.pathname, search: parsed.search });
   };
 
-  if (path.startsWith('/editor')) {
+  if (loc.pathname.startsWith('/editor')) {
+    const params = new URLSearchParams(loc.search);
+    const initialTemplateId = params.get('template');
     return (
       <Suspense
         fallback={
-          <div className="flex h-screen w-screen items-center justify-center bg-[#eef2f5] text-sm text-slate-600">
-            Loading SciRender Studio…
+          <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-[#eef2f5] text-sm text-slate-600">
+            <div className="h-6 w-6 animate-spin rounded-full border-2 border-teal-600 border-t-transparent" aria-hidden="true" />
+            <span>{locale === 'en' ? 'Loading SciRender Studio…' : 'Carregando SciRender Studio…'}</span>
           </div>
         }
       >
-        <EditorApp onBackToLanding={() => navigate('/')} />
+        <EditorApp
+          initialTemplateId={initialTemplateId}
+          onBackToLanding={() => navigate('/')}
+        />
       </Suspense>
     );
   }
 
-  return <LandingPage onOpenEditor={() => navigate('/editor')} />;
+  return (
+    <LandingPage
+      onOpenEditor={(templateId?: string) =>
+        navigate(templateId ? `/editor?template=${encodeURIComponent(templateId)}` : '/editor')
+      }
+    />
+  );
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <I18nProvider>
-      <ThemeProvider>
-        <Router />
-      </ThemeProvider>
-    </I18nProvider>
+    <ErrorBoundary>
+      <I18nProvider>
+        <ThemeProvider>
+          <Router />
+        </ThemeProvider>
+      </I18nProvider>
+    </ErrorBoundary>
   </StrictMode>
 );

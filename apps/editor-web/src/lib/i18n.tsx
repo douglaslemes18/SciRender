@@ -205,14 +205,95 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+const LUSOPHONE_TIMEZONES = new Set([
+  'America/Sao_Paulo',
+  'America/Fortaleza',
+  'America/Recife',
+  'America/Bahia',
+  'America/Belem',
+  'America/Manaus',
+  'America/Cuiaba',
+  'America/Campo_Grande',
+  'America/Porto_Velho',
+  'America/Rio_Branco',
+  'America/Boa_Vista',
+  'America/Maceio',
+  'America/Araguaina',
+  'America/Santarem',
+  'America/Eirunepe',
+  'America/Noronha',
+  'Europe/Lisbon',
+  'Atlantic/Azores',
+  'Atlantic/Madeira',
+  'Atlantic/Cape_Verde',
+  'Africa/Luanda',
+  'Africa/Maputo',
+  'Africa/Bissau',
+  'Africa/Sao_Tome',
+  'Asia/Dili',
+  'Asia/Macau'
+]);
+
+export function detectLocaleFromEnvironment(opts: {
+  search?: string;
+  saved?: string | null;
+  languages?: readonly string[];
+  timeZone?: string;
+}): Locale {
+  // 1. Explicit URL parameter (?lang=pt or ?lang=en)
+  if (opts.search) {
+    try {
+      const param = new URLSearchParams(opts.search).get('lang')?.toLowerCase();
+      if (param === 'en' || param?.startsWith('en-')) return 'en';
+      if (param === 'pt' || param?.startsWith('pt-')) return 'pt-BR';
+    } catch {
+      // ignore malformed search
+    }
+  }
+
+  // 2. Saved manual choice by user
+  if (opts.saved === 'en' || opts.saved === 'pt-BR') return opts.saved;
+
+  // 3. Browser language list (instant, zero flicker, works offline)
+  const langs = opts.languages ?? [];
+  if (langs.length > 0) {
+    const primary = (langs[0] ?? '').toLowerCase();
+    if (primary.startsWith('pt')) return 'pt-BR';
+    if (primary.length >= 2) return 'en';
+  }
+
+  // 4. Local timezone region heuristic (no IP tracking / no permission prompt)
+  if (opts.timeZone && LUSOPHONE_TIMEZONES.has(opts.timeZone)) {
+    return 'pt-BR';
+  }
+
+  // 5. International default
+  return 'en';
+}
+
 function loadInitialLocale(): Locale {
+  let saved: string | null = null;
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'en' || saved === 'pt-BR') return saved;
+    saved = localStorage.getItem(STORAGE_KEY);
   } catch {
     // ignore
   }
-  return 'pt-BR';
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  const languages =
+    typeof navigator !== 'undefined'
+      ? navigator.languages?.length
+        ? navigator.languages
+        : navigator.language
+        ? [navigator.language]
+        : []
+      : [];
+  let timeZone: string | undefined;
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    // ignore
+  }
+  return detectLocaleFromEnvironment({ search, saved, languages, timeZone });
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
@@ -229,10 +310,18 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    document.title =
-      locale === 'en'
-        ? 'SciRender — Scientific Illustration Studio'
-        : 'SciRender — Estúdio de Ilustração Científica';
+    const isEditor = window.location.pathname.startsWith('/editor');
+    if (isEditor) {
+      document.title =
+        locale === 'en'
+          ? 'SciRender Studio — Scientific Illustration Editor'
+          : 'SciRender Studio — Editor de Ilustração Científica';
+    } else {
+      document.title =
+        locale === 'en'
+          ? 'SciRender — Free BioRender Alternative | Scientific Illustration Studio'
+          : 'SciRender — Alternativa Gratuita ao BioRender | Estúdio de Ilustração Científica';
+    }
   }, [locale]);
 
   const t = useCallback((key: I18nKey) => DICT[key][locale], [locale]);

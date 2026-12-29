@@ -2,24 +2,29 @@ import type { TextRun } from '../schema/scene-graph.js';
 
 export interface SymbolGroup {
   label: string;
+  labelEn: string;
   symbols: readonly string[];
 }
 
 export const SCIENTIFIC_SYMBOL_GROUPS: readonly SymbolGroup[] = [
   {
     label: 'Gregas minúsculas',
+    labelEn: 'Lowercase Greek',
     symbols: ['α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'κ', 'λ', 'μ', 'ν', 'π', 'ρ', 'σ', 'τ', 'φ', 'ψ', 'ω']
   },
   {
     label: 'Gregas maiúsculas',
+    labelEn: 'Uppercase Greek',
     symbols: ['Α', 'Β', 'Γ', 'Δ', 'Θ', 'Λ', 'Ξ', 'Π', 'Σ', 'Φ', 'Ψ', 'Ω']
   },
   {
     label: 'Setas e reações',
+    labelEn: 'Arrows & reactions',
     symbols: ['→', '←', '↔', '⇌', '↑', '↓', '⇒', '⊣']
   },
   {
     label: 'Unidades e matemática',
+    labelEn: 'Units & math',
     symbols: ['µm', 'nm', '°C', 'Å', '±', '≤', '≥', '≠', '≈', '×', '÷', '∞', '‰']
   }
 ];

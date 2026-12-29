@@ -67,6 +67,8 @@ const SOURCE_META: Readonly<Record<string, SourceDisplayMeta>> = {
   phylopic: { displayName: 'PhyloPic', url: 'https://www.phylopic.org/' },
   chembl: { displayName: 'EMBL-EBI ChEMBL', url: 'https://www.ebi.ac.uk/chembl/', license: 'CC-BY-SA-3.0' },
   'lab-equipment': { displayName: 'KYU49 / Wikimedia Commons (Analítica & Lab)', url: 'https://github.com/KYU49/SvgCollectionOfLabEquipment' },
+  labicons: { displayName: 'LabIcons (Center for Proteomics and Metabolomics)', url: 'https://github.com/Center-for-Proteomics-and-Metabolomics/LabIcons', license: 'CC-BY-4.0' },
+  'wikimedia-sci': { displayName: 'Wikimedia Commons / DBCLS TogoTV / LabEqx', url: 'https://commons.wikimedia.org/' },
   healthicons: { displayName: 'Health Icons', url: 'https://healthicons.org/', license: 'CC0-1.0' },
   'colony-care': { displayName: 'Colony-Care Lab Icons', url: 'https://github.com/Colony-Care/lab-icons', license: 'CC-BY-4.0' },
   sbol: { displayName: 'SBOL Visual', url: 'https://sbolstandard.org/visual/', license: 'CC0-1.0' },

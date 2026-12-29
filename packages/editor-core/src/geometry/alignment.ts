@@ -130,6 +130,50 @@ export function alignNodes(draft: Draft<SceneGraph>, nodeIds: readonly string[],
   }
 }
 
+/**
+ * Distributes 3+ unlocked nodes with equal clear spacing between them along
+ * the horizontal or vertical axis while keeping the two outer nodes anchored.
+ */
+export function distributeNodes(
+  draft: Draft<SceneGraph>,
+  nodeIds: readonly string[],
+  axis: 'horizontal' | 'vertical'
+): void {
+  const nodes = nodeIds
+    .map((id) => draft.nodes[id])
+    .filter((n): n is NonNullable<typeof n> => Boolean(n && !n.locked && n.type !== 'connector'));
+  if (nodes.length < 3) return;
+
+  if (axis === 'horizontal') {
+    const sorted = [...nodes].sort((a, b) => a.x - b.x);
+    const first = sorted[0]!;
+    const last = sorted[sorted.length - 1]!;
+    const span = last.x + last.width - first.x;
+    const totalW = sorted.reduce((acc, n) => acc + n.width, 0);
+    const gap = (span - totalW) / (sorted.length - 1);
+    let cursor = first.x + first.width + gap;
+    for (let i = 1; i < sorted.length - 1; i++) {
+      const n = sorted[i]!;
+      n.x = Math.round(cursor * 10) / 10;
+      cursor += n.width + gap;
+    }
+    return;
+  }
+
+  const sorted = [...nodes].sort((a, b) => a.y - b.y);
+  const first = sorted[0]!;
+  const last = sorted[sorted.length - 1]!;
+  const span = last.y + last.height - first.y;
+  const totalH = sorted.reduce((acc, n) => acc + n.height, 0);
+  const gap = (span - totalH) / (sorted.length - 1);
+  let cursor = first.y + first.height + gap;
+  for (let i = 1; i < sorted.length - 1; i++) {
+    const n = sorted[i]!;
+    n.y = Math.round(cursor * 10) / 10;
+    cursor += n.height + gap;
+  }
+}
+
 export function groupNodes(draft: Draft<SceneGraph>, nodeIds: readonly string[]): string | null {
   const valid = nodeIds.filter((id) => Boolean(draft.nodes[id]));
   if (valid.length < 2) return null;

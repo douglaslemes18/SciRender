@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { downloadScifigFile } from '../export/exporters.js';
 import { useI18n } from '../lib/i18n.js';
+import { useModalA11y } from '../lib/useModalA11y.js';
 import {
   buildFullLocalBackup,
   restoreFullLocalBackup,
@@ -41,7 +42,9 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
 
   const [newName, setNewName] = useState('');
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useModalA11y(open, onClose);
 
   if (!open) return null;
 
@@ -98,9 +101,11 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="projects-dialog-title"
+        tabIndex={-1}
         className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
@@ -124,7 +129,7 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
           </button>
         </div>
 
-        <div className="sf-scroll flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="sf-scroll flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
           {/* Save current project form */}
           <form onSubmit={(e) => void handleSaveNew(e)} className="rounded-xl border border-teal-200 bg-teal-50/50 p-3.5">
             <div className="mb-2 flex items-center justify-between text-xs">
@@ -254,14 +259,36 @@ export function ProjectsModal({ open, onClose }: ProjectsModalProps) {
                         >
                           <Download className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void deleteSavedProject(proj.id)}
-                          aria-label={en ? `Delete ${proj.title}` : `Excluir ${proj.title}`}
-                          className="sf-focus rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+                        {confirmDeleteId === proj.id ? (
+                          <div className="flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void deleteSavedProject(proj.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="sf-focus rounded px-1.5 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              {en ? 'Confirm' : 'Excluir'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="sf-focus rounded px-1 py-0.5 text-[10px] text-slate-600 hover:bg-white"
+                            >
+                              {en ? 'No' : 'Não'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(proj.id)}
+                            aria-label={en ? `Delete ${proj.title}` : `Excluir ${proj.title}`}
+                            className="sf-focus rounded-lg border border-slate-200 bg-white p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

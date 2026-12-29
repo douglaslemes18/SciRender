@@ -11,74 +11,149 @@ import { SciRenderLogo, SciRenderWordmark } from '../components/SciRenderLogo.js
 import { LanguageToggle, useI18n } from '../lib/i18n.js';
 import { ThemeToggle } from '../lib/theme.js';
 
+interface FeaturedTemplateCard {
+  id: string;
+  namePt: string;
+  nameEn: string;
+  descPt: string;
+  descEn: string;
+}
+
+/**
+ * Lightweight static metadata + build-time SVG thumbnails (/templates/*.svg)
+ * so the landing page never bundles `SCIENTIFIC_TEMPLATES` or `@scifig/editor-core`.
+ */
+const FEATURED_TEMPLATES: readonly FeaturedTemplateCard[] = [
+  {
+    id: 'signaling-pathway',
+    namePt: 'Via de Sinalização Celular',
+    nameEn: 'Cell Signaling Pathway',
+    descPt: 'Membrana lipídica, receptor RTK, cascata Ras/MAPK, inibidor ⊣, núcleo e DNA.',
+    descEn: 'Lipid bilayer, RTK receptor, Ras/MAPK cascade, ⊣ inhibitor, nucleus & DNA.'
+  },
+  {
+    id: 'hplc-workflow',
+    namePt: 'Fluxo Analítico HPLC-UV',
+    nameEn: 'HPLC-UV Analytical Workflow',
+    descPt: 'Preparo de amostra, bomba/injetor/coluna C18/UV e cromatograma com picos.',
+    descEn: 'Sample prep, pump/injector/C18 column/UV detector and chromatogram.'
+  },
+  {
+    id: 'western-blot',
+    namePt: 'Fluxo Western Blot (ECL)',
+    nameEn: 'Western Blot Workflow (ECL)',
+    descPt: 'Eletroforese SDS-PAGE, transferência para membrana PVDF e quimioluminescência.',
+    descEn: 'SDS-PAGE electrophoresis, PVDF membrane transfer & ECL imaging.'
+  },
+  {
+    id: 'graphical-abstract',
+    namePt: 'Graphical Abstract (16:9)',
+    nameEn: 'Graphical Abstract (16:9)',
+    descPt: 'Resumo gráfico panorâmico em 3 colunas (Hipótese → Método → Conclusão).',
+    descEn: 'Wide 3-column summary (Hypothesis → Method → Main finding).'
+  }
+];
+
 interface LandingPageProps {
-  onOpenEditor: () => void;
+  onOpenEditor: (templateId?: string) => void;
 }
 
 export function LandingPage({ onOpenEditor }: LandingPageProps) {
   const { locale, t } = useI18n();
   const en = locale === 'en';
+
   return (
-    <div className="sf-scroll h-screen w-screen overflow-y-auto bg-[#f7f9fb] text-slate-900">
-      {/* Navigation */}
+    <div className="sf-scroll h-screen w-screen overflow-x-hidden overflow-y-auto bg-[#f7f9fb] text-slate-900">
+      <a
+        href="#main-content"
+        className="sf-focus sr-only fixed top-2 left-2 z-50 rounded-lg bg-[#0b6e66] px-3 py-2 text-xs font-semibold text-white focus:not-sr-only"
+      >
+        {en ? 'Skip to main content' : 'Pular para o conteúdo principal'}
+      </a>
+
+      {/* Navigation (strictly fits 390px mobile without horizontal overflow) */}
       <header className="sticky top-0 z-10 border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-2.5">
-            <SciRenderLogo size={34} />
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
+          <div className="flex shrink-0 items-center gap-2">
+            <SciRenderLogo size={32} />
             <SciRenderWordmark size="md" />
           </div>
 
-          <nav className="flex items-center gap-5 text-sm text-slate-600" aria-label="Navegação principal">
-            <a href="#recursos" className="sf-focus rounded hover:text-slate-900">
+          <nav
+            className="flex shrink-0 items-center gap-2 text-sm text-slate-600 sm:gap-4"
+            aria-label={en ? 'Main navigation' : 'Navegação principal'}
+          >
+            <a href="#templates" className="sf-focus hidden whitespace-nowrap rounded hover:text-slate-900 md:inline-flex">
+              Templates
+            </a>
+            <a href="#recursos" className="sf-focus hidden whitespace-nowrap rounded hover:text-slate-900 md:inline-flex">
               {t('landing.nav.features')}
             </a>
-            <a href="#fontes" className="sf-focus rounded hover:text-slate-900">
+            <a href="#fontes" className="sf-focus hidden whitespace-nowrap rounded hover:text-slate-900 lg:inline-flex">
               {t('landing.nav.sources')}
             </a>
             <ThemeToggle />
             <LanguageToggle />
             <button
               type="button"
-              onClick={onOpenEditor}
-              className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#085952]"
+              onClick={() => onOpenEditor()}
+              className="sf-focus flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0b6e66] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#085952] sm:px-4 sm:text-sm"
             >
-              <span>{t('landing.nav.openEditor')}</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t('landing.nav.openEditor')}</span>
+              <span className="sm:hidden">{en ? 'Editor' : 'Abrir'}</span>
+              <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
             </button>
           </nav>
         </div>
       </header>
 
       {/* Hero */}
-      <main>
-        <section className="mx-auto max-w-6xl px-6 pt-16 pb-14 lg:pt-24">
-          <div className="grid items-center gap-12 lg:grid-cols-12">
+      <main id="main-content">
+        <section className="mx-auto max-w-6xl px-4 pt-12 pb-12 sm:px-6 lg:pt-20 lg:pb-16">
+          <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
             <div className="lg:col-span-7">
-              <h1 className="text-4xl font-semibold leading-[1.1] tracking-[-0.03em] text-slate-950 sm:text-5xl text-balance">
+              <h1 className="text-3xl font-semibold leading-[1.1] tracking-[-0.03em] text-slate-950 sm:text-5xl text-balance">
                 {en
                   ? 'Publication-ready scientific figures, right in your browser.'
                   : 'Figuras científicas prontas para publicação, direto no navegador.'}
               </h1>
               <p className="mt-5 max-w-[58ch] text-base leading-relaxed text-slate-600 sm:text-lg">
                 {en
-                  ? 'Build A, B, and C panels in real millimeters, search over 20,000 icons from audited open sources with automatic citations, and export to vector SVG, 300/600 DPI PNG, or PDF — no install, no login required.'
-                  : 'Monte painéis A, B e C em milímetros reais, busque mais de 20.000 ícones de acervos abertos auditados com citações automáticas e exporte em SVG vetorial, PNG 300/600 DPI ou PDF — sem instalar nada e sem criar conta para testar.'}
+                  ? 'Build A, B, and C panels in real millimeters, search over 20,000 icons from audited open sources with automatic citations, and export to vector SVG, 300/600 DPI PNG, TIFF, EPS, or PDF — no install, no login required.'
+                  : 'Monte painéis A, B e C em milímetros reais, busque mais de 20.000 ícones de acervos abertos auditados com citações automáticas e exporte em SVG vetorial, PNG 300/600 DPI, TIFF, EPS ou PDF — sem instalar nada e sem criar conta.'}
               </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
+              <div className="mt-7 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={onOpenEditor}
-                  className="sf-focus flex items-center gap-2 rounded-xl bg-[#0b6e66] px-6 py-3 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(11,110,102,0.22)] transition-colors hover:bg-[#085952]"
+                  onClick={() => onOpenEditor()}
+                  className="sf-focus flex items-center gap-2 whitespace-nowrap rounded-xl bg-[#0b6e66] px-6 py-3 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(11,110,102,0.22)] transition-colors hover:bg-[#085952]"
                 >
                   <span>{en ? 'Create figure now' : 'Criar figura agora'}</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
-                <span className="text-xs text-slate-500">
-                  {en
-                    ? 'Automatic local browser save (IndexedDB) + .scifig project file.'
-                    : 'Salvamento automático local no navegador (IndexedDB) + arquivo .scifig.'}
-                </span>
+                <a
+                  href="#templates"
+                  className="sf-focus flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-medium text-slate-700 transition-colors hover:border-teal-400 hover:bg-teal-50/50 hover:text-teal-800"
+                >
+                  <span>{en ? 'Browse templates' : 'Ver templates prontos'}</span>
+                </a>
               </div>
+
+              {/* Zero-friction trust hairline (facts only, no decorative KPI boxes) */}
+              <ul className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-200/90 pt-4 text-xs font-medium text-slate-600">
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+                  <span>{en ? '100% free & MIT open source' : '100% gratuito e open source (MIT)'}</span>
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+                  <span>{en ? 'No watermark or login' : 'Sem marca d’água e sem login'}</span>
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
+                  <span>{en ? '15 citation styles (ABNT/APA/Nature)' : '15 estilos de citação (ABNT/APA/Nature)'}</span>
+                </li>
+              </ul>
             </div>
 
             {/* Publication-grade Scientific Mechanism Preview (RTK / MAPK → Nucleus) */}
@@ -250,9 +325,67 @@ export function LandingPage({ onOpenEditor }: LandingPageProps) {
           </div>
         </section>
 
+        {/* Interactive Template Quick-Start Strip (Conversion driver: 1 click straight into editable figure) */}
+        <section id="templates" className="border-t border-slate-200 bg-white py-14">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+              <div>
+                <h2 className="text-2xl font-semibold tracking-tight text-slate-950">
+                  {en ? 'Start from an editable scientific template' : 'Comece direto de um template editável'}
+                </h2>
+                <p className="mt-1.5 max-w-[60ch] text-sm text-slate-600">
+                  {en
+                    ? 'Click any layout below to open it right in SciRender Studio — 12 ready scientific templates included.'
+                    : 'Clique em qualquer modelo abaixo para abrir direto no editor — 12 templates científicos prontos.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenEditor()}
+                className="sf-focus inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg text-xs font-semibold text-teal-700 hover:underline"
+              >
+                <span>{en ? 'Start from blank figure' : 'Começar do zero'}</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {FEATURED_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => onOpenEditor(tpl.id)}
+                  className="sf-focus group flex flex-col rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition-[border-color,box-shadow] hover:border-teal-500 hover:bg-white hover:shadow-[0_10px_24px_rgba(11,110,102,0.10)]"
+                >
+                  <div className="h-32 w-full overflow-hidden rounded-lg border border-slate-200/90 bg-white p-1 transition-colors group-hover:border-teal-200">
+                    <img
+                      src={`/templates/${tpl.id}.svg`}
+                      alt={en ? tpl.nameEn : tpl.namePt}
+                      width={240}
+                      height={140}
+                      loading="lazy"
+                      className="block h-full w-full object-contain"
+                    />
+                  </div>
+                  <div className="mt-3 text-sm font-semibold text-slate-900">
+                    {en ? tpl.nameEn : tpl.namePt}
+                  </div>
+                  <div className="mt-0.5 line-clamp-2 text-xs leading-snug text-slate-600">
+                    {en ? tpl.descEn : tpl.descPt}
+                  </div>
+                  <span className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
+                    {en ? 'Open in editor' : 'Editar este template'}
+                    <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Core Capabilities */}
-        <section id="recursos" className="border-t border-slate-200 bg-white py-16">
-          <div className="mx-auto max-w-6xl px-6">
+        <section id="recursos" className="border-t border-slate-200 bg-[#f7f9fb] py-16">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <h2 className="text-2xl font-semibold tracking-tight text-slate-950">
               {en
                 ? 'Built for the real pace of papers, theses, and presentations'
@@ -297,8 +430,8 @@ export function LandingPage({ onOpenEditor }: LandingPageProps) {
         </section>
 
         {/* Federated Open Sources */}
-        <section id="fontes" className="border-t border-slate-200 bg-[#f7f9fb] py-16">
-          <div className="mx-auto max-w-6xl px-6">
+        <section id="fontes" className="border-t border-slate-200 bg-white py-16">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
               <div>
                 <h2 className="text-2xl font-semibold tracking-tight text-slate-950">
@@ -348,8 +481,8 @@ export function LandingPage({ onOpenEditor }: LandingPageProps) {
         </section>
 
         {/* Visible FAQ matching JSON-LD FAQPage schema */}
-        <section id="faq" className="border-t border-slate-200 bg-white py-14">
-          <div className="mx-auto max-w-4xl px-6">
+        <section id="faq" className="border-t border-slate-200 bg-[#f7f9fb] py-14">
+          <div className="mx-auto max-w-4xl px-4 sm:px-6">
             <h2 className="text-2xl font-semibold tracking-tight text-slate-950">
               {en ? 'Frequently asked questions' : 'Perguntas frequentes'}
             </h2>
@@ -421,7 +554,7 @@ export function LandingPage({ onOpenEditor }: LandingPageProps) {
             </a>
             <button
               type="button"
-              onClick={onOpenEditor}
+              onClick={() => onOpenEditor()}
               className="sf-focus rounded font-medium text-teal-700 hover:underline"
             >
               {t('landing.footer.openDirect')}

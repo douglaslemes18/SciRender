@@ -5,11 +5,14 @@ import {
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignHorizontalSpaceAround,
   AlignLeft,
   AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
+  AlignVerticalSpaceAround,
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   Bold,
   Check,
@@ -36,12 +39,13 @@ import {
 } from 'lucide-react';
 import {
   buildCreditsReport,
-  COLORBLIND_PALETTES,
   CVD_MODES,
   extractColorsFromSvg,
   fromCssPx,
+  HARMONIZE_PALETTES,
   PATH_BRUSH_DEFAULTS,
   SCIENTIFIC_SYMBOL_GROUPS,
+  toCssPx,
   type ConnectorNode,
   type CvdMode,
   type IconNode,
@@ -55,6 +59,8 @@ import {
 import {
   deleteCustomFont,
   importCustomFontFile,
+  isFontWeightBold,
+  isLocalOnlyFontFamily,
   listCustomFonts,
   loadGoogleFontIfNeeded,
   SCIENTIFIC_FONT_PRESETS,
@@ -86,6 +92,7 @@ export function InspectorPanel() {
   const setShowRulers = useEditorStore((s) => s.setShowRulers);
   const setSnapEnabled = useEditorStore((s) => s.setSnapEnabled);
   const setCvdMode = useEditorStore((s) => s.setCvdMode);
+  const harmonizeFigurePalette = useEditorStore((s) => s.harmonizeFigurePalette);
   const updateDocumentMeta = useEditorStore((s) => s.updateDocumentMeta);
   const updateNode = useEditorStore((s) => s.updateNode);
   const setIconColorOverride = useEditorStore((s) => s.setIconColorOverride);
@@ -95,6 +102,8 @@ export function InspectorPanel() {
   const updateTextFontSizePt = useEditorStore((s) => s.updateTextFontSizePt);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const alignSelected = useEditorStore((s) => s.alignSelected);
+  const distributeSelected = useEditorStore((s) => s.distributeSelected);
+  const flipConnectorDirection = useEditorStore((s) => s.flipConnectorDirection);
   const groupSelected = useEditorStore((s) => s.groupSelected);
   const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
 
@@ -238,6 +247,26 @@ export function InspectorPanel() {
               </button>
             ))}
           </div>
+          {selectedNodeIds.length >= 3 && (
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => distributeSelected('horizontal')}
+                className="sf-focus flex flex-1 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+              >
+                <AlignHorizontalSpaceAround className="h-3 w-3" aria-hidden="true" />
+                {en ? 'Distribute H' : 'Distribuir H'}
+              </button>
+              <button
+                type="button"
+                onClick={() => distributeSelected('vertical')}
+                className="sf-focus flex flex-1 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+              >
+                <AlignVerticalSpaceAround className="h-3 w-3" aria-hidden="true" />
+                {en ? 'Distribute V' : 'Distribuir V'}
+              </button>
+            </div>
+          )}
           <div className="flex gap-1.5">
             <button
               type="button"
@@ -368,26 +397,36 @@ export function InspectorPanel() {
                     </option>
                   ))}
                 </select>
-                <div className="space-y-1 pt-1">
-                  <span className="text-[10px] text-slate-500">
-                    {en ? 'Accessible reference palettes' : 'Paletas acessíveis de referência'}
+                <div className="space-y-1.5 pt-1.5">
+                  <span className="flex items-center justify-between text-[10px] font-medium text-slate-600">
+                    <span>{en ? 'One-click figure harmonizer' : 'Harmonizar cores da figura (1 clique)'}</span>
                   </span>
-                  {COLORBLIND_PALETTES.slice(0, 2).map((pal) => (
-                    <div key={pal.id} className="flex items-center justify-between gap-2">
-                      <span className="w-16 truncate text-[10px] text-slate-600">
+                  {HARMONIZE_PALETTES.map((pal) => (
+                    <button
+                      key={pal.id}
+                      type="button"
+                      onClick={() => harmonizeFigurePalette(pal.id)}
+                      disabled={doc.nodeOrder.length === 0}
+                      title={
+                        en
+                          ? `Recolor shapes, arrows & brushes to ${pal.nameEn} (undoable with Ctrl+Z)`
+                          : `Recolorir cartões, setas e pincéis para ${pal.namePt} (desfazível com Ctrl+Z)`
+                      }
+                      className="sf-focus flex w-full items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2 py-1 text-left transition-colors hover:border-teal-400 hover:bg-teal-50/40 disabled:opacity-40"
+                    >
+                      <span className="w-24 truncate text-[10px] font-medium text-slate-700">
                         {en ? pal.nameEn : pal.namePt}
                       </span>
                       <div className="flex flex-1 gap-0.5">
-                        {pal.colors.map((hex) => (
+                        {pal.accents.map((hex) => (
                           <span
                             key={hex}
-                            title={hex}
-                            className="h-3 flex-1 rounded-xs ring-1 ring-black/10"
+                            className="h-2.5 flex-1 rounded-xs ring-1 ring-black/10"
                             style={{ backgroundColor: hex }}
                           />
                         ))}
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -426,30 +465,123 @@ export function InspectorPanel() {
                 </button>
               )}
 
-              {/* Geometry */}
+              {/* Geometry (editable exact mm inputs + rotation) */}
               <div>
                 <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
                   <Ruler className="h-3 w-3 text-slate-400" aria-hidden="true" />
                   {t('inspector.posSize')}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 text-[11px] tabular-nums">
-                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
-                    <span className="text-slate-500">X</span>
-                    <span className="font-medium">{fromCssPx(selectedNode.x, 'mm').toFixed(1)}</span>
-                  </div>
-                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
-                    <span className="text-slate-500">Y</span>
-                    <span className="font-medium">{fromCssPx(selectedNode.y, 'mm').toFixed(1)}</span>
-                  </div>
-                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
-                    <span className="text-slate-500">{en ? 'W' : 'L'}</span>
-                    <span className="font-medium">{fromCssPx(selectedNode.width, 'mm').toFixed(1)}</span>
-                  </div>
-                  <div className="flex justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1">
-                    <span className="text-slate-500">{en ? 'H' : 'A'}</span>
-                    <span className="font-medium">{fromCssPx(selectedNode.height, 'mm').toFixed(1)}</span>
-                  </div>
+                  <label className="flex items-center justify-between gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 focus-within:border-teal-500 focus-within:bg-white">
+                    <span className="text-[10px] font-medium text-slate-500">X</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      aria-label="X (mm)"
+                      value={Number(fromCssPx(selectedNode.x, 'mm').toFixed(1))}
+                      onChange={(e) => {
+                        const mm = parseFloat(e.target.value);
+                        if (!Number.isFinite(mm)) return;
+                        updateNode(selectedNode.id, (n) => {
+                          const nextX = toCssPx(mm, 'mm');
+                          const dx = nextX - n.x;
+                          n.x = nextX;
+                          if (n.type === 'connector') {
+                            n.sourceAnchor.x += dx;
+                            n.targetAnchor.x += dx;
+                          } else if (n.type === 'pathBrush') {
+                            n.points = n.points.map((p) => ({ x: p.x + dx, y: p.y }));
+                          }
+                        }, 'Mover X');
+                      }}
+                      className="sf-bare-input w-16 bg-transparent text-right font-semibold text-slate-900 outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 focus-within:border-teal-500 focus-within:bg-white">
+                    <span className="text-[10px] font-medium text-slate-500">Y</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      aria-label="Y (mm)"
+                      value={Number(fromCssPx(selectedNode.y, 'mm').toFixed(1))}
+                      onChange={(e) => {
+                        const mm = parseFloat(e.target.value);
+                        if (!Number.isFinite(mm)) return;
+                        updateNode(selectedNode.id, (n) => {
+                          const nextY = toCssPx(mm, 'mm');
+                          const dy = nextY - n.y;
+                          n.y = nextY;
+                          if (n.type === 'connector') {
+                            n.sourceAnchor.y += dy;
+                            n.targetAnchor.y += dy;
+                          } else if (n.type === 'pathBrush') {
+                            n.points = n.points.map((p) => ({ x: p.x, y: p.y + dy }));
+                          }
+                        }, 'Mover Y');
+                      }}
+                      className="sf-bare-input w-16 bg-transparent text-right font-semibold text-slate-900 outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 focus-within:border-teal-500 focus-within:bg-white">
+                    <span className="text-[10px] font-medium text-slate-500">{en ? 'W' : 'L'}</span>
+                    <input
+                      type="number"
+                      min={2}
+                      step={0.5}
+                      disabled={selectedNode.type === 'connector'}
+                      aria-label={en ? 'Width (mm)' : 'Largura (mm)'}
+                      value={Number(fromCssPx(selectedNode.width, 'mm').toFixed(1))}
+                      onChange={(e) => {
+                        const mm = parseFloat(e.target.value);
+                        if (!Number.isFinite(mm) || mm < 2) return;
+                        updateNode(selectedNode.id, (n) => {
+                          n.width = Math.max(16, toCssPx(mm, 'mm'));
+                        }, 'Ajustar largura');
+                      }}
+                      className="sf-bare-input w-16 bg-transparent text-right font-semibold text-slate-900 outline-none disabled:opacity-50"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 focus-within:border-teal-500 focus-within:bg-white">
+                    <span className="text-[10px] font-medium text-slate-500">{en ? 'H' : 'A'}</span>
+                    <input
+                      type="number"
+                      min={2}
+                      step={0.5}
+                      disabled={selectedNode.type === 'connector'}
+                      aria-label={en ? 'Height (mm)' : 'Altura (mm)'}
+                      value={Number(fromCssPx(selectedNode.height, 'mm').toFixed(1))}
+                      onChange={(e) => {
+                        const mm = parseFloat(e.target.value);
+                        if (!Number.isFinite(mm) || mm < 2) return;
+                        updateNode(selectedNode.id, (n) => {
+                          n.height = Math.max(12, toCssPx(mm, 'mm'));
+                        }, 'Ajustar altura');
+                      }}
+                      className="sf-bare-input w-16 bg-transparent text-right font-semibold text-slate-900 outline-none disabled:opacity-50"
+                    />
+                  </label>
                 </div>
+                {selectedNode.type !== 'connector' && (
+                  <label className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] tabular-nums focus-within:border-teal-500 focus-within:bg-white">
+                    <span className="font-medium text-slate-500">{en ? 'Rotation (°)' : 'Rotação (°)'}</span>
+                    <input
+                      type="number"
+                      step={5}
+                      min={-360}
+                      max={360}
+                      aria-label={en ? 'Rotation in degrees' : 'Rotação em graus'}
+                      value={Math.round(selectedNode.rotation)}
+                      onChange={(e) => {
+                        const deg = parseFloat(e.target.value);
+                        if (!Number.isFinite(deg)) return;
+                        updateNode(selectedNode.id, (n) => {
+                          n.rotation = deg;
+                        }, 'Rotacionar');
+                      }}
+                      className="sf-bare-input w-16 bg-transparent text-right font-semibold text-slate-900 outline-none"
+                    />
+                  </label>
+                )}
               </div>
 
               {/* Flip & Opacity */}
@@ -677,7 +809,7 @@ export function InspectorPanel() {
                     <div className="sf-scroll max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2">
                       {SCIENTIFIC_SYMBOL_GROUPS.map((grp) => (
                         <div key={grp.label}>
-                          <div className="mb-1 text-[9px] font-semibold text-slate-500">{grp.label}</div>
+                          <div className="mb-1 text-[9px] font-semibold text-slate-500">{en ? grp.labelEn : grp.label}</div>
                           <div className="flex flex-wrap gap-1">
                             {grp.symbols.map((sym) => (
                               <button
@@ -700,14 +832,23 @@ export function InspectorPanel() {
                       <span className="text-[10px] font-medium text-slate-600">
                         {en ? 'Typography' : 'Tipografia'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => fontInputRef.current?.click()}
-                        className="sf-focus flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-teal-700 hover:border-teal-400 hover:bg-teal-50"
-                      >
-                        <Upload className="h-2.5 w-2.5" aria-hidden="true" />
-                        {en ? 'Import font' : 'Importar fonte'}
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-font-picker', { detail: { nodeId: selectedNode.id } }))}
+                          className="sf-focus flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
+                        >
+                          {en ? '200+ fonts' : '200+ fontes'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fontInputRef.current?.click()}
+                          className="sf-focus flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-teal-700 hover:border-teal-400 hover:bg-teal-50"
+                        >
+                          <Upload className="h-2.5 w-2.5" aria-hidden="true" />
+                          {en ? 'Import' : 'Importar'}
+                        </button>
+                      </div>
                       <input
                         ref={fontInputRef}
                         type="file"
@@ -781,16 +922,24 @@ export function InspectorPanel() {
                       </div>
                     )}
 
+                    {isLocalOnlyFontFamily((selectedNode as TextNode).fontFamily, customFonts) && (
+                      <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[9.5px] text-amber-900">
+                        {en
+                          ? 'Local font: SVG may substitute on other PCs. Export PNG/PDF for exact look.'
+                          : 'Fonte local: SVG pode substituir em outro PC. Exporte PNG/PDF para fidelidade.'}
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-1">
                       <div className="flex gap-1">
                         <button
                           type="button"
                           onClick={() => updateNode(selectedNode.id, (n) => {
-                            if (n.type === 'text') n.fontWeight = n.fontWeight === 'bold' ? 'normal' : 'bold';
+                            if (n.type === 'text') n.fontWeight = isFontWeightBold(n.fontWeight) ? '400' : '700';
                           }, 'Negrito')}
                           aria-label={en ? 'Bold' : 'Negrito'}
                           className={`sf-focus rounded border p-1 ${
-                            (selectedNode as TextNode).fontWeight === 'bold'
+                            isFontWeightBold((selectedNode as TextNode).fontWeight)
                               ? 'border-teal-400 bg-teal-50 text-teal-800'
                               : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                           }`}
@@ -916,9 +1065,20 @@ export function InspectorPanel() {
                 const tgtNode = conn.targetAnchor.nodeId ? doc.nodes[conn.targetAnchor.nodeId] : null;
                 return (
                   <div className="space-y-2.5 text-[11px]">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
-                      <ArrowRight className="h-3 w-3 text-teal-700" aria-hidden="true" />
-                      {en ? 'Arrow / Scientific connector' : 'Seta / Conector científico'}
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                        <ArrowRight className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                        {en ? 'Arrow / Scientific connector' : 'Seta / Conector científico'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => flipConnectorDirection(conn.id)}
+                        title={en ? 'Reverse arrow direction' : 'Inverter direção da seta'}
+                        className="sf-focus flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-medium text-slate-600 hover:border-teal-400 hover:text-teal-800"
+                      >
+                        <ArrowLeftRight className="h-2.5 w-2.5" aria-hidden="true" />
+                        {en ? 'Flip' : 'Inverter'}
+                      </button>
                     </div>
                     <div className="space-y-1 rounded-lg border border-slate-100 bg-slate-50/80 p-2 text-[10px]">
                       <div className="flex items-center justify-between gap-1">
@@ -1203,7 +1363,7 @@ export function InspectorPanel() {
       )}
 
       {/* Atomic History */}
-      <div className="border-b border-slate-100 p-3.5">
+      <div className="space-y-1.5 border-b border-slate-100 p-3.5">
         <div className="flex items-center justify-between text-[11px]">
           <span className="flex items-center gap-1.5 font-semibold text-slate-800">
             <History className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
@@ -1213,6 +1373,14 @@ export function InspectorPanel() {
             {history.undoCount} undo · {history.redoCount} redo
           </span>
         </div>
+        {history.undoLabels.length > 0 && (
+          <div className="truncate rounded-md bg-slate-50 px-2 py-1 text-[10px] text-slate-500">
+            {en ? 'Last:' : 'Última:'}{' '}
+            <span className="font-medium text-slate-700">
+              {history.undoLabels[history.undoLabels.length - 1]}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Review Notes (Annotations) */}

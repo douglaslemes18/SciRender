@@ -270,6 +270,23 @@ function isSafeExternalHttpsUrl(raw: string): URL | null {
   }
 }
 
+const LOCAL_PROXY_ALLOWED_HOSTS = new Set([
+  'raw.githubusercontent.com',
+  'github.com',
+  'api.phylopic.org',
+  'images.phylopic.org',
+  'www.ebi.ac.uk',
+  'reactome.org',
+  'smart.servier.com',
+  'zenodo.org',
+  'api.zenodo.org',
+  'files.zenodo.org',
+  'upload.wikimedia.org',
+  'bioicons.com',
+  'scidraw.io',
+  'www.scidraw.io'
+]);
+
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -871,6 +888,49 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       sendJson(req, res, 200, { count: Object.keys(svgs).length, svgs });
     } catch (err) {
       sendJson(req, res, 400, { error: 'JSON inválido.', detail: String(err) });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/api/catalog/proxy-svg') {
+    const target = url.searchParams.get('url');
+    const parsed = target ? isSafeExternalHttpsUrl(target) : null;
+    if (!parsed || !LOCAL_PROXY_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
+      sendJson(req, res, 403, { error: 'Host fora da lista científica permitida.' });
+      return;
+    }
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'SciRender/1.0 (Open Scientific Illustration Studio)',
+          Accept: 'image/svg+xml, image/png, */*'
+        },
+        signal: AbortSignal.timeout(10_000)
+      });
+      if (!upstream.ok) {
+        sendJson(req, res, upstream.status, { error: `Upstream HTTP ${upstream.status}` });
+        return;
+      }
+      const body = Buffer.from(await upstream.arrayBuffer());
+      const rawCt = (upstream.headers.get('content-type') ?? '').toLowerCase();
+      const looksLikeSvg = /\.svg(\/content)?$/i.test(parsed.pathname) || rawCt.includes('text/plain');
+      let ct = upstream.headers.get('content-type') || 'image/svg+xml; charset=utf-8';
+      if (looksLikeSvg) {
+        const head = body.subarray(0, 256).toString('utf8').trimStart().toLowerCase();
+        if (/\.svg(\/content)?$/i.test(parsed.pathname) || head.startsWith('<svg') || head.startsWith('<?xml')) {
+          ct = 'image/svg+xml; charset=utf-8';
+        }
+      }
+      setCorsHeaders(res);
+      res.writeHead(200, {
+        'Content-Type': ct,
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      res.end(body);
+    } catch (err) {
+      sendJson(req, res, 502, { error: 'Falha ao buscar SVG externo.', detail: String(err) });
     }
     return;
   }
