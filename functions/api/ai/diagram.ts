@@ -142,7 +142,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  let body: { mimeType?: unknown; dataBase64?: unknown };
+  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown };
   try {
     const raw = await request.text();
     if (raw.length > MAX_BASE64_LEN + 2048) {
@@ -151,7 +151,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         headers
       });
     }
-    body = JSON.parse(raw) as { mimeType?: unknown; dataBase64?: unknown };
+    body = JSON.parse(raw) as { mimeType?: unknown; dataBase64?: unknown; mode?: unknown };
   } catch {
     return new Response(JSON.stringify({ ok: false, error: 'JSON inválido.' }), {
       status: 400,
@@ -184,13 +184,22 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     'gemini-4-hydrogen'
   ].filter((m, idx, arr) => m.length > 0 && arr.indexOf(m) === idx);
 
-  const prompt = [
-    'Analyze this scientific diagram, flowchart, or hand-drawn sketch.',
-    'Extract every distinct node/step/equipment in logical reading order and every directed arrow connecting them.',
-    'Return ONLY valid JSON matching this schema:',
-    '{"nodes":[{"label":"short clean label","search":"1-2 English scientific catalog keywords like bottle, hplc, column, spectrophotometer, vial, cell, dna, nucleus, computer, centrifuge, syringe"}],"edges":[{"from":0,"to":1,"label":"optional short verb"}]}',
-    'Fix obvious typos in labels. Use 0-based indices for edges. Max 20 nodes and 32 edges.'
-  ].join('\n');
+  const mode = body.mode === 'visual' ? 'visual' : 'diagram';
+  const prompt =
+    mode === 'visual'
+      ? [
+          'Identify the main scientific equipment, glassware, biological structure, cell, organ, or molecule in this photo or illustration.',
+          'Return ONLY valid JSON matching this schema:',
+          '{"nodes":[{"label":"exact concise name (e.g. Kitasato / Vacuum Filtration Flask, HPLC System, Buchner Funnel, Erlenmeyer Flask, Mitochondrion)","search":"2-4 short English scientific catalog keywords separated by | (e.g. erlenmeyer | flask | filter | buchner)"}],"edges":[]}',
+          'If there are 2-3 plausible closely related matches, return up to 3 items in nodes ordered from most specific to broader.'
+        ].join('\n')
+      : [
+          'Analyze this scientific diagram, flowchart, or hand-drawn sketch.',
+          'Extract every distinct node/step/equipment in logical reading order and every directed arrow connecting them.',
+          'Return ONLY valid JSON matching this schema:',
+          '{"nodes":[{"label":"short clean label","search":"1-2 English scientific catalog keywords like bottle, hplc, column, spectrophotometer, vial, cell, dna, nucleus, computer, centrifuge, syringe"}],"edges":[{"from":0,"to":1,"label":"optional short verb"}]}',
+          'Fix obvious typos in labels. Use 0-based indices for edges. Max 20 nodes and 32 edges.'
+        ].join('\n');
 
   const requestBody = JSON.stringify({
     contents: [

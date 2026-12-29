@@ -56,11 +56,14 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
   const [resultFilter, setResultFilter] = useState<'all' | 'exact' | 'similar' | 'wikimedia'>('all');
   const [insertedToast, setInsertedToast] = useState<string | null>(null);
 
-  // Open-source CLIP Web Worker state (lazy-loaded on demand, 100% free & local)
+  // Open-source SigLIP Local AI + optional Cloud Gemini AI state
   const [clipDevice, setClipDevice] = useState<'webgpu' | 'wasm' | null>(() => getClipReadyDevice());
   const [clipLoading, setClipLoading] = useState(false);
   const [clipProgress, setClipProgress] = useState<{ label: string; pct: number } | null>(null);
   const [clipError, setClipError] = useState<string | null>(null);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudMatches, setCloudMatches] = useState<Array<{ label: string; search: string }>>([]);
 
   // Local Vector Indexing state
   const [indexedStats, setIndexedStats] = useState({ total: 0, clip: 0 });
@@ -175,6 +178,43 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
       void executeSearch(url, file.name);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleCloudIdentify = async () => {
+    if (!imageDataUrl || cloudLoading) return;
+    setCloudLoading(true);
+    setCloudError(null);
+    try {
+      let payloadDataUrl = imageDataUrl;
+      if (!/^data:image\/(?:png|jpeg|webp);base64,/i.test(payloadDataUrl)) {
+        throw new Error(en ? 'Use PNG, JPG, or WebP images for Cloud AI.' : 'Use imagem PNG, JPG ou WebP na IA na Nuvem.');
+      }
+      const m = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/i.exec(payloadDataUrl);
+      if (!m || !m[1] || !m[2]) {
+        throw new Error(en ? 'Unsupported image format.' : 'Formato de imagem inválido.');
+      }
+      const res = await fetch(apiUrl('/api/ai/diagram'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'visual', mimeType: m[1].toLowerCase(), dataBase64: m[2] })
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        nodes?: Array<{ label: string; search: string }>;
+      };
+      if (!res.ok || !data.ok || !Array.isArray(data.nodes) || data.nodes.length === 0) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setCloudMatches(data.nodes.slice(0, 3));
+      const bestQuery = data.nodes[0]!.search || data.nodes[0]!.label;
+      setCustomQuery(bestQuery);
+      await executeSearch(imageDataUrl, fileName, { override: bestQuery, wiki: includeWikimedia });
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloudLoading(false);
+    }
   };
 
   const handleEnableClip = async () => {
@@ -360,12 +400,12 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
             </div>
             <div className="min-w-0">
               <h2 id="visual-search-title" className="truncate text-[13px] font-semibold text-slate-950 sm:text-base">
-                {en ? 'AI Visual Search (100% Free & Local)' : 'Busca Visual IA (100% Gratuita e Local)'}
+                {en ? 'AI Visual Search (Local + Optional Cloud)' : 'Busca Visual IA (Local + Nuvem opcional)'}
               </h2>
               <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
-                  ? 'Upload or photograph lab gear, molecules, or cells — matches run in your browser with zero paid APIs.'
-                  : 'Envie ou fotografe equipamentos, moléculas ou células — análise local no navegador, sem APIs pagas.'}
+                  ? 'Upload or photograph lab equipment, molecules, or cells — local SigLIP or instant 0-MB Gemini Cloud AI.'
+                  : 'Envie ou fotografe equipamentos, moléculas ou células — SigLIP local ou IA na Nuvem (0 MB download).'}
               </p>
             </div>
           </div>
@@ -546,6 +586,56 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                         : en ? 'Enable SigLIP Visual AI' : 'Ativar IA visual SigLIP'}
                     </span>
                   </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!imageDataUrl || cloudLoading}
+                  onClick={() => void handleCloudIdentify()}
+                  className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0b6e66] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#085952] disabled:opacity-45"
+                >
+                  {cloudLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {cloudLoading
+                      ? en ? 'Identifying with Cloud AI…' : 'Identificando na nuvem…'
+                      : en ? 'Cloud AI (Gemini · 0 MB)' : 'IA na Nuvem (Gemini · 0 MB)'}
+                  </span>
+                </button>
+
+                {cloudError && (
+                  <div className="rounded bg-red-50 px-2 py-1 text-[9.5px] leading-snug text-red-900 ring-1 ring-red-200">
+                    {cloudError}
+                  </div>
+                )}
+
+                {cloudMatches.length > 0 && (
+                  <div className="space-y-1 rounded-lg bg-teal-50/70 p-2 ring-1 ring-teal-200">
+                    <div className="text-[9px] font-semibold uppercase tracking-wide text-teal-800">
+                      {en ? 'Cloud AI detected' : 'Detectado na nuvem'}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {cloudMatches.map((m, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => {
+                            const q = m.search || m.label;
+                            setCustomQuery(q);
+                            if (imageDataUrl) {
+                              void executeSearch(imageDataUrl, fileName, { override: q, wiki: includeWikimedia });
+                            }
+                          }}
+                          className="sf-focus rounded-full border border-teal-300 bg-white px-2 py-0.5 text-[9.5px] font-semibold text-teal-900 hover:bg-teal-100"
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 {clipLoading && clipProgress && (
