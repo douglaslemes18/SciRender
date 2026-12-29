@@ -109,12 +109,13 @@ async function initRuntime(prompts: TextPromptInput[]): Promise<LoadedRuntime> {
       tf.AutoTokenizer.from_pretrained(MODEL_ID),
       tf.CLIPVisionModelWithProjection.from_pretrained(MODEL_ID, {
         device,
-        dtype: device === 'webgpu' ? 'fp32' : 'q8',
+        // Use quantized q8 on both WASM and WebGPU (~4x smaller download & RAM footprint!)
+        dtype: 'q8',
         progress_callback: progressCallback
       }),
       tf.CLIPTextModelWithProjection.from_pretrained(MODEL_ID, {
         device,
-        dtype: device === 'webgpu' ? 'fp32' : 'q8',
+        dtype: 'q8',
         progress_callback: progressCallback
       })
     ]);

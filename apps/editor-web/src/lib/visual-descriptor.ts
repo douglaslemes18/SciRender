@@ -134,16 +134,57 @@ export function loadImageElement(src: string, crossOrigin = true): Promise<HTMLI
 
 export interface StructuralDescriptor {
   structVec: number[]; // 92-dim L2-normalized vector
+  flippedStructVec?: number[]; // horizontally mirrored 92-dim vector for mirror invariance
   aspectRatio: number;
   silhouetteDensity: number;
   dominantColors: string[];
   aspectHint: 'tall' | 'wide' | 'square';
 }
 
+function medianOf(values: number[]): number {
+  if (values.length === 0) return 255;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 255;
+}
+
+/**
+ * Computes a horizontally mirrored version of a 92-dim structural descriptor
+ * (mirrors the 8x8 occupancy grid + horizontal edge bins, keeps color bins intact)
+ * so left-facing vs right-facing microscopes/syringes/HPLC units still match strongly!
+ */
+export function flipStructuralDescriptor(vec: ArrayLike<number>): number[] {
+  const out = new Array<number>(vec.length);
+  for (let i = 0; i < vec.length; i++) out[i] = vec[i] ?? 0;
+  if (vec.length < 92) return out;
+
+  // Flip 8x8 grid columns
+  for (let gy = 0; gy < 8; gy++) {
+    for (let gx = 0; gx < 8; gx++) {
+      out[gy * 8 + gx] = vec[gy * 8 + (7 - gx)] ?? 0;
+    }
+  }
+  // Mirror Sobel edge orientation bins (angle -> pi - angle)
+  for (let b = 0; b < 16; b++) {
+    const mirrored = (8 - b + 16) % 16;
+    out[64 + mirrored] = vec[64 + b] ?? 0;
+  }
+  return out;
+}
+
+/**
+ * Computes similarity invariant to left-right mirroring between two structural vectors.
+ */
+export function maxMirrorCosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  const direct = cosineSimilarity(a, b);
+  if (a.length < 92 || b.length < 92) return direct;
+  const flipped = flipStructuralDescriptor(b);
+  return Math.max(direct, cosineSimilarity(a, flipped));
+}
+
 /**
  * Computes a background-tolerant perceptual visual descriptor from any loaded image or SVG.
- * Uses corner sampling to separate foreground subject from white/studio/transparent backgrounds
- * so real lab photos and clean white-background vector SVGs compare apples-to-apples.
+ * Uses 24-point border median sampling + contrast normalization + alpha handling
+ * so real lab photos (shadows, wooden/dark benches) and crisp SVGs compare apples-to-apples.
  */
 export function computeStructuralDescriptor(img: HTMLImageElement): StructuralDescriptor {
   const SIZE = 64;
@@ -174,23 +215,28 @@ export function computeStructuralDescriptor(img: HTMLImageElement): StructuralDe
 
   const data = ctx.getImageData(0, 0, SIZE, SIZE).data;
 
-  // Estimate background color from outer corners
-  const corners = [0, SIZE - 1, (SIZE - 1) * SIZE, SIZE * SIZE - 1];
-  let bgR = 0;
-  let bgG = 0;
-  let bgB = 0;
-  for (const idx of corners) {
-    bgR += data[idx * 4] ?? 255;
-    bgG += data[idx * 4 + 1] ?? 255;
-    bgB += data[idx * 4 + 2] ?? 255;
+  // Robust background estimate via median of 24 perimeter samples (ignores shadow/outlier corners)
+  const rSamples: number[] = [];
+  const gSamples: number[] = [];
+  const bSamples: number[] = [];
+  const step = Math.floor(SIZE / 6);
+  for (let i = 0; i < SIZE; i += step) {
+    const idxs = [i, (SIZE - 1) * SIZE + i, i * SIZE, i * SIZE + (SIZE - 1)];
+    for (const idx of idxs) {
+      rSamples.push(data[idx * 4] ?? 255);
+      gSamples.push(data[idx * 4 + 1] ?? 255);
+      bSamples.push(data[idx * 4 + 2] ?? 255);
+    }
   }
-  bgR /= 4;
-  bgG /= 4;
-  bgB /= 4;
+  const bgR = medianOf(rSamples);
+  const bgG = medianOf(gSamples);
+  const bgB = medianOf(bSamples);
 
-  // Foreground energy map & bounding box
+  // Foreground energy map & bounding box (with alpha awareness)
   const lum = new Float32Array(SIZE * SIZE);
   const fg = new Float32Array(SIZE * SIZE);
+  let minLum = 1;
+  let maxLum = 0;
   let minX = SIZE;
   let minY = SIZE;
   let maxX = 0;
@@ -206,11 +252,16 @@ export function computeStructuralDescriptor(img: HTMLImageElement): StructuralDe
       const r = data[p * 4] ?? 255;
       const g = data[p * 4 + 1] ?? 255;
       const b = data[p * 4 + 2] ?? 255;
-      lum[p] = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const a = data[p * 4 + 3] ?? 255;
+      const lv = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      lum[p] = lv;
+      if (lv < minLum) minLum = lv;
+      if (lv > maxLum) maxLum = lv;
+
       const diff = Math.sqrt((r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2) / 441.67;
-      const isFg = diff > 0.1 ? Math.min(1, diff * 2.2) : 0;
+      const isFg = a < 40 ? 0 : diff > 0.085 ? Math.min(1, diff * 2.4) : 0;
       fg[p] = isFg;
-      if (isFg > 0.25) {
+      if (isFg > 0.22) {
         fgCount += 1;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -222,7 +273,7 @@ export function computeStructuralDescriptor(img: HTMLImageElement): StructuralDe
         const minC = Math.min(r, g, b);
         const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
         if (sat < 0.2) {
-          const lightIdx = Math.min(3, Math.floor((lum[p]! * 4)));
+          const lightIdx = Math.min(3, Math.floor(lv * 4));
           colorBins[8 + lightIdx] = (colorBins[8 + lightIdx] ?? 0) + 1;
         } else {
           let hue = 0;
@@ -238,6 +289,12 @@ export function computeStructuralDescriptor(img: HTMLImageElement): StructuralDe
         hexBuckets.set(qHex, (hexBuckets.get(qHex) ?? 0) + 1);
       }
     }
+  }
+
+  // Contrast-normalize luminance before Sobel so low-contrast photos & crisp SVGs yield comparable edges
+  const lumSpan = Math.max(0.15, maxLum - minLum);
+  for (let p = 0; p < SIZE * SIZE; p++) {
+    lum[p] = (lum[p]! - minLum) / lumSpan;
   }
 
   // Tightly re-normalize 8×8 occupancy grid inside detected foreground bbox

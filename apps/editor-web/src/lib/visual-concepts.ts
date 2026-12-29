@@ -21,7 +21,7 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
     labelPt: 'HPLC / Cromatógrafo Líquido',
     labelEn: 'HPLC Liquid Chromatograph',
     prompt: 'a photo or diagram of an HPLC high performance liquid chromatography instrument system with stacked modular boxes and solvent bottles',
-    searchQuery: 'hplc | agilent | chromatograph | uhplc',
+    searchQuery: 'Agilent HPLC | UHPLC | HPLC System | chromatograph',
     wikimediaQuery: 'HPLC chromatography diagram',
     categoryGroup: 'analytical'
   },
@@ -422,7 +422,7 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
     labelPt: 'Gráfico / Cromatograma / Curva',
     labelEn: 'Graph / Chromatogram / Plot',
     prompt: 'a scientific chart, chromatogram peaks plot, spectrum curve, or bar graph',
-    searchQuery: 'graph | chart | chromatogram | plot | spectrum | curve',
+    searchQuery: 'gauss curve | density plot | qPCR plot | graph | chart',
     wikimediaQuery: 'chromatogram plot',
     categoryGroup: 'analytical'
   }

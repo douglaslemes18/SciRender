@@ -53,6 +53,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [output, setOutput] = useState<VisualSearchOutput | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [resultFilter, setResultFilter] = useState<'all' | 'exact' | 'similar' | 'wikimedia'>('all');
+  const [insertedToast, setInsertedToast] = useState<string | null>(null);
 
   // Open-source CLIP Web Worker state (lazy-loaded on demand, 100% free & local)
   const [clipDevice, setClipDevice] = useState<'webgpu' | 'wasm' | null>(() => getClipReadyDevice());
@@ -271,9 +273,49 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
     }
   };
 
-  const handleInsertItem = async (item: CatalogItem) => {
+  const handleInsertItem = async (item: CatalogItem, keepOpen = false) => {
     await addIconToCanvas(item);
-    onClose();
+    if (keepOpen) {
+      setInsertedToast(en ? `Added “${item.titleEn}”` : `“${item.titlePt || item.titleEn}” adicionado`);
+      window.setTimeout(() => setInsertedToast(null), 1800);
+    } else {
+      onClose();
+    }
+  };
+
+  const handleQuickSample = async (query: string, sampleName: string) => {
+    setSearchError(null);
+    setSearching(true);
+    try {
+      const res = await fetch(apiUrl(`/api/catalog/search?q=${encodeURIComponent(query)}&limit=1`));
+      if (res.ok) {
+        const data = (await res.json()) as { items?: CatalogItem[] };
+        const first = data.items?.[0];
+        if (first) {
+          const svgRes = await fetch(apiUrl(first.thumbnailUrl));
+          if (svgRes.ok) {
+            const blob = await svgRes.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const rd = new FileReader();
+              rd.onload = () => resolve(String(rd.result));
+              rd.onerror = () => reject(rd.error);
+              rd.readAsDataURL(blob);
+            });
+            setImageDataUrl(dataUrl);
+            setFileName(sampleName);
+            setCustomQuery('');
+            setResultFilter('all');
+            await executeSearch(dataUrl, sampleName);
+            return;
+          }
+        }
+      }
+      setSearchError(en ? 'Could not load sample image.' : 'Não foi possível carregar o exemplo.');
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSearching(false);
+    }
   };
 
   if (!open) return null;
@@ -468,8 +510,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
               )}
 
-              {/* Open-source CLIP Local AI Engine Card */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-[11px]">
+              {/* Open-source CLIP Local AI Engine Card (collapsible on mobile once results appear so matches stay above the fold) */}
+              <div className={`space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900">
                     <Cpu className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
@@ -484,8 +526,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
                 <p className="text-[10px] leading-snug text-slate-500">
                   {en
-                    ? 'Runs Xenova/clip-vit-base-patch32 in your browser (WebGPU/WASM). Free forever; cached offline after 1st load.'
-                    : 'Executa Xenova/clip-vit-base-patch32 direto no navegador (WebGPU/WASM). Gratuito e salvo em cache offline.'}
+                    ? 'Runs Xenova/clip-vit-base-patch32 (q8, ~150 MB one-time cached download) in your browser (WebGPU/WASM). Free forever; may be slower on simple phones.'
+                    : 'Executa Xenova/clip-vit-base-patch32 (q8, ~150 MB em download único em cache) no navegador (WebGPU/WASM). Gratuito; pode ser lento em celulares simples.'}
                 </p>
 
                 {!clipDevice && (
@@ -527,8 +569,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 )}
               </div>
 
-              {/* Local Vector Index Controls */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-[11px]">
+              {/* Local Vector Index Controls (hidden on mobile after search so results show immediately) */}
+              <div className={`space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-800">
                     <Database className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
@@ -670,27 +712,112 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                       ))}
                     </div>
                   ) : (
-                    <p className="mt-1 text-[10px] text-slate-600">
-                      {en
-                        ? `Matched by shape (${output.descriptor.aspectHint}) and edge geometry. Enable local CLIP AI or type a term above for deeper semantic recognition.`
-                        : `Buscando por forma (${output.descriptor.aspectHint === 'tall' ? 'vertical' : output.descriptor.aspectHint === 'wide' ? 'horizontal' : 'quadrada'}) e geometria de bordas. Ative a IA CLIP local ou digite um termo acima para reconhecimento semântico avançado.`}
-                    </p>
+                    <div className="mt-1.5 space-y-1.5">
+                      <p className="text-[10px] text-slate-600">
+                        {en
+                          ? `Matched by shape (${output.descriptor.aspectHint}) and edge geometry. Pick a quick category below or enable local CLIP AI:`
+                          : `Buscando por forma (${output.descriptor.aspectHint === 'tall' ? 'vertical' : output.descriptor.aspectHint === 'wide' ? 'horizontal' : 'quadrada'}) e geometria. Toque numa categoria rápida ou ative a IA CLIP local:`}
+                      </p>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { q: 'Agilent HPLC', label: 'HPLC' },
+                            { q: 'microscope', label: en ? 'Microscope' : 'Microscópio' },
+                            { q: 'centrifuge', label: en ? 'Centrifuge' : 'Centrífuga' },
+                            { q: 'syringe', label: en ? 'Syringe' : 'Seringa' },
+                            { q: 'erlenmeyer', label: 'Erlenmeyer' },
+                            { q: 'stem cell', label: en ? 'Cell' : 'Célula' },
+                            { q: 'dna', label: 'DNA' },
+                            { q: 'filtration', label: en ? 'Filter' : 'Filtro' }
+                          ] as const
+                        ).map((chip) => (
+                          <button
+                            key={chip.q}
+                            type="button"
+                            onClick={() => {
+                              setCustomQuery(chip.q);
+                              if (imageDataUrl) {
+                                void executeSearch(imageDataUrl, fileName, { override: chip.q });
+                              }
+                            }}
+                            className="sf-focus rounded-full border border-teal-200 bg-white px-2 py-0.5 text-[10px] font-medium text-teal-800 hover:border-teal-500 hover:bg-teal-100"
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
 
               {/* Results Grid */}
+              {insertedToast && (
+                <div role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-medium text-teal-900">
+                  {insertedToast}
+                </div>
+              )}
+
+              {output && output.results.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]" role="group" aria-label={en ? 'Filter matches' : 'Filtrar correspondências'}>
+                  {(
+                    [
+                      { id: 'all', label: en ? `All (${output.results.length})` : `Todos (${output.results.length})` },
+                      { id: 'exact', label: en ? `Exact/High (${output.results.filter((r) => r.tier === 'exact').length})` : `Exata/Alta (${output.results.filter((r) => r.tier === 'exact').length})` },
+                      { id: 'similar', label: en ? `Similar (${output.results.filter((r) => r.tier === 'similar').length})` : `Semelhantes (${output.results.filter((r) => r.tier === 'similar').length})` },
+                      { id: 'wikimedia', label: `Wikimedia (${output.results.filter((r) => r.item.source === 'wikimedia').length})` }
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      aria-pressed={resultFilter === f.id}
+                      onClick={() => setResultFilter(f.id)}
+                      className={`sf-focus rounded-full border px-2.5 py-0.5 font-semibold transition-colors ${
+                        resultFilter === f.id
+                          ? 'border-teal-600 bg-teal-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:text-teal-800'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {!imageDataUrl && !searching ? (
-                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-12 text-center">
-                  <ScanSearch className="h-9 w-9 text-slate-300" aria-hidden="true" />
-                  <p className="mt-3 text-sm font-semibold text-slate-700">
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center">
+                  <ScanSearch className="h-9 w-9 text-teal-600/70" aria-hidden="true" />
+                  <p className="mt-3 text-sm font-semibold text-slate-800">
                     {en ? 'Upload or photograph any scientific object' : 'Envie ou fotografe qualquer objeto científico'}
                   </p>
                   <p className="mt-1 max-w-md text-xs text-slate-500">
                     {en
-                      ? 'SciRender identifies it locally (structural fingerprint + optional open-source CLIP) and finds the closest open-licensed vector drawings from 20,086+ catalog icons and Wikimedia Commons.'
-                      : 'O SciRender identifica localmente (impressão estrutural + CLIP open source opcional) e localiza os vetores abertos mais semelhantes nos 20.086+ ícones do catálogo e Wikimedia Commons.'}
+                      ? '1. Send/paste photo → 2. Check detected concept → 3. Click to insert open-licensed SVG.'
+                      : '1. Envie/cole a foto → 2. Confira o conceito → 3. Insira o vetor aberto em 1 clique.'}
                   </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      {en ? 'Try sample:' : 'Testar agora:'}
+                    </span>
+                    {(
+                      [
+                        { q: 'Agilent HPLC', file: 'hplc-sample.svg', label: 'HPLC' },
+                        { q: 'microscope', file: 'microscope-sample.svg', label: en ? 'Microscope' : 'Microscópio' },
+                        { q: 'stem cell', file: 'cell-sample.svg', label: en ? 'Cell' : 'Célula' },
+                        { q: 'erlenmeyer', file: 'erlenmeyer-sample.svg', label: 'Erlenmeyer' }
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.file}
+                        type="button"
+                        onClick={() => void handleQuickSample(s.q, s.file)}
+                        className="sf-focus rounded-full border border-teal-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:border-teal-500 hover:bg-teal-50"
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : searching ? (
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -700,7 +827,14 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
               ) : output && output.results.length > 0 ? (
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                  {output.results.map((res) => {
+                  {output.results
+                    .filter((res) => {
+                      if (resultFilter === 'exact') return res.tier === 'exact';
+                      if (resultFilter === 'similar') return res.tier === 'similar';
+                      if (resultFilter === 'wikimedia') return res.item.source === 'wikimedia';
+                      return true;
+                    })
+                    .map((res) => {
                     const badge = tierBadge(res.tier);
                     return (
                       <div
@@ -733,16 +867,29 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                         </div>
                         <div className="mt-1 flex items-center justify-between text-[9px] text-slate-400 tabular-nums">
                           <span className="truncate">{en ? res.reasonEn : res.reasonPt}</span>
-                          <span>V{res.visualScore}</span>
+                          <span
+                            title={en ? 'Visual shape & edge similarity score' : 'Similaridade visual de forma e bordas'}
+                          >
+                            V{res.visualScore}
+                          </span>
                         </div>
                         <div className="mt-2 flex gap-1">
                           <button
                             type="button"
-                            onClick={() => void handleInsertItem(res.item)}
+                            onClick={() => void handleInsertItem(res.item, false)}
                             className="sf-focus flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0b6e66] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#085952]"
                           >
                             <Plus className="h-3 w-3" aria-hidden="true" />
                             {en ? 'Insert' : 'Inserir'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleInsertItem(res.item, true)}
+                            title={en ? 'Add & keep searching' : 'Adicionar e continuar buscando'}
+                            aria-label={en ? 'Add & keep open' : 'Adicionar e manter aberto'}
+                            className="sf-focus flex items-center justify-center rounded-lg border border-teal-200 bg-teal-50 px-1.5 text-teal-800 hover:bg-teal-100"
+                          >
+                            <Plus className="h-3 w-3" aria-hidden="true" />
                           </button>
                           {res.item.sourceUrl && res.item.sourceUrl.startsWith('http') && (
                             <a

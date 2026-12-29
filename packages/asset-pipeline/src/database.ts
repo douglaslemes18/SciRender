@@ -410,7 +410,7 @@ export class CatalogDatabase {
       where.push('a.share_alike = 0');
     }
 
-    const runFts = (expr: string): { total: number; items: CatalogItem[] } => {
+    const runFts = (expr: string, customLimit = limit, customOffset = offset): { total: number; items: CatalogItem[] } => {
       const whereClause = where.length > 0 ? `AND ${where.join(' AND ')}` : '';
       const countRow = this.db
         .prepare(
@@ -427,10 +427,10 @@ export class CatalogDatabase {
            FROM assets_fts f
            JOIN assets a ON a.id = f.id
            WHERE assets_fts MATCH ? ${whereClause}
-           ORDER BY bm25(assets_fts), (a.cached_svg_path IS NOT NULL) DESC, a.title_en ASC
+           ORDER BY (CASE WHEN lower(a.title_en) LIKE ? THEN 0 ELSE 1 END), bm25(assets_fts), (a.cached_svg_path IS NOT NULL) DESC, a.title_en ASC
            LIMIT ? OFFSET ?`
         )
-        .all(expr, ...params, limit, offset) as Array<Record<string, unknown>>;
+        .all(expr, ...params, `%${(query.q ?? '').trim().toLowerCase()}%`, customLimit, customOffset) as Array<Record<string, unknown>>;
 
       return {
         total: Number(countRow.cnt),
@@ -438,11 +438,37 @@ export class CatalogDatabase {
       };
     };
 
-    const ftsQuery = query.q ? buildFtsQuery(query.q, true) : null;
-    if (ftsQuery) {
-      let res = runFts(ftsQuery);
-      // Automatic typo-tolerant fuzzy fallback (e.g. `filtor` -> `filter` / `filtration` / `filtro`)
-      if (res.total === 0 && query.q) {
+    const exactExpr = query.q ? buildFtsQuery(query.q, false) : null;
+    const synExpr = query.q ? buildFtsQuery(query.q, true) : null;
+
+    if (exactExpr) {
+      // Stage 1: Exact user tokens first (so `agilent` -> Agilent HPLC, `chromatogram` -> curve/plot, NOT 200 columns!)
+      const exactRes = runFts(exactExpr);
+
+      // Stage 2: Expand PT<->EN synonyms cleanly when exact misses or to append related items after exact hits
+      if (synExpr && synExpr !== exactExpr) {
+        if (exactRes.total === 0) {
+          const synRes = runFts(synExpr);
+          if (synRes.total > 0) return synRes;
+        } else if (offset === 0 && exactRes.items.length < Math.min(limit, 24)) {
+          const synRes = runFts(synExpr, limit, 0);
+          const seen = new Set(exactRes.items.map((it) => it.id));
+          const merged = [...exactRes.items];
+          for (const it of synRes.items) {
+            if (!seen.has(it.id)) {
+              seen.add(it.id);
+              merged.push(it);
+              if (merged.length >= limit) break;
+            }
+          }
+          return { total: Math.max(exactRes.total, synRes.total), items: merged };
+        }
+      }
+
+      if (exactRes.total > 0) return exactRes;
+
+      // Stage 3: Automatic typo-tolerant fuzzy fallback (e.g. `filtor` -> `filter` / `filtration` / `filtro`)
+      if (query.q) {
         const rawTokens = foldSearchText(query.q)
           .replace(/[^\p{L}\p{N}_-]+/gu, ' ')
           .split(/\s+/)
@@ -459,11 +485,11 @@ export class CatalogDatabase {
               .slice(0, 12)
               .map((t) => (t.includes(' ') ? `"${t}"` : `"${t}"*`))
               .join(' OR ');
-            res = runFts(fuzzyExpr);
+            return runFts(fuzzyExpr);
           }
         }
       }
-      return res;
+      return exactRes;
     }
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';

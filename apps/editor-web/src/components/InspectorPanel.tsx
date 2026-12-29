@@ -82,6 +82,7 @@ export function InspectorPanel() {
   const history = useEditorStore((s) => s.history);
   const showRulers = useEditorStore((s) => s.showRulers);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
+  const connectorInsertMode = useEditorStore((s) => s.connectorInsertMode);
   const cvdMode = useEditorStore((s) => s.cvdMode);
   const showAnnotations = useEditorStore((s) => s.showAnnotations);
   const activeAnnotationId = useEditorStore((s) => s.activeAnnotationId);
@@ -92,6 +93,7 @@ export function InspectorPanel() {
 
   const setShowRulers = useEditorStore((s) => s.setShowRulers);
   const setSnapEnabled = useEditorStore((s) => s.setSnapEnabled);
+  const setConnectorInsertMode = useEditorStore((s) => s.setConnectorInsertMode);
   const setCvdMode = useEditorStore((s) => s.setCvdMode);
   const harmonizeFigurePalette = useEditorStore((s) => s.harmonizeFigurePalette);
   const updateDocumentMeta = useEditorStore((s) => s.updateDocumentMeta);
@@ -361,6 +363,31 @@ export function InspectorPanel() {
                   <span>{t('inspector.snapping')}</span>
                   <input type="checkbox" checked={snapEnabled} onChange={(e) => setSnapEnabled(e.target.checked)} className="accent-teal-700" />
                 </label>
+                <div className="flex items-center justify-between gap-2 text-slate-700">
+                  <span className="truncate">{en ? 'Insert into arrows' : 'Inserir em setas'}</span>
+                  <div className="flex shrink-0 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[9.5px]" role="group" aria-label={en ? 'Smart connector insertion mode' : 'Modo de inserção em setas'}>
+                    <button
+                      type="button"
+                      aria-pressed={connectorInsertMode === 'auto'}
+                      onClick={() => setConnectorInsertMode('auto')}
+                      className={`sf-focus rounded px-1.5 py-0.5 font-semibold ${
+                        connectorInsertMode === 'auto' ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-200' : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={connectorInsertMode === 'ctrl'}
+                      onClick={() => setConnectorInsertMode('ctrl')}
+                      className={`sf-focus rounded px-1.5 py-0.5 font-semibold ${
+                        connectorInsertMode === 'ctrl' ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-200' : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      Ctrl
+                    </button>
+                  </div>
+                </div>
                 <label className="flex cursor-pointer items-center justify-between text-slate-700">
                   <span>{en ? 'Startup menu on open' : 'Menu inicial ao abrir'}</span>
                   <input

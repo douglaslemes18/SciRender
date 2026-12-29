@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Plus,
+  Sparkles,
   Square,
   X
 } from 'lucide-react';
@@ -18,11 +19,19 @@ import {
   parseScientificDraft,
   rankCatalogCandidates,
   type CatalogItem,
+  type DraftEntity,
+  type DraftRelation,
   type DraftRelationKind,
   type ScientificDraftPlan
 } from '@scifig/editor-core';
 import { apiUrl } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.js';
+import {
+  enhanceDraftSemantically,
+  isSemanticDraftLoaded,
+  loadSemanticDraftModel,
+  SEMANTIC_MODEL_SIZE_LABEL
+} from '../lib/semantic-draft-client.js';
 import { searchStaticCatalog } from '../lib/static-catalog.js';
 import { useModalA11y } from '../lib/useModalA11y.js';
 import { useEditorStore } from '../store/editor-store.js';
@@ -47,12 +56,14 @@ function DraftSchematicPreview({
   plan,
   layout,
   showArrows,
+  showVerbLabels = false,
   iconByEntId,
   showSvgs
 }: {
   plan: ScientificDraftPlan;
   layout: DraftLayout;
   showArrows: boolean;
+  showVerbLabels?: boolean;
   iconByEntId?: ReadonlyMap<string, CatalogItem | null>;
   showSvgs?: boolean;
 }) {
@@ -60,10 +71,10 @@ function DraftSchematicPreview({
   if (n === 0) return null;
   const cols = layout === 'vertical' ? 1 : layout === 'horizontal' ? n : Math.min(n, Math.max(2, Math.ceil(n / 2)));
   const rows = Math.ceil(n / cols);
-  const cw = 124;
-  const ch = showSvgs ? 78 : 66;
+  const cw = showVerbLabels ? 136 : 124;
+  const ch = showSvgs ? 80 : 72;
   const w = cols * cw + 24;
-  const h = rows * ch + 28;
+  const h = rows * ch + 30;
 
   const pos = new Map<string, { cx: number; cy: number; row: number; col: number }>();
   plan.entities.forEach((ent, i) => {
@@ -115,33 +126,64 @@ function DraftSchematicPreview({
           const markerId = `url(#dp-${showSvgs ? 'svg-' : 'box-'}${rel.kind})`;
           if (nonAdj) {
             const midX = (a.cx + b.cx) / 2;
-            const topY = Math.min(a.cy, b.cy) - boxHalfH - 18;
+            const topY = Math.min(a.cy, b.cy) - boxHalfH - 20;
+            const lblY = Math.max(9, topY + 6);
             return (
-              <path
-                key={idx}
-                d={`M ${a.cx} ${a.cy - boxHalfH} Q ${midX} ${Math.max(4, topY)} ${b.cx} ${b.cy - boxHalfH}`}
-                fill="none"
-                stroke={stroke}
-                strokeWidth="1.5"
-                markerEnd={markerId}
-              />
+              <g key={idx}>
+                <path
+                  d={`M ${a.cx} ${a.cy - boxHalfH} Q ${midX} ${Math.max(4, topY)} ${b.cx} ${b.cy - boxHalfH}`}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth="1.6"
+                  markerEnd={markerId}
+                />
+                {showVerbLabels && rel.verb && (
+                  <text
+                    x={midX}
+                    y={lblY}
+                    fontSize="7.2"
+                    fontWeight="700"
+                    fill={stroke}
+                    textAnchor="middle"
+                    style={{ paintOrder: 'stroke', stroke: '#ffffff', strokeWidth: 3 }}
+                  >
+                    {rel.verb.slice(0, 12)}
+                  </text>
+                )}
+              </g>
             );
           }
           const x1 = sameRow ? (b.col >= a.col ? a.cx + boxHalfW + 1 : a.cx - boxHalfW - 1) : a.cx;
           const y1 = sameRow ? a.cy : b.row > a.row ? a.cy + boxHalfH + 1 : a.cy - boxHalfH - 1;
           const x2 = sameRow ? (b.col >= a.col ? b.cx - boxHalfW - 1 : b.cx + boxHalfW + 1) : b.cx;
           const y2 = sameRow ? b.cy : b.row > a.row ? b.cy - boxHalfH - 1 : b.cy + boxHalfH + 1;
+          const midX = (x1 + x2) / 2;
+          const midY = (y1 + y2) / 2;
           return (
-            <line
-              key={idx}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={stroke}
-              strokeWidth="1.5"
-              markerEnd={markerId}
-            />
+            <g key={idx}>
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={stroke}
+                strokeWidth="1.6"
+                markerEnd={markerId}
+              />
+              {showVerbLabels && rel.verb && rel.verb !== 'segue' && rel.verb !== 'next' && (
+                <text
+                  x={sameRow ? midX : midX + 6}
+                  y={sameRow ? midY - 4 : midY + 2}
+                  fontSize="7"
+                  fontWeight="700"
+                  fill={stroke}
+                  textAnchor={sameRow ? 'middle' : 'start'}
+                  style={{ paintOrder: 'stroke', stroke: '#ffffff', strokeWidth: 3 }}
+                >
+                  {rel.verb.slice(0, 12)}
+                </text>
+              )}
+            </g>
           );
         })}
 
@@ -234,7 +276,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   const [text, setText] = useState<string>(en ? DRAFT_SAMPLE_EN : DRAFT_SAMPLE_PT);
   const [layout, setLayout] = useState<DraftLayout>('snake');
   const [placement, setPlacement] = useState<DraftPlacement>(hasExistingNodes ? 'below' : 'replace');
-  const [insertMode, setInsertMode] = useState<InsertMode>('both');
+  // By default only SVG icons are active; "Both" is off unless user explicitly toggles both cards/button
+  const [insertMode, setInsertMode] = useState<InsertMode>('iconsOnly');
   const [building, setBuilding] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -245,6 +288,16 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   const [searchingIcons, setSearchingIcons] = useState(false);
   const searchCacheRef = useRef<Map<string, CatalogItem[]>>(new Map());
   const dragPaintRef = useRef<boolean | null>(null);
+
+  // Optional lightweight semantic AI (~23 MB MiniLM q8, off by default)
+  const [semanticEnabled, setSemanticEnabled] = useState(false);
+  const [semanticConfirmOpen, setSemanticConfirmOpen] = useState(false);
+  const [semanticLoading, setSemanticLoading] = useState(false);
+  const [semanticStatus, setSemanticStatus] = useState<string>('');
+  const [semanticError, setSemanticError] = useState<string | null>(null);
+  const [semanticExtras, setSemanticExtras] = useState<DraftEntity[]>([]);
+  const [semanticRelations, setSemanticRelations] = useState<DraftRelation[] | null>(null);
+  const semanticCancelRef = useRef(false);
 
   // Stop drag-to-toggle batch selection wherever the user releases pointer
   useEffect(() => {
@@ -266,10 +319,111 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     }
   }, [open, hasExistingNodes]);
 
-  const plan = useMemo(
+  const basePlan = useMemo(
     () => parseScientificDraft(text, en ? 'en' : 'pt-BR'),
     [text, en]
   );
+
+  // Run optional semantic AI enhancement when enabled by user
+  useEffect(() => {
+    if (!open || !semanticEnabled || !isSemanticDraftLoaded()) {
+      setSemanticExtras([]);
+      setSemanticRelations(null);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      setSemanticStatus(en ? 'Analyzing context…' : 'Analisando contexto…');
+      try {
+        const res = await enhanceDraftSemantically(
+          text,
+          basePlan.entities,
+          basePlan.relations,
+          en ? 'en' : 'pt-BR'
+        );
+        if (cancelled) return;
+        setSemanticExtras(res.extraEntities);
+        setSemanticRelations(res.refinedRelations);
+        setSemanticStatus(
+          res.extraEntities.length > 0
+            ? en
+              ? `AI added ${res.extraEntities.length} implied concept(s).`
+              : `IA detectou +${res.extraEntities.length} conceito(s) implícito(s).`
+            : en
+              ? 'Context AI active (no extra concepts needed).'
+              : 'IA de contexto ativa (tudo já mapeado).'
+        );
+      } catch {
+        if (!cancelled) {
+          setSemanticStatus(en ? 'Fast mode fallback.' : 'Fallback p/ modo rápido.');
+        }
+      }
+    }, 380);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [open, semanticEnabled, text, basePlan, en]);
+
+  const plan = useMemo<ScientificDraftPlan>(() => {
+    if (!semanticEnabled || (semanticExtras.length === 0 && !semanticRelations)) return basePlan;
+    const mergedEntities = [...basePlan.entities];
+    for (const extra of semanticExtras) {
+      if (!mergedEntities.some((e) => e.key === extra.key) && mergedEntities.length < 8) {
+        mergedEntities.push(extra);
+      }
+    }
+    const baseRels = semanticRelations ?? basePlan.relations;
+    const mergedRels = [...baseRels];
+    // Connect newly inferred entities cleanly to the preceding node so they fit the flow
+    if (semanticExtras.length > 0 && basePlan.entities.length > 0) {
+      let prevId = basePlan.entities[basePlan.entities.length - 1]!.id;
+      for (const extra of semanticExtras) {
+        if (mergedEntities.some((e) => e.id === extra.id) && !mergedRels.some((r) => r.toId === extra.id)) {
+          mergedRels.push({
+            fromId: prevId,
+            toId: extra.id,
+            kind: 'process',
+            verb: en ? 'implied' : 'contexto'
+          });
+          prevId = extra.id;
+        }
+      }
+    }
+    return { entities: mergedEntities, relations: mergedRels };
+  }, [basePlan, semanticEnabled, semanticExtras, semanticRelations, en]);
+
+  const semanticExtraIds = useMemo(() => new Set(semanticExtras.map((e) => e.id)), [semanticExtras]);
+
+  const activateSemanticAi = async () => {
+    setSemanticConfirmOpen(false);
+    setSemanticError(null);
+    if (isSemanticDraftLoaded()) {
+      setSemanticEnabled(true);
+      return;
+    }
+    semanticCancelRef.current = false;
+    setSemanticLoading(true);
+    try {
+      await loadSemanticDraftModel((lbl) => {
+        if (!semanticCancelRef.current) setSemanticStatus(lbl);
+      });
+      if (!semanticCancelRef.current) {
+        setSemanticEnabled(true);
+      }
+    } catch {
+      if (!semanticCancelRef.current) {
+        setSemanticError(
+          en
+            ? 'Could not load optional context AI (offline or blocked). Staying on instant mode.'
+            : 'Não foi possível carregar a IA de contexto opcional (sem rede ou bloqueado). Mantendo modo instantâneo.'
+        );
+        setSemanticEnabled(false);
+      }
+    } finally {
+      setSemanticLoading(false);
+    }
+  };
 
   // Keep every detected entity enabled by default when text changes
   useEffect(() => {
@@ -324,9 +478,21 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
       setCandidatesByEnt(nextCands);
       setSelectedIconByEnt((prev) => {
         const next = { ...prev };
+        const usedIds = new Set<string>();
+        // Reserve icons already explicitly chosen by the user
+        for (const ent of plan.entities) {
+          const existing = next[ent.id];
+          if (typeof existing === 'string' && (nextCands[ent.id] ?? []).some((c) => c.id === existing)) {
+            usedIds.add(existing);
+          }
+        }
+        // Pick first unused candidate per entity so we never repeat the same icon 3×!
         for (const ent of plan.entities) {
           if (next[ent.id] === undefined) {
-            next[ent.id] = nextCands[ent.id]?.[0]?.id ?? null;
+            const cands = nextCands[ent.id] ?? [];
+            const uniquePick = cands.find((c) => !usedIds.has(c.id)) ?? cands[0] ?? null;
+            next[ent.id] = uniquePick?.id ?? null;
+            if (uniquePick) usedIds.add(uniquePick.id);
           }
         }
         return next;
@@ -340,15 +506,20 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     };
   }, [open, plan.entities]);
 
-  const effectivePlan = useMemo<ScientificDraftPlan>(() => {
+  // Always keep ALL flow arrows between checked elements visible inside both preview cards
+  const previewPlan = useMemo<ScientificDraftPlan>(() => {
     const keptEntities = plan.entities.filter((e) => includedEntIds[e.id] !== false);
     const keptIds = new Set(keptEntities.map((e) => e.id));
-    const keptRelations =
-      insertMode === 'iconsOnly'
-        ? []
-        : plan.relations.filter((r) => keptIds.has(r.fromId) && keptIds.has(r.toId));
+    const keptRelations = plan.relations.filter((r) => keptIds.has(r.fromId) && keptIds.has(r.toId));
     return { entities: keptEntities, relations: keptRelations };
-  }, [plan, includedEntIds, insertMode]);
+  }, [plan, includedEntIds]);
+
+  const effectivePlan = useMemo<ScientificDraftPlan>(() => {
+    if (insertMode === 'iconsOnly') {
+      return { entities: previewPlan.entities, relations: [] };
+    }
+    return previewPlan;
+  }, [previewPlan, insertMode]);
 
   const chosenIconMap = useMemo(() => {
     const m = new Map<string, CatalogItem | null>();
@@ -367,24 +538,45 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   if (!open) return null;
 
   const useIcons = insertMode !== 'schematicOnly';
-  const includeArrows = insertMode !== 'iconsOnly';
+  const useSchematic = insertMode !== 'iconsOnly';
+  const includeArrows = useSchematic;
 
   const handleGenerate = async () => {
     if (effectivePlan.entities.length === 0 || building) return;
     setBuilding(true);
     setErrorMsg(null);
     try {
-      await insertDraftFromText(effectivePlan, chosenIconMap, {
-        layout,
-        placement,
-        includeArrows,
-        useIcons
-      });
-      setStatus(
-        en
-          ? `Inserted ${effectivePlan.entities.length} element(s)${includeArrows && effectivePlan.relations.length > 0 ? ` and ${effectivePlan.relations.length} arrow(s)` : ''}.`
-          : `Inserido(s) ${effectivePlan.entities.length} elemento(s)${includeArrows && effectivePlan.relations.length > 0 ? ` e ${effectivePlan.relations.length} seta(s)` : ''}.`
-      );
+      if (insertMode === 'both') {
+        await insertDraftFromText(effectivePlan, chosenIconMap, {
+          layout,
+          placement,
+          includeArrows: false,
+          useIcons: true
+        });
+        await insertDraftFromText(effectivePlan, chosenIconMap, {
+          layout,
+          placement: 'below',
+          includeArrows: true,
+          useIcons: false
+        });
+        setStatus(
+          en
+            ? `Inserted ${effectivePlan.entities.length} SVG icon(s) + schematic (${effectivePlan.entities.length} boxes, ${effectivePlan.relations.length} arrows).`
+            : `Inserido(s) ${effectivePlan.entities.length} ícone(s) SVG + esquema (${effectivePlan.entities.length} caixas, ${effectivePlan.relations.length} setas).`
+        );
+      } else {
+        await insertDraftFromText(effectivePlan, chosenIconMap, {
+          layout,
+          placement,
+          includeArrows,
+          useIcons
+        });
+        setStatus(
+          en
+            ? `Inserted ${effectivePlan.entities.length} element(s)${includeArrows && effectivePlan.relations.length > 0 ? ` and ${effectivePlan.relations.length} arrow(s)` : ''}.`
+            : `Inserido(s) ${effectivePlan.entities.length} elemento(s)${includeArrows && effectivePlan.relations.length > 0 ? ` e ${effectivePlan.relations.length} seta(s)` : ''}.`
+        );
+      }
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -398,6 +590,20 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     }
   };
 
+  const toggleCardMode = (card: 'icons' | 'schematic') => {
+    setInsertMode((cur) => {
+      if (card === 'icons') {
+        if (cur === 'both') return 'schematicOnly';
+        if (cur === 'schematicOnly') return 'both';
+        return 'iconsOnly';
+      } else {
+        if (cur === 'both') return 'iconsOnly';
+        if (cur === 'iconsOnly') return 'both';
+        return 'schematicOnly';
+      }
+    });
+  };
+
   const toggleAllEntities = (checked: boolean) => {
     const next: Record<string, boolean> = {};
     for (const ent of plan.entities) next[ent.id] = checked;
@@ -407,6 +613,12 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   const insertButtonLabel = (() => {
     const count = effectivePlan.entities.length;
     if (count === 0) return en ? 'Select at least 1 item' : 'Selecione ao menos 1 item';
+    if (insertMode === 'both') {
+      const arrows = effectivePlan.relations.length;
+      return en
+        ? `Insert ${count} SVGs + schematic (${arrows} arrows)`
+        : `Inserir ${count} SVGs + esquema (${arrows} setas)`;
+    }
     const arrowCount = includeArrows ? effectivePlan.relations.length : 0;
     const itemWord = useIcons
       ? en ? (count === 1 ? 'icon' : 'icons') : (count === 1 ? 'ícone' : 'ícones')
@@ -493,20 +705,102 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                 type="button"
                 onClick={() => {
                   setText(DRAFT_SAMPLE_EN);
-                  setLayout('horizontal');
+                  setLayout('snake');
                 }}
                 className="sf-focus rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
               >
                 RTK / MAPK (EN)
               </button>
             </div>
-            {searchingIcons && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-teal-700">
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                {en ? 'Searching SVG icons…' : 'Buscando ícones SVG…'}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {searchingIcons && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-teal-700">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  {en ? 'Searching SVG icons…' : 'Buscando ícones SVG…'}
+                </span>
+              )}
+              {semanticLoading ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    semanticCancelRef.current = true;
+                    setSemanticLoading(false);
+                    setSemanticStatus('');
+                  }}
+                  className="sf-focus inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span className="max-w-[180px] truncate">{semanticStatus || (en ? 'Loading AI…' : 'Carregando IA…')}</span>
+                  <span className="underline">{en ? 'Cancel' : 'Cancelar'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-pressed={semanticEnabled}
+                  onClick={() => {
+                    if (semanticEnabled) {
+                      setSemanticEnabled(false);
+                      setSemanticStatus('');
+                    } else if (isSemanticDraftLoaded()) {
+                      setSemanticEnabled(true);
+                    } else {
+                      setSemanticConfirmOpen((v) => !v);
+                    }
+                  }}
+                  title={en ? 'Optional English-only semantic AI (~23 MB)' : 'IA semântica opcional — funciona apenas em inglês [EN] (~23 MB)'}
+                  className={`sf-focus inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                    semanticEnabled
+                      ? 'border-teal-500 bg-teal-600 text-white hover:bg-teal-700'
+                      : 'border-slate-200 bg-white text-teal-800 hover:border-teal-400 hover:bg-teal-50'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {semanticEnabled
+                      ? en ? 'Context AI [EN]: ON' : 'IA de contexto [EN]: ATIVA'
+                      : en ? `Context AI [EN] (${SEMANTIC_MODEL_SIZE_LABEL})` : `IA de contexto [EN] (${SEMANTIC_MODEL_SIZE_LABEL})`}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {semanticConfirmOpen && !semanticEnabled && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+              <div className="min-w-0 flex-1">
+                <strong>{en ? 'Optional semantic AI [EN] (MiniLM-L6-v2, ~23 MB)' : 'IA semântica opcional [EN] (MiniLM-L6-v2, ~23 MB)'}:</strong>{' '}
+                {en
+                  ? 'Single cached download in your browser (free, no API key). English-only model: understands implied scientific concepts & verb intent beyond keywords. May be slower on older phones.'
+                  : 'Download único em cache no navegador (gratuito, sem chave). Funciona apenas em inglês [EN] — para textos em português, use o modo rápido. Pode ficar mais lento em celulares simples.'}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSemanticConfirmOpen(false)}
+                  className="sf-focus rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  {en ? 'Use fast mode' : 'Usar modo rápido'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void activateSemanticAi()}
+                  className="sf-focus rounded-lg bg-teal-700 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-teal-800"
+                >
+                  {en ? 'Download & enable' : 'Baixar e ativar'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {semanticError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-900">
+              {semanticError}
+            </div>
+          )}
+
+          {semanticEnabled && semanticStatus && !semanticLoading && (
+            <div className="text-[10px] font-medium text-teal-800">{semanticStatus}</div>
+          )}
 
           <textarea
             id="draft-source-text"
@@ -621,7 +915,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                 <button
                   type="button"
                   aria-pressed={useIcons}
-                  onClick={() => setInsertMode(insertMode === 'both' ? 'iconsOnly' : 'both')}
+                  onClick={() => toggleCardMode('icons')}
                   className={`sf-focus space-y-1 rounded-xl border p-2 text-left transition-all ${
                     useIcons
                       ? 'border-teal-500 bg-teal-50/40 ring-2 ring-teal-500/20'
@@ -635,11 +929,11 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                         useIcons ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
                       }`}
                     >
-                      {useIcons ? (en ? '✓ Selected' : '✓ Selecionado') : (en ? 'Click to use' : 'Clique p/ usar')}
+                      {useIcons ? (en ? '✓ Selected' : '✓ Ativo') : (en ? 'Click to add' : 'Clique p/ ativar')}
                     </span>
                   </div>
                   <DraftSchematicPreview
-                    plan={effectivePlan}
+                    plan={previewPlan}
                     layout={layout}
                     showArrows={includeArrows}
                     iconByEntId={chosenIconMap}
@@ -649,10 +943,10 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
 
                 <button
                   type="button"
-                  aria-pressed={!useIcons}
-                  onClick={() => setInsertMode('schematicOnly')}
+                  aria-pressed={useSchematic}
+                  onClick={() => toggleCardMode('schematic')}
                   className={`sf-focus space-y-1 rounded-xl border p-2 text-left transition-all ${
-                    !useIcons
+                    useSchematic
                       ? 'border-teal-500 bg-teal-50/40 ring-2 ring-teal-500/20'
                       : 'border-slate-200 bg-slate-50/70 opacity-75 hover:border-teal-300 hover:opacity-100'
                   }`}
@@ -661,16 +955,17 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                     <span>{en ? '2. Schematic boxes & flow' : '2. Esquema (caixas + fluxo)'}</span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[9px] font-semibold normal-case ${
-                        !useIcons ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
+                        useSchematic ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
                       }`}
                     >
-                      {!useIcons ? (en ? '✓ Selected' : '✓ Selecionado') : (en ? 'Click to use' : 'Clique p/ usar')}
+                      {useSchematic ? (en ? '✓ Selected' : '✓ Ativo') : (en ? 'Click to add' : 'Clique p/ ativar')}
                     </span>
                   </div>
                   <DraftSchematicPreview
-                    plan={effectivePlan}
+                    plan={previewPlan}
                     layout={layout}
-                    showArrows={includeArrows}
+                    showArrows
+                    showVerbLabels
                   />
                 </button>
               </div>
@@ -759,6 +1054,11 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                           <span className="truncate text-[10px] font-semibold text-slate-800">
                             {`${idx + 1}. ${ent.label}`}
                           </span>
+                          {semanticExtraIds.has(ent.id) && (
+                            <span className="ml-auto shrink-0 rounded bg-teal-100 px-1 py-0.5 text-[8px] font-bold text-teal-800">
+                              IA
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1 overflow-x-auto pb-0.5">

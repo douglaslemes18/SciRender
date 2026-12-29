@@ -20,6 +20,7 @@ import {
   pruneUnusedAssets,
   ptToCssPx,
   recomputeConnectorBounds,
+  splitConnectorWithNode,
   syncAnchoredConnectors,
   toCssPx,
   ungroupNode,
@@ -266,6 +267,7 @@ interface EditorStore {
   enableCulling: boolean;
   showRulers: boolean;
   snapEnabled: boolean;
+  connectorInsertMode: 'auto' | 'ctrl';
   snapGuides: SnapGuide[];
   tool: EditorTool;
   activeBrushKind: PathBrushKind;
@@ -303,6 +305,7 @@ interface EditorStore {
   setEnableCulling: (enabled: boolean) => void;
   setShowRulers: (show: boolean) => void;
   setSnapEnabled: (enabled: boolean) => void;
+  setConnectorInsertMode: (mode: 'auto' | 'ctrl') => void;
   updateMetrics: (partial: Partial<PerfMetrics>) => void;
   bumpBitmapVersion: () => void;
   setStatus: (msg: string | null) => void;
@@ -336,7 +339,12 @@ interface EditorStore {
   }) => Promise<void>;
   loadingMoreCatalog: boolean;
   fetchNormalizedSvg: (asset: CatalogItem) => Promise<string>;
-  addIconToCanvas: (asset: CatalogItem, dropX?: number, dropY?: number) => Promise<void>;
+  addIconToCanvas: (
+    asset: CatalogItem,
+    dropX?: number,
+    dropY?: number,
+    opts?: { insertIntoConnId?: string }
+  ) => Promise<void>;
   addUserUpload: (
     upload: ProcessedUserUpload,
     opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean; initialWidth?: number }
@@ -424,6 +432,7 @@ interface EditorStore {
   ) => void;
   resizeTo: (nodeId: string, x: number, y: number, width: number, height: number) => void;
   endDrag: () => void;
+  insertNodeIntoConnector: (connId: string, nodeId: string) => boolean;
   setIconColorOverride: (nodeId: string, originalHex: string, replacementHex: string) => void;
   setIconColorOverridesBatch: (nodeId: string, overrides: Record<string, string>) => void;
   resetIconColors: (nodeId: string) => void;
@@ -470,6 +479,13 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     enableCulling: true,
     showRulers: true,
     snapEnabled: true,
+    connectorInsertMode: (() => {
+      try {
+        return localStorage.getItem('scirender-connector-insert-mode-v1') === 'ctrl' ? 'ctrl' : 'auto';
+      } catch {
+        return 'auto';
+      }
+    })(),
     snapGuides: [],
     tool: 'select',
     activeBrushKind: 'membrane',
@@ -510,6 +526,12 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     setEnableCulling: (enableCulling) => set({ enableCulling }),
     setShowRulers: (showRulers) => set({ showRulers }),
     setSnapEnabled: (snapEnabled) => set({ snapEnabled }),
+    setConnectorInsertMode: (connectorInsertMode) => {
+      try {
+        localStorage.setItem('scirender-connector-insert-mode-v1', connectorInsertMode);
+      } catch {}
+      set({ connectorInsertMode });
+    },
     updateMetrics: (partial) => set((s) => ({ metrics: { ...s.metrics, ...partial } })),
     bumpBitmapVersion: () => set((s) => ({ bitmapVersion: s.bitmapVersion + 1 })),
     setStatus: (statusMessage) => set({ statusMessage }),
@@ -1471,7 +1493,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       return sanitized;
     },
 
-    addIconToCanvas: async (asset, dropX, dropY) => {
+    addIconToCanvas: async (asset, dropX, dropY, opts) => {
       try {
         set({ statusMessage: `Inserindo “${asset.titlePt}”…` });
         await get().fetchNormalizedSvg(asset);
@@ -1514,21 +1536,28 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           preserveAspectRatio: 'xMidYMid meet'
         };
 
-        const next = get().commandManager.execute(`Adicionar ${asset.titleEn}`, (draft) => {
-          draft.nodes[id] = node;
-          draft.nodeOrder.push(id);
-          draft.assetsManifest[asset.id] = {
-            assetId: asset.id,
-            hash: asset.hash,
-            title: asset.titleEn,
-            source: asset.source,
-            author: asset.author,
-            license: asset.license,
-            sourceUrl: asset.sourceUrl,
-            shareAlike: asset.shareAlike,
-            citationDoi: asset.citationDoi
-          };
-        });
+        let splitOk = false;
+        const next = get().commandManager.execute(
+          opts?.insertIntoConnId ? `Inserir ${asset.titleEn} no fluxo` : `Adicionar ${asset.titleEn}`,
+          (draft) => {
+            draft.nodes[id] = node;
+            draft.nodeOrder.push(id);
+            draft.assetsManifest[asset.id] = {
+              assetId: asset.id,
+              hash: asset.hash,
+              title: asset.titleEn,
+              source: asset.source,
+              author: asset.author,
+              license: asset.license,
+              sourceUrl: asset.sourceUrl,
+              shareAlike: asset.shareAlike,
+              citationDoi: asset.citationDoi
+            };
+            if (opts?.insertIntoConnId) {
+              splitOk = splitConnectorWithNode(draft, opts.insertIntoConnId, id);
+            }
+          }
+        );
 
         const nextRecent = [asset, ...get().recentIcons.filter((x) => x.id !== asset.id)].slice(0, 12);
         persistCatalogList(RECENT_ICONS_KEY, nextRecent);
@@ -1536,7 +1565,9 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           selectedNodeId: id,
           selectedNodeIds: [id],
           recentIcons: nextRecent,
-          statusMessage: `“${asset.titleEn}” inserido (${asset.license}).`
+          statusMessage: splitOk
+            ? `“${asset.titleEn}” inserido no fluxo (Ctrl+Z desfaz em 1 passo).`
+            : `“${asset.titleEn}” inserido (${asset.license}).`
         });
       } catch (err) {
         set({ statusMessage: `Erro ao inserir ícone: ${String(err)}` });
@@ -2860,6 +2891,23 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     endDrag: () => {
       const next = get().commandManager.commitTransaction();
       commitDoc(next, { snapGuides: [] });
+    },
+
+    insertNodeIntoConnector: (connId, nodeId) => {
+      let ok = false;
+      const updated = get().commandManager.updateTransaction((draft) => {
+        ok = splitConnectorWithNode(draft, connId, nodeId);
+      });
+      const committed = get().commandManager.commitTransaction();
+      if (ok) {
+        commitDoc(committed, {
+          snapGuides: [],
+          statusMessage: 'Elemento inserido no fluxo (Ctrl+Z desfaz em 1 passo).'
+        });
+      } else {
+        commitDoc(updated, { snapGuides: [] });
+      }
+      return ok;
     },
 
     setIconColorOverride: (nodeId, originalHex, replacementHex) => {

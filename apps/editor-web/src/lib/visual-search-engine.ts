@@ -18,11 +18,39 @@ import {
   cosineSimilarity,
   getAllVisualIndexRecords,
   loadImageElement,
+  maxMirrorCosineSimilarity,
   putVisualIndexRecords,
   type StructuralDescriptor,
   type VisualIndexRecord
 } from './visual-descriptor.js';
 import { searchWikimediaScientificSvgs } from './wikimedia-search.js';
+
+interface CachedQueryImage {
+  imageDataUrl: string;
+  fileName: string;
+  descriptor: StructuralDescriptor;
+  clipEmbedding: number[] | null;
+  detectedConcepts: DetectedConcept[];
+  engine: VisualSearchOutput['engine'];
+}
+
+let lastAnalyzedCache: CachedQueryImage | null = null;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (v) => {
+        window.clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
 
 export type MatchTier = 'exact' | 'similar' | 'approx';
 
@@ -99,42 +127,67 @@ export async function runVisualSearch(opts: {
     forceClip = false
   } = opts;
 
-  const img = await loadImageElement(imageDataUrl, false);
-  const descriptor = computeStructuralDescriptor(img);
+  const shouldRunClip = forceClip || (useClipIfReady && getClipReadyDevice() !== null);
 
+  // Fast memory cache: refining query/Wikimedia/filter on the same image skips re-decoding & CLIP inference!
+  let descriptor: StructuralDescriptor;
   let clipEmbedding: number[] | null = null;
   let detectedConcepts: DetectedConcept[] = [];
   let engine: VisualSearchOutput['engine'] = 'local-descriptor';
 
-  // 1) Open-source CLIP classification & 512-dim embedding (when active/requested)
-  const shouldRunClip = forceClip || (useClipIfReady && getClipReadyDevice() !== null);
-  if (shouldRunClip) {
-    const normalizedPng = await rasterizeUrlToDataUrl(imageDataUrl, 224);
-    const out = await clipClassifyAndEmbed(normalizedPng);
-    clipEmbedding = out.embedding;
-    engine = out.device === 'webgpu' ? 'clip-webgpu' : 'clip-wasm';
-    detectedConcepts = out.predictions
-      .map((p) => {
-        const concept = SCIENTIFIC_VISUAL_CONCEPTS.find((c) => c.id === p.id);
-        if (!concept) return null;
-        return {
-          concept,
-          confidence: Math.min(99, Math.max(1, Math.round(p.score * 100))),
-          origin: 'clip' as const
-        };
-      })
-      .filter((x): x is DetectedConcept => Boolean(x))
-      .slice(0, 4);
-  }
+  const canReuseCache =
+    lastAnalyzedCache !== null &&
+    lastAnalyzedCache.imageDataUrl === imageDataUrl &&
+    lastAnalyzedCache.fileName === fileName &&
+    (!shouldRunClip || lastAnalyzedCache.clipEmbedding !== null);
 
-  // 2) Transparent filename hint boost when CLIP is not yet active (or as secondary signal)
-  const nameHints = matchConceptsByFilenameHint(fileName);
-  if (detectedConcepts.length === 0 && nameHints.length > 0) {
-    detectedConcepts = nameHints.slice(0, 4).map((c, idx) => ({
-      concept: c,
-      confidence: Math.max(35, 82 - idx * 14),
-      origin: 'filename' as const
-    }));
+  if (canReuseCache && lastAnalyzedCache) {
+    descriptor = lastAnalyzedCache.descriptor;
+    clipEmbedding = lastAnalyzedCache.clipEmbedding;
+    detectedConcepts = lastAnalyzedCache.detectedConcepts;
+    engine = lastAnalyzedCache.engine;
+  } else {
+    const img = await loadImageElement(imageDataUrl, false);
+    descriptor = computeStructuralDescriptor(img);
+
+    // 1) Open-source CLIP classification & 512-dim embedding (when active/requested)
+    if (shouldRunClip) {
+      const normalizedPng = await rasterizeUrlToDataUrl(imageDataUrl, 224);
+      const out = await clipClassifyAndEmbed(normalizedPng);
+      clipEmbedding = out.embedding;
+      engine = out.device === 'webgpu' ? 'clip-webgpu' : 'clip-wasm';
+      detectedConcepts = out.predictions
+        .map((p) => {
+          const concept = SCIENTIFIC_VISUAL_CONCEPTS.find((c) => c.id === p.id);
+          if (!concept) return null;
+          return {
+            concept,
+            confidence: Math.min(99, Math.max(1, Math.round(p.score * 100))),
+            origin: 'clip' as const
+          };
+        })
+        .filter((x): x is DetectedConcept => Boolean(x))
+        .slice(0, 4);
+    }
+
+    // 2) Transparent filename hint boost when CLIP is not yet active (or as secondary signal)
+    const nameHints = matchConceptsByFilenameHint(fileName);
+    if (detectedConcepts.length === 0 && nameHints.length > 0) {
+      detectedConcepts = nameHints.slice(0, 4).map((c, idx) => ({
+        concept: c,
+        confidence: Math.max(35, 82 - idx * 14),
+        origin: 'filename' as const
+      }));
+    }
+
+    lastAnalyzedCache = {
+      imageDataUrl,
+      fileName,
+      descriptor,
+      clipEmbedding,
+      detectedConcepts,
+      engine
+    };
   }
 
   // 3) Check IndexedDB vector index for instant visual-similarity hits across already-indexed icons
@@ -154,7 +207,7 @@ export async function runVisualSearch(opts: {
       const norm = Math.min(1, Math.max(0, (cSim - 0.18) / 0.72));
       vectorRanked.push({ rec, visualSim: norm, usedClipVec: true });
     } else if (rec.structVec.length === descriptor.structVec.length) {
-      const sSim = Math.max(0, cosineSimilarity(descriptor.structVec, rec.structVec));
+      const sSim = Math.max(0, maxMirrorCosineSimilarity(descriptor.structVec, rec.structVec));
       const aspectDiff = Math.abs(Math.log((descriptor.aspectRatio || 1) / (rec.aspectRatio || 1)));
       const aspectBonus = Math.max(0, 1 - aspectDiff * 0.55);
       const fused = sSim * 0.8 + aspectBonus * 0.2;
@@ -222,17 +275,17 @@ export async function runVisualSearch(opts: {
     }
   }
 
-  // 6) Live perceptual visual scoring on the top 14 candidates (fast in-browser!)
+  // 6) Live mirror-invariant perceptual visual scoring on top 20 candidates (with 2.2s timeout per SVG)
   const poolList = [...poolMap.values()];
-  const toScoreLive = poolList.filter((it) => !indexedScoreMap.has(it.id)).slice(0, 14);
+  const toScoreLive = poolList.filter((it) => !indexedScoreMap.has(it.id)).slice(0, 20);
   const newIndexEntries: VisualIndexRecord[] = [];
 
   await Promise.allSettled(
     toScoreLive.map(async (item) => {
       try {
         const thumbUrl = apiUrl(item.thumbnailUrl);
-        const desc = await computeVisualDescriptorFromUrl(thumbUrl);
-        const sSim = Math.max(0, cosineSimilarity(descriptor.structVec, desc.structVec));
+        const desc = await withTimeout(computeVisualDescriptorFromUrl(thumbUrl), 2200);
+        const sSim = Math.max(0, maxMirrorCosineSimilarity(descriptor.structVec, desc.structVec));
         const aspectDiff = Math.abs(Math.log((descriptor.aspectRatio || 1) / (desc.aspectRatio || 1)));
         const aspectBonus = Math.max(0, 1 - aspectDiff * 0.55);
         indexedScoreMap.set(item.id, { visualSim: sSim * 0.8 + aspectBonus * 0.2, usedClipVec: false });
@@ -248,7 +301,7 @@ export async function runVisualSearch(opts: {
           updatedAt: Date.now()
         });
       } catch {
-        // Ignore cross-origin or malformed SVG thumbnail during background scoring
+        // Ignore cross-origin, slow, or malformed SVG thumbnail during background scoring
       }
     })
   );
@@ -257,7 +310,8 @@ export async function runVisualSearch(opts: {
     void putVisualIndexRecords(newIndexEntries);
   }
 
-  // 7) Rank results fusing semantic rank + visual similarity (transparently reported)
+  // 7) Rank results fusing semantic rank + visual similarity (penalizing PhyloPic silhouettes for non-organisms)
+  const preferIllustrated = !topConcept || topConcept.categoryGroup !== 'organisms';
   const totalCatalog = Math.max(1, catalogCandidates.length);
   const catalogRank = new Map<string, number>();
   catalogCandidates.forEach((it, idx) => catalogRank.set(it.id, idx));
@@ -265,20 +319,26 @@ export async function runVisualSearch(opts: {
   const queryTerms = activeQuery
     .toLowerCase()
     .split(/\s*\|\s*|\s+/)
-    .filter((t) => t.length >= 2);
+    .filter((t) => t.length >= 2)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const wordRes = queryTerms.map((t) => new RegExp(`\\b${t}\\b`, 'i'));
 
   const results: VisualSearchResultItem[] = poolList.map((item) => {
     const rankIdx = catalogRank.get(item.id);
-    const titleLow = `${item.titleEn} ${item.titlePt}`.toLowerCase();
-    const directTermHit = queryTerms.some((t) => titleLow.includes(t));
+    const titleLow = `${item.titleEn} ${item.titlePt}`;
+    const directTermHit = wordRes.some((re) => re.test(titleLow));
+    const isPhylo = item.source.toLowerCase().includes('phylopic');
 
     let semNorm = 0.22;
     if (rankIdx !== undefined) {
-      semNorm = (1 - (rankIdx / totalCatalog) * 0.48) * (directTermHit ? 1 : 0.78);
+      semNorm = (1 - (rankIdx / totalCatalog) * 0.48) * (directTermHit ? 1 : 0.72);
     } else if (item.source === 'wikimedia') {
-      semNorm = directTermHit ? 0.72 : 0.52;
+      semNorm = directTermHit ? 0.74 : 0.52;
     } else if (directTermHit) {
-      semNorm = 0.65;
+      semNorm = 0.68;
+    }
+    if (preferIllustrated && isPhylo) {
+      semNorm *= 0.42;
     }
 
     const visInfo = indexedScoreMap.get(item.id);
@@ -297,6 +357,15 @@ export async function runVisualSearch(opts: {
     const score = Math.min(99, Math.max(12, Math.round(fused * 100)));
     const semanticScore = Math.round(semNorm * 100);
     const visualScore = Math.round(visNorm * 100);
+
+    // Honest tiering: without CLIP, filename hint, or explicit term, cap pure-shape matches at 'similar'
+    const hasSemanticAnchor =
+      engine.startsWith('clip') ||
+      Boolean(overrideQuery?.trim()) ||
+      detectedConcepts.length > 0 ||
+      Boolean(visInfo?.usedClipVec);
+    const rawTier = classifyTier(score);
+    const tier: MatchTier = !hasSemanticAnchor && rawTier === 'exact' ? 'similar' : rawTier;
 
     let reasonPt = 'Aproximação estrutural';
     let reasonEn = 'Structural match';
@@ -319,7 +388,7 @@ export async function runVisualSearch(opts: {
 
     return {
       item,
-      tier: classifyTier(score),
+      tier,
       score,
       semanticScore,
       visualScore,

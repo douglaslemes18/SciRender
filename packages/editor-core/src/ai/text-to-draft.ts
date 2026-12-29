@@ -36,16 +36,16 @@ interface DictEntry {
 
 const SCIENTIFIC_DICT: readonly DictEntry[] = [
   { key: 'uhplc', patterns: /\b(uhplc|uplc)\b/i, labelPt: 'UHPLC', labelEn: 'UHPLC', searchQuery: 'uhplc hplc', categoryHint: 'instrument' },
-  { key: 'hplc', patterns: /\b(hplc|clae|cromatograf\w* l[ií]quid\w*|liquid chromatograph\w*)\b/i, labelPt: 'HPLC', labelEn: 'HPLC', searchQuery: 'hplc', categoryHint: 'instrument' },
-  { key: 'gc-ms', patterns: /\b(gc[- ]?ms|cromatograf\w* gasos\w*|gas chromatograph\w*)\b/i, labelPt: 'GC-MS', labelEn: 'GC-MS', searchQuery: 'chromatograph', categoryHint: 'instrument' },
-  { key: 'lc-ms', patterns: /\b(lc[- ]?ms|orbitrap|maldi|espectrometr\w* de mass\w*|mass spectrom\w*)\b/i, labelPt: 'LC-MS', labelEn: 'LC-MS', searchQuery: 'orbitrap', categoryHint: 'instrument' },
+  { key: 'hplc', patterns: /\b(hplc|clae|cromatograf\w* l[ií]quid\w*|liquid chromatograph\w*)\b/i, labelPt: 'HPLC', labelEn: 'HPLC', searchQuery: 'Agilent HPLC', categoryHint: 'instrument' },
+  { key: 'gc-ms', patterns: /\b(gc[- ]?ms|cromatograf\w* gasos\w*|gas chromatograph\w*)\b/i, labelPt: 'GC-MS', labelEn: 'GC-MS', searchQuery: 'Gas Chromatograph', categoryHint: 'instrument' },
+  { key: 'lc-ms', patterns: /\b(lc[- ]?ms|orbitrap|maldi|espectrometr\w* de mass\w*|mass spectrom\w*)\b/i, labelPt: 'LC-MS', labelEn: 'LC-MS', searchQuery: 'Orbitrap', categoryHint: 'instrument' },
   { key: 'uv-vis', patterns: /\b(uv[- ]?vis|espectrofot[oô]metr\w*|spectrophotometer|detector uv|uv detector)\b/i, labelPt: 'Detector UV', labelEn: 'UV Detector', searchQuery: 'spectrophotometer', categoryHint: 'instrument' },
-  { key: 'column', patterns: /\b(coluna c18|c18 column|coluna anal[ií]tic\w*|chromatograph\w* column|coluna)\b/i, labelPt: 'Coluna C18', labelEn: 'C18 Column', searchQuery: 'hplc column', categoryHint: 'instrument' },
-  { key: 'centrifuge', patterns: /\b(centr[ií]fug\w*|centrifugation|centrifuged)\b/i, labelPt: 'Centrífuga', labelEn: 'Centrifuge', searchQuery: 'centrifuge', categoryHint: 'instrument' },
+  { key: 'column', patterns: /\b(coluna c18|c18 column|coluna anal[ií]tic\w*|chromatograph\w* column|coluna)\b/i, labelPt: 'Coluna C18', labelEn: 'C18 Column', searchQuery: 'HPLC Column', categoryHint: 'instrument' },
+  { key: 'centrifuge', patterns: /\b(centr[ií]fug\w*|centrifugation|centrifuged)\b/i, labelPt: 'Centrífuga', labelEn: 'Centrifuge', searchQuery: 'Centrifuge', categoryHint: 'instrument' },
   { key: 'microscope', patterns: /\b(microsc[oó]p\w*|confocal|fluorescence microscop\w*)\b/i, labelPt: 'Microscópio', labelEn: 'Microscope', searchQuery: 'microscope', categoryHint: 'instrument' },
   { key: 'syringe', patterns: /\b(seringa|filtro de seringa|syringe|syringe filter)\b/i, labelPt: 'Seringa / Filtro', labelEn: 'Syringe / Filter', searchQuery: 'syringe', categoryHint: 'instrument' },
   { key: 'pipette', patterns: /\b(pipet\w*|micropipet\w*)\b/i, labelPt: 'Pipeta', labelEn: 'Pipette', searchQuery: 'pipette', categoryHint: 'instrument' },
-  { key: 'vial', patterns: /\b(vial|frasco|amostra|sample|extrato|extract)\b/i, labelPt: 'Amostra / Vial', labelEn: 'Sample / Vial', searchQuery: 'vial', categoryHint: 'instrument' },
+  { key: 'vial', patterns: /\b(vial|frasco|amostra|sample|extrato|extract)\b/i, labelPt: 'Amostra / Vial', labelEn: 'Sample / Vial', searchQuery: 'VialClosed', categoryHint: 'instrument' },
   { key: 'beaker', patterns: /\b(b[eé]quer|beaker|erlenmeyer|bal[aã]o|flask|tamp[aã]o|buffer)\b/i, labelPt: 'Frasco / Tampão', labelEn: 'Flask / Buffer', searchQuery: 'erlenmeyer', categoryHint: 'instrument' },
   { key: 'elisa', patterns: /\b(elisa|placa de 96|96[- ]well|microplaca|microplate)\b/i, labelPt: 'Placa ELISA', labelEn: 'ELISA Plate', searchQuery: 'plate', categoryHint: 'assay' },
   { key: 'qpcr', patterns: /\b(rt[- ]?qpcr|qpcr|rt[- ]?pcr|pcr|termociclador|thermocycler)\b/i, labelPt: 'PCR / qPCR', labelEn: 'PCR / qPCR', searchQuery: 'pcr', categoryHint: 'assay' },
@@ -69,12 +69,12 @@ const SCIENTIFIC_DICT: readonly DictEntry[] = [
   { key: 'mouse', patterns: /\b(camundong\w*|rat[oa]s?|mouse|mice|rodent|modelo animal|animal model)\b/i, labelPt: 'Modelo Animal', labelEn: 'Mouse Model', searchQuery: 'mouse', categoryHint: 'organism' },
   { key: 'bacteria', patterns: /\b(bact[eé]ri\w*|e\.?\s*coli|escherichia|microbi\w*|biofilm\w*)\b/i, labelPt: 'Bactéria', labelEn: 'Bacteria', searchQuery: 'bacteria', categoryHint: 'organism' },
   { key: 'virus', patterns: /\b(v[ií]rus|viral|sars|pat[oó]gen\w*|pathogen)\b/i, labelPt: 'Vírus', labelEn: 'Virus', searchQuery: 'virus', categoryHint: 'organism' },
-  { key: 'blood', patterns: /\b(sangu\w*|plasma|soro|serum|blood|hem[aá]ci\w*)\b/i, labelPt: 'Sangue / Plasma', labelEn: 'Blood / Plasma', searchQuery: 'blood', categoryHint: 'cell' },
+  { key: 'blood', patterns: /\b(sangu\w*|plasma|soro|serum|blood|hem[aá]ci\w*)\b/i, labelPt: 'Sangue / Plasma', labelEn: 'Blood / Plasma', searchQuery: 'blood sample tube', categoryHint: 'cell' },
   { key: 'liver', patterns: /\b(f[ií]gado|hep[aá]tic\w*|liver)\b/i, labelPt: 'Fígado', labelEn: 'Liver', searchQuery: 'liver', categoryHint: 'organism' },
   { key: 'lung', patterns: /\b(pulm[aã]o|pulmon\w*|lung|respirat\w*|asma|asthma)\b/i, labelPt: 'Pulmão', labelEn: 'Lung', searchQuery: 'lung', categoryHint: 'organism' },
   { key: 'heart', patterns: /\b(cora[cç][aã]o|card[ií]ac\w*|heart|vascular)\b/i, labelPt: 'Coração', labelEn: 'Heart', searchQuery: 'heart', categoryHint: 'organism' },
   { key: 'kidney', patterns: /\b(rim|rins|renal|kidney)\b/i, labelPt: 'Rim', labelEn: 'Kidney', searchQuery: 'kidney', categoryHint: 'organism' },
-  { key: 'chromatogram', patterns: /\b(cromatogram\w*|chromatogram\w*|pico|peak|espectro|spectrum|resultado|dados|data)\b/i, labelPt: 'Cromatograma / Dados', labelEn: 'Chromatogram / Data', searchQuery: 'chromatogram', categoryHint: 'assay' }
+  { key: 'chromatogram', patterns: /\b(cromatogram\w*|chromatogram\w*|pico|peak|espectro|spectrum|resultado|dados|data)\b/i, labelPt: 'Cromatograma / Dados', labelEn: 'Chromatogram / Data', searchQuery: 'gauss curve', categoryHint: 'assay' }
 ];
 
 const VERB_PATTERNS: ReadonlyArray<{ kind: DraftRelationKind; re: RegExp; defaultPt: string; defaultEn: string }> = [
@@ -169,38 +169,49 @@ export function parseScientificDraft(text: string, locale: 'pt-BR' | 'en' = 'pt-
       return { kind: 'process', verb: en ? 'next' : 'segue' };
     };
 
-    const clauseEntities: Array<{ ent: DraftEntity; pos: number }> = [];
+    const clauseEntities: Array<{ ent: DraftEntity; pos: number; isNew: boolean }> = [];
     for (const h of hits) {
+      const existed = entityMap.has(h.entry.key);
       const ent = ensureEntity(h.entry);
       if (!clauseEntities.some((x) => x.ent.id === ent.id)) {
-        clauseEntities.push({ ent, pos: h.pos });
+        clauseEntities.push({ ent, pos: h.pos, isNew: !existed });
       }
     }
 
-    // Link previous clause's trailing entity into this clause's first entity if distinct
-    if (lastEntityId && clauseEntities[0] && lastEntityId !== clauseEntities[0].ent.id) {
-      const lead = pickRelation(clause.slice(0, clauseEntities[0].pos + 24));
-      const pairKey = `${lastEntityId}->${clauseEntities[0].ent.id}`;
-      if (!relSet.has(pairKey)) {
+    // Ignore anaphoric back-references at the start of a new clause (e.g. "o extrato foi injetado no HPLC")
+    // so the flow stays a clean forward chain: Centrifuge -> HPLC instead of Centrifuge -> Sample -> HPLC!
+    const forwardEntities: Array<{ ent: DraftEntity; pos: number; isNew: boolean }> =
+      lastEntityId && clauseEntities.length > 1 && !clauseEntities[0]!.isNew && clauseEntities.some((x) => x.isNew)
+        ? clauseEntities.filter((x) => x.isNew)
+        : clauseEntities;
+
+    const firstTarget = forwardEntities[0];
+    if (lastEntityId && firstTarget && lastEntityId !== firstTarget.ent.id) {
+      const lead = pickRelation(clause.slice(0, firstTarget.pos + 24));
+      const pairKey = `${lastEntityId}->${firstTarget.ent.id}`;
+      const revKey = `${firstTarget.ent.id}->${lastEntityId}`;
+      if (!relSet.has(pairKey) && !relSet.has(revKey)) {
         relSet.add(pairKey);
         relations.push({
           fromId: lastEntityId,
-          toId: clauseEntities[0].ent.id,
+          toId: firstTarget.ent.id,
           kind: lead.kind,
           verb: lead.verb
         });
       }
     }
 
-    // Link sequential entities using the verb sitting between them (much cleaner than clause-wide!)
-    for (let i = 0; i < clauseEntities.length - 1; i++) {
-      const a = clauseEntities[i]!;
-      const b = clauseEntities[i + 1]!;
+    // Link sequential NEW entities in natural left-to-right reading order using the verb between them
+    for (let i = 0; i < forwardEntities.length - 1; i++) {
+      const a = forwardEntities[i]!;
+      const b = forwardEntities[i + 1]!;
       if (a.ent.id === b.ent.id) continue;
+      // Avoid creating accidental backward cycles (unless it's a genuine inhibition link)
       const between = clause.slice(a.pos, Math.max(a.pos + 1, b.pos));
       const rel = pickRelation(between);
       const pairKey = `${a.ent.id}->${b.ent.id}`;
-      if (!relSet.has(pairKey)) {
+      const revKey = `${b.ent.id}->${a.ent.id}`;
+      if (!relSet.has(pairKey) && (rel.kind === 'inhibit' || !relSet.has(revKey))) {
         relSet.add(pairKey);
         relations.push({
           fromId: a.ent.id,
@@ -211,7 +222,9 @@ export function parseScientificDraft(text: string, locale: 'pt-BR' | 'en' = 'pt-
       }
     }
 
-    lastEntityId = clauseEntities[clauseEntities.length - 1]!.ent.id;
+    if (forwardEntities.length > 0) {
+      lastEntityId = forwardEntities[forwardEntities.length - 1]!.ent.id;
+    }
   }
 
   // Cap at 8 clean nodes so draft stays readable on a standard figure

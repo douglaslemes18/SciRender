@@ -15,6 +15,8 @@ import {
   computeSmartSnap,
   cullNodesToViewport,
   CVD_MODES,
+  findConnectorInsertionAtPoint,
+  findConnectorInsertionCandidate,
   findNearestAnchorPort,
   fromCssPx,
   getNodePorts,
@@ -29,6 +31,7 @@ import {
   toCssPx,
   type AnchorPort,
   type ConnectorAnchor,
+  type ConnectorInsertionCandidate,
   type ConnectorNode,
   type IconNode,
   type PathBrushNode,
@@ -128,6 +131,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const enableCulling = useEditorStore((s) => s.enableCulling);
   const showRulers = useEditorStore((s) => s.showRulers);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
+  const connectorInsertMode = useEditorStore((s) => s.connectorInsertMode);
   const snapGuides = useEditorStore((s) => s.snapGuides);
   const tool = useEditorStore((s) => s.tool);
   const activeBrushKind = useEditorStore((s) => s.activeBrushKind);
@@ -148,6 +152,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const dragSelectionBy = useEditorStore((s) => s.dragSelectionBy);
   const resizeTo = useEditorStore((s) => s.resizeTo);
   const endDrag = useEditorStore((s) => s.endDrag);
+  const insertNodeIntoConnector = useEditorStore((s) => s.insertNodeIntoConnector);
   const activeEndpoint = useEditorStore((s) => s.activeEndpoint);
   const setActiveEndpoint = useEditorStore((s) => s.setActiveEndpoint);
   const updateNode = useEditorStore((s) => s.updateNode);
@@ -178,6 +183,12 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const [draftConnector, setDraftConnector] = useState<{ source: ConnectorAnchor; curX: number; curY: number } | null>(null);
   const [draftBrushPts, setDraftBrushPts] = useState<Point2D[] | null>(null);
   const [draggingEndpoint, setDraggingEndpoint] = useState<{ connId: string; end: 'source' | 'target' } | null>(null);
+  const [insertionPreview, setInsertionPreview] = useState<{
+    candidate: ConnectorInsertionCandidate | null;
+    ambiguous: boolean;
+    ctrl: boolean;
+    box: { x: number; y: number; w: number; h: number };
+  } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextVal, setEditingTextVal] = useState('');
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
@@ -1382,6 +1393,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     if (act.kind === 'drag-node') {
       if (act.multiStarts && Object.keys(act.multiStarts).length > 1) {
         setSnapGuides([]);
+        setInsertionPreview(null);
         dragSelectionBy(act.multiStarts, dx / camera.zoom, dy / camera.zoom);
         return;
       }
@@ -1404,6 +1416,34 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         setSnapGuides([]);
       }
       dragTo(act.nodeId, nextX, nextY);
+
+      // Smart Connector Insertion detection (respects Auto default vs Ctrl-only preference)
+      if (moving && moving.type !== 'connector' && moving.type !== 'group' && !moving.locked) {
+        const ctrl = e.ctrlKey || e.metaKey;
+        const allowInsert = connectorInsertMode === 'auto' || ctrl;
+        if (!allowInsert) {
+          setInsertionPreview(null);
+        } else {
+          const found = findConnectorInsertionCandidate(
+            doc,
+            act.nodeId,
+            { x: nextX, y: nextY, width: moving.width, height: moving.height },
+            { explicitCtrl: ctrl, zoom: camera.zoom }
+          );
+          if (found.candidate || found.ambiguous) {
+            setInsertionPreview({
+              candidate: found.candidate,
+              ambiguous: found.ambiguous,
+              ctrl,
+              box: { x: nextX, y: nextY, w: moving.width, h: moving.height }
+            });
+          } else {
+            setInsertionPreview(null);
+          }
+        }
+      } else {
+        setInsertionPreview(null);
+      }
     }
   };
 
@@ -1445,7 +1485,13 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     if (act.kind === 'drag-node' || act.kind === 'resize-node' || act.kind === 'drag-annotation') {
       setResizeHud(null);
       setEndpointHud(null);
-      endDrag();
+      if (act.kind === 'drag-node' && insertionPreview?.candidate) {
+        insertNodeIntoConnector(insertionPreview.candidate.connId, act.nodeId);
+        setInsertionPreview(null);
+      } else {
+        setInsertionPreview(null);
+        endDrag();
+      }
     }
     if (act.kind === 'drag-endpoint') {
       setEndpointHud(null);
@@ -1591,20 +1637,67 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         if (e.dataTransfer.types.includes('application/x-scirender-icon')) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (rect) {
+            const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+            const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+            const ctrl = e.ctrlKey || e.metaKey;
+            const allowInsert = connectorInsertMode === 'auto' || ctrl;
+            if (!allowInsert) {
+              setInsertionPreview(null);
+            } else {
+              const found = findConnectorInsertionAtPoint(doc, wx, wy, 80, 80, {
+                explicitCtrl: ctrl,
+                zoom: camera.zoom
+              });
+              if (found.candidate || found.ambiguous) {
+                setInsertionPreview({
+                  candidate: found.candidate,
+                  ambiguous: found.ambiguous,
+                  ctrl,
+                  box: { x: wx - 40, y: wy - 40, w: 80, h: 80 }
+                });
+              } else {
+                setInsertionPreview(null);
+              }
+            }
+          }
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setInsertionPreview(null);
         }
       }}
       onDrop={(e) => {
         const raw = e.dataTransfer.getData('application/x-scirender-icon');
-        if (!raw) return;
+        if (!raw) {
+          setInsertionPreview(null);
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         const rect = containerRef.current?.getBoundingClientRect();
-        if (!rect) return;
+        if (!rect) {
+          setInsertionPreview(null);
+          return;
+        }
         const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
         const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+        const ctrl = e.ctrlKey || e.metaKey;
+        const allowInsert = connectorInsertMode === 'auto' || ctrl;
+        const insertTarget = allowInsert
+          ? findConnectorInsertionAtPoint(doc, wx, wy, 80, 80, { explicitCtrl: ctrl, zoom: camera.zoom }).candidate
+          : null;
+        setInsertionPreview(null);
         try {
           const item = JSON.parse(raw);
-          void addIconToCanvas(item, wx, wy);
+          void addIconToCanvas(
+            item,
+            wx,
+            wy,
+            insertTarget ? { insertIntoConnId: insertTarget.connId } : undefined
+          );
         } catch {
           // Ignore invalid drop payload
         }
@@ -1895,6 +1988,155 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
               );
             });
           })}
+
+        {/* Smart Connector Insertion live preview (Source -> Moving Node -> Target) */}
+        {insertionPreview && (
+          <div style={{ pointerEvents: 'none' }}>
+            {insertionPreview.candidate ? (
+              <>
+                <svg
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    width: 1,
+                    height: 1,
+                    overflow: 'visible',
+                    pointerEvents: 'none'
+                  }}
+                >
+                  <defs>
+                    <marker
+                      id="sf-insert-arrow"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="5.5"
+                      markerHeight="5.5"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0b6e66" />
+                    </marker>
+                  </defs>
+                  {/* Original connector faded out to show split */}
+                  <line
+                    x1={insertionPreview.candidate.origStart.x}
+                    y1={insertionPreview.candidate.origStart.y}
+                    x2={insertionPreview.candidate.origEnd.x}
+                    y2={insertionPreview.candidate.origEnd.y}
+                    stroke="#f59e0b"
+                    strokeWidth={Math.max(1.5, insertionPreview.candidate.strokeWidth) / camera.zoom * 1.1}
+                    strokeDasharray={`${5 / camera.zoom} ${4 / camera.zoom}`}
+                    opacity={0.75}
+                  />
+                  {/* Predicted leg 1: Source -> New Element */}
+                  <line
+                    x1={insertionPreview.candidate.leg1.source.x}
+                    y1={insertionPreview.candidate.leg1.source.y}
+                    x2={insertionPreview.candidate.leg1.target.x}
+                    y2={insertionPreview.candidate.leg1.target.y}
+                    stroke="#0b6e66"
+                    strokeWidth={2.4 / camera.zoom}
+                    strokeDasharray={`${6 / camera.zoom} ${3.5 / camera.zoom}`}
+                    markerEnd="url(#sf-insert-arrow)"
+                  />
+                  {/* Predicted leg 2: New Element -> Target */}
+                  <line
+                    x1={insertionPreview.candidate.leg2.source.x}
+                    y1={insertionPreview.candidate.leg2.source.y}
+                    x2={insertionPreview.candidate.leg2.target.x}
+                    y2={insertionPreview.candidate.leg2.target.y}
+                    stroke="#0b6e66"
+                    strokeWidth={2.4 / camera.zoom}
+                    strokeDasharray={`${6 / camera.zoom} ${3.5 / camera.zoom}`}
+                    markerEnd="url(#sf-insert-arrow)"
+                  />
+                  {/* Highlight new anchor points */}
+                  {[
+                    insertionPreview.candidate.leg1.source,
+                    insertionPreview.candidate.leg1.target,
+                    insertionPreview.candidate.leg2.source,
+                    insertionPreview.candidate.leg2.target
+                  ].map((pt, idx) => (
+                    <circle
+                      key={idx}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={4 / camera.zoom}
+                      fill="#14b8a6"
+                      stroke="#ffffff"
+                      strokeWidth={1.6 / camera.zoom}
+                    />
+                  ))}
+                </svg>
+
+                {/* Highlight ring around dragged node */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: insertionPreview.box.x - 4 / camera.zoom,
+                    top: insertionPreview.box.y - 4 / camera.zoom,
+                    width: insertionPreview.box.w + 8 / camera.zoom,
+                    height: insertionPreview.box.h + 8 / camera.zoom,
+                    border: `${2.2 / camera.zoom}px solid #0b6e66`,
+                    borderRadius: 8 / camera.zoom,
+                    background: 'rgba(13,148,136,0.08)',
+                    boxShadow: `0 0 0 ${4 / camera.zoom}px rgba(20,184,166,0.22)`
+                  }}
+                />
+
+                {/* Action hint pill */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: insertionPreview.box.x + insertionPreview.box.w / 2,
+                    top: insertionPreview.box.y - 12 / camera.zoom,
+                    transform: `translate(-50%, -100%) scale(${1 / camera.zoom})`,
+                    transformOrigin: 'bottom center',
+                    background: '#0b6e66',
+                    color: '#ffffff',
+                    padding: '3px 9px',
+                    borderRadius: '9999px',
+                    fontSize: '10.5px',
+                    fontWeight: 600,
+                    whiteSpace: 'nowrap',
+                    boxShadow: '0 4px 12px rgba(15,23,42,0.22)'
+                  }}
+                >
+                  {insertionPreview.ctrl
+                    ? en
+                      ? `Insert (Ctrl): ${insertionPreview.candidate.sourceLabel} → ${insertionPreview.candidate.targetLabel}`
+                      : `Inserir (Ctrl): ${insertionPreview.candidate.sourceLabel} → ${insertionPreview.candidate.targetLabel}`
+                    : en
+                    ? 'Drop to insert into flow'
+                    : 'Solte para inserir no fluxo'}
+                </div>
+              </>
+            ) : insertionPreview.ambiguous ? (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: insertionPreview.box.x + insertionPreview.box.w / 2,
+                  top: insertionPreview.box.y - 12 / camera.zoom,
+                  transform: `translate(-50%, -100%) scale(${1 / camera.zoom})`,
+                  transformOrigin: 'bottom center',
+                  background: '#b45309',
+                  color: '#ffffff',
+                  padding: '3px 9px',
+                  borderRadius: '9999px',
+                  fontSize: '10.5px',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  boxShadow: '0 4px 12px rgba(15,23,42,0.22)'
+                }}
+              >
+                {en
+                  ? 'Multiple arrows nearby — hold Ctrl to pick closest'
+                  : 'Setas muito próximas — segure Ctrl p/ inserir'}
+              </div>
+            ) : null}
+          </div>
+        )}
 
         {/* Arrow endpoint alignment guides & live length/angle pill */}
         {endpointHud && (

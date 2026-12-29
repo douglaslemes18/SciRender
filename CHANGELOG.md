@@ -2,6 +2,24 @@
 
 Todas as mudanças relevantes do **SciRender** são documentadas neste arquivo, seguindo [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.2.2] - 2026-12-28
+
+### Novidades e Melhorias
+- **Smart Connector Insertion ("Add a step in the middle"):** arraste um elemento **direto da biblioteca** ou **mova um elemento existente** sobre qualquer seta conectada (`Filtro → Placa`) para dividi-la automaticamente em duas conexões ancoradas (`Filtro → Célula → Placa`) com prévia visual tracejada teal e **Undo/Redo atômico em 1 passo**. Preserva cor, espessura, `strokeStyle`, `curveStyle` (`straight`, `bezier`, `orthogonal`) e marcadores, recusa empates ambíguos sem `Ctrl`, e oferece toggle persistido **`Inserir em setas: Auto | Ctrl`** no painel **Prancheta**.
+- **Busca Visual IA aprimorada (`VisualSearchModal` / `visual-descriptor.ts` / `visual-search-engine.ts`):**
+  - Fundo estimado pela mediana de 24 pontos nas bordas + normalização de contraste + suporte a alpha + **invariância a espelhamento horizontal**.
+  - CLIP open source (`clip-worker.ts`) otimizado com quantização **`q8`** (~`150 MB`, ~4× mais leve).
+  - Cache em memória da última imagem analisada, timeout por SVG (`2,2 s`), filtragem de silhuetas `phylopic` em não-organismos, correspondência por palavra inteira (`\b`) e resultados honestos em buscas puramente geométricas.
+  - UX: 4 exemplos rápidos (`HPLC`, `Microscópio`, `Célula`, `Erlenmeyer`), filtros (`Todos`, `Exata/Alta`, `Semelhantes`, `Wikimedia`), inserção múltipla (`+` mantendo aberto), chips de 1 toque quando sem conceito detectado e resultados já na 1ª dobra no mobile.
+- **Texto → Rascunho de Figura (`TextToDraftModal` / `text-to-draft.ts`):**
+  - **IA semântica opcional `[EN]` (`semantic-draft-client.ts`):** `Xenova/all-MiniLM-L6-v2` (`q8`, ~23 MB, lazy-load em cache, aviso explícito pré-download e fallback automático).
+  - **Cards de pré-visualização independentes:** inicia apenas com `1. Ícones SVG reais` (`Ambos` desativado por padrão); clicar nos cards ativa/desativa cada opção livremente.
+  - **Fluxo linear sem loops acidentais:** ignora referências anafóricas em frases seguintes (`Centrífuga → HPLC`, sem voltar para `Amostra`), deduplica SVGs entre etapas, mantém **sempre visíveis** as setas e rótulos de verbos no card `2. Esquema` e abre `RTK / MAPK (EN)` em `2 linhas`.
+- **Ranking de busca em 3 estágios (`database.ts` + `smart-search.ts`):** Estágio 1 busca exata primeiro (`agilent` → `Agilent HPLC`, `chromatogram` → `gauss curve`); Estágio 2 expande sinônimos PT↔EN separados por conceito; Estágio 3 aplica correção fuzzy Damerau-Levenshtein (`filtor`, `hlpc`, `centrfuga`).
+
+### Qualidade e Testes
+- Adicionado `smart-connector-insert.test.ts` (**15/15 arquivos, 49/49 testes**).
+
 ## [0.2.1] - 2026-12-28
 
 ### Novidades e Melhorias
