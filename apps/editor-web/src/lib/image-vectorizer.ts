@@ -30,6 +30,7 @@ export interface VectorizeResult {
   pathCount: number;
   colors: string[];
   bytes: number;
+  usedAlpha?: boolean;
 }
 
 interface Pt {
@@ -190,10 +191,20 @@ function detectBorderBg(rgba: Uint8ClampedArray, w: number, h: number): [number,
   if (trans > total * 0.45) return null;
   if (rs.length === 0) return null;
   const med = (a: number[]) => {
-    a.sort((x, y) => x - y);
-    return a[Math.floor(a.length / 2)] ?? 255;
+    const s = [...a].sort((x, y) => x - y);
+    return s[Math.floor(s.length / 2)] ?? 255;
   };
-  return [med(rs), med(gs), med(bs)];
+  const mr = med(rs);
+  const mg = med(gs);
+  const mb = med(bs);
+  // Only treat border as solid background if samples are reasonably uniform (prevents punching holes in photos)
+  let devSum = 0;
+  for (let i = 0; i < rs.length; i++) {
+    devSum += Math.abs(rs[i]! - mr) + Math.abs(gs[i]! - mg) + Math.abs(bs[i]! - mb);
+  }
+  const avgMad = devSum / rs.length;
+  if (avgMad > 65) return null;
+  return [mr, mg, mb];
 }
 
 /**
@@ -220,16 +231,21 @@ export function vectorizeRgbaToSvg(
   }
 
   const lumCut = Math.max(20, Math.min(240, opts.threshold ?? 195));
+  const usedAlpha = hasAlpha && bg === null;
+  // In silhouette mode on a transparent PNG, let the slider tune alpha cutoff visibly
+  const alphaCut = Math.max(12, Math.min(245, 255 - lumCut));
   for (let i = 0; i < count; i++) {
     const r = rgba[i * 4] ?? 255;
     const g = rgba[i * 4 + 1] ?? 255;
     const b = rgba[i * 4 + 2] ?? 255;
     const a = rgba[i * 4 + 3] ?? 255;
+    if (opts.mode === 'silhouette' && usedAlpha) {
+      if (a >= alphaCut) fg[i] = 1;
+      continue;
+    }
     if (a < 80) continue;
     if (opts.mode === 'silhouette') {
-      if (hasAlpha && bg === null) {
-        fg[i] = 1;
-      } else if (bg) {
+      if (bg) {
         const dist = Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]);
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
         if (dist > 45 || lum < lumCut - 35) fg[i] = 1;
@@ -258,7 +274,8 @@ export function vectorizeRgbaToSvg(
       height: h,
       pathCount: loops.length,
       colors: [fillHex],
-      bytes: svg.length
+      bytes: svg.length,
+      usedAlpha
     };
   }
 
@@ -351,13 +368,14 @@ export function vectorizeRgbaToSvg(
     if (!d) continue;
     const cc = centroids[c]!;
     const hex = rgbToHex(cc[0], cc[1], cc[2]);
-    paths.push(`<path d="${d}" fill="${hex}" fill-rule="evenodd"/>`);
+    // Matching same-color stroke bleed closes hairline seams caused by inward Bézier smoothing between adjacent layers
+    paths.push(`<path d="${d}" fill="${hex}" stroke="${hex}" stroke-width="1.05" stroke-linejoin="round" fill-rule="evenodd"/>`);
     if (!usedColors.includes(hex)) usedColors.push(hex);
     totalPaths += loops.length;
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">${paths.join('')}</svg>`;
-  return { svg, width: w, height: h, pathCount: totalPaths, colors: usedColors, bytes: svg.length };
+  return { svg, width: w, height: h, pathCount: totalPaths, colors: usedColors, bytes: svg.length, usedAlpha };
 }
 
 /** Browser helper: loads a PNG/JPG/WebP data URL into a clean working canvas and vectorizes it locally. */

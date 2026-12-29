@@ -40,20 +40,28 @@ const STYLE_OPTIONS: Array<{ id: SvgStyleId; pt: string; en: string; descPt: str
   { id: 'schematic', pt: 'Esquemático', en: 'Schematic', descPt: 'Didático / livro-texto', descEn: 'Textbook diagram' }
 ];
 
-const PROMPT_EXAMPLES: Array<{ pt: string; en: string }> = [
+const PROMPT_EXAMPLES: Array<{ labelPt: string; labelEn: string; pt: string; en: string }> = [
   {
-    pt: 'Frasco Kitasato de filtração a vácuo com braço lateral e líquido azul claro',
-    en: 'Kitasato vacuum filtration flask with side arm and light blue liquid'
+    labelPt: 'Frasco Kitasato',
+    labelEn: 'Kitasato flask',
+    pt: 'Frasco Kitasato cônico de filtração a vácuo com braço lateral e líquido azul claro',
+    en: 'Conical Kitasato vacuum filtration flask with side arm and light blue liquid'
   },
   {
+    labelPt: 'Filtro de seringa',
+    labelEn: 'Syringe filter',
     pt: 'Filtro de seringa PTFE circular azul visto em perspectiva leve',
     en: 'Blue circular PTFE syringe filter in slight perspective'
   },
   {
+    labelPt: 'Receptor de membrana',
+    labelEn: 'Membrane receptor',
     pt: 'Receptor transmembrana em bicamada fosfolipídica com canal iônico',
     en: 'Transmembrane receptor inside phospholipid bilayer with ion channel'
   },
   {
+    labelPt: 'Eletrodo de pH',
+    labelEn: 'pH electrode',
     pt: 'Eletrodo combinado de pH com bulbo de vidro e cabo superior',
     en: 'Combined pH electrode with glass bulb and top cable'
   }
@@ -360,14 +368,16 @@ export function AiSvgStudioModal({ open, onClose, initialTab = 'generate' }: AiS
         </div>
 
         {/* Tab bar */}
-        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
+        <div role="tablist" className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 bg-white px-4 py-2 sm:px-5">
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'generate'}
             onClick={() => setTab('generate')}
-            className={`sf-focus inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`sf-focus inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
               tab === 'generate'
                 ? 'bg-teal-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -375,11 +385,13 @@ export function AiSvgStudioModal({ open, onClose, initialTab = 'generate' }: AiS
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'vectorize'}
             onClick={() => setTab('vectorize')}
-            className={`sf-focus inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`sf-focus inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
               tab === 'vectorize'
                 ? 'bg-teal-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
             <Shapes className="h-3.5 w-3.5" aria-hidden="true" />
@@ -436,9 +448,9 @@ export function AiSvgStudioModal({ open, onClose, initialTab = 'generate' }: AiS
                         key={i}
                         type="button"
                         onClick={() => setPrompt(en ? ex.en : ex.pt)}
-                        className="sf-focus max-w-full truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+                        className="sf-focus rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
                       >
-                        {(en ? ex.en : ex.pt).slice(0, 34)}…
+                        {en ? ex.labelEn : ex.labelPt}
                       </button>
                     ))}
                   </div>
@@ -710,7 +722,11 @@ export function AiSvgStudioModal({ open, onClose, initialTab = 'generate' }: AiS
                   <div className="flex items-end gap-2">
                     <div className="flex-1">
                       <label className="mb-1 flex justify-between text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                        <span>{en ? 'Threshold' : 'Limiar'}</span>
+                        <span>
+                          {vecResult?.usedAlpha
+                            ? en ? 'Opacity' : 'Opacidade'
+                            : en ? 'Threshold' : 'Limiar'}
+                        </span>
                         <span className="text-slate-800">{vecThreshold}</span>
                       </label>
                       <input

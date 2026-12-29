@@ -228,14 +228,18 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         : 'clean modern BioRender-inspired flat scientific vector icon with smooth shapes, soft harmonious teal/sky/amber/slate palette, subtle dark outlines (#1e293b, stroke-width 1.6), and crisp geometric highlights';
 
     const svgPrompt = [
-      'You are an expert scientific vector illustrator.',
+      'You are an expert scientific vector illustrator (BioRender / textbook quality).',
       `Create a single, clean, publication-ready standalone SVG icon in the style of: ${styleDesc}.`,
       userPrompt ? `Subject: ${userPrompt}` : 'Subject: recreate the main scientific object/equipment shown in the reference image as a clean vector icon.',
       'STRICT RULES:',
-      '- Use exactly xmlns="http://www.w3.org/2000/svg" and viewBox="0 0 120 120" with balanced padding (object fits inside x:10..110, y:10..110).',
+      '- Use exactly xmlns="http://www.w3.org/2000/svg" and viewBox="0 0 120 120" with balanced padding (fit cleanly inside x:14..106, y:14..106).',
+      '- GEOMETRY & PROPORTIONS: Draw accurate, symmetrical scientific shapes (e.g., conical triangular body for Erlenmeyer/Kitasato flasks with smooth continuous transition from neck to body; never put flat wide shoulders sticking out past the neck, never let lines/dashes protrude outside the vessel walls).',
+      '- NO GLOBAL STROKE ON <g>: Put stroke attributes explicitly only on elements that should be outlined. Highlights, bubbles, shadows, and liquid fills MUST have stroke="none" so they never look like dark-outlined dots/bullseyes.',
+      '- Use <clipPath> whenever placing liquid, menisci, shading, or internal details inside a flask, cylinder, filter, or cell.',
+      '- Keep it crisp and minimal (8 to 20 clean vector primitives). Spell scientific terms accurately (e.g., "Kitasato", not "Kitazato").',
       '- Use ONLY pure vector primitives (<path>, <circle>, <ellipse>, <rect>, <polygon>, <polyline>, <line>, <g>, <defs>, <linearGradient>, <stop>, <clipPath>).',
       '- Do NOT include <script>, <foreignObject>, <image>, <style>, external URLs, comments, or event handlers.',
-      '- Return ONLY valid JSON: {"title":"short name","svg":"<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 120 120\\">...</svg>"}'
+      '- Return ONLY valid JSON: {"title":"short accurate name","svg":"<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 120 120\\">...</svg>"}'
     ].join('\n');
 
     requestParts = [{ text: svgPrompt }];
@@ -335,10 +339,14 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     contents: [{ parts: requestParts }],
     generationConfig: {
       responseMimeType: 'application/json',
-      temperature: 0.1,
-      maxOutputTokens: 4096
+      temperature: mode === 'svg' ? 0.15 : 0.1,
+      maxOutputTokens: mode === 'svg' ? 2048 : 4096
     }
   });
+
+  const totalBudgetMs = 24_000;
+  const deadline = Date.now() + totalBudgetMs;
+  const perModelCapMs = mode === 'svg' ? 10_000 : 12_000;
 
   try {
     let lastStatus = 0;
@@ -347,6 +355,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     } | null = null;
 
     for (const model of modelCandidates) {
+      const remaining = deadline - Date.now();
+      if (remaining < 2_500) break;
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       try {
         const upstream = await fetch(endpoint, {
@@ -356,7 +366,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
             'x-goog-api-key': apiKey
           },
           body: requestBody,
-          signal: AbortSignal.timeout(12_000)
+          signal: AbortSignal.timeout(Math.min(perModelCapMs, remaining))
         });
 
         lastStatus = upstream.status;
@@ -386,6 +396,14 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
           : lastStatus === 404
           ? 'MODEL_NOT_FOUND'
           : 'UPSTREAM_ERROR';
+      const genericMsg =
+        mode === 'svg'
+          ? 'Não foi possível gerar o SVG agora (serviço temporariamente sobrecarregado). Tente novamente ou use a aba Vetorizar (0 MB local).'
+          : mode === 'visual'
+          ? 'Não foi possível identificar a imagem agora. Tente novamente ou use a busca local SigLIP.'
+          : mode === 'text'
+          ? 'Não foi possível estruturar o texto agora. Tente novamente ou use o modo local (0 MB).'
+          : 'Não foi possível analisar o diagrama agora. Tente novamente ou use o OCR local.';
       return new Response(
         JSON.stringify({
           ok: false,
@@ -395,8 +413,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
             code === 'AUTH_ERROR'
               ? 'Chave GEMINI_API_KEY recusada pelo Google (verifique se ela é válida e não foi revogada).'
               : code === 'RATE_LIMIT'
-              ? 'Limite temporário da API gratuita atingido. Tente em instantes ou use o OCR local.'
-              : 'Não foi possível analisar o diagrama agora. Tente novamente ou use o OCR local.'
+              ? 'Limite temporário da API gratuita atingido. Tente em instantes.'
+              : genericMsg
         }),
         { status: lastStatus === 429 ? 429 : 502, headers }
       );
@@ -469,8 +487,12 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
 
     return new Response(JSON.stringify({ ok: true, nodes, edges }), { status: 200, headers });
   } catch {
+    const catchMsg =
+      mode === 'svg'
+        ? 'Erro ao processar o SVG retornado pela IA. Tente novamente ou use a aba Vetorizar (0 MB local).'
+        : 'Erro ao processar a resposta da IA. Use o modo local como alternativa.';
     return new Response(
-      JSON.stringify({ ok: false, error: 'Erro ao processar a resposta da IA. Use o OCR local como alternativa.' }),
+      JSON.stringify({ ok: false, error: catchMsg }),
       { status: 502, headers }
     );
   }
