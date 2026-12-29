@@ -175,8 +175,13 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   }
 
   // 5. Call Gemini API server-side using x-goog-api-key header (never leaked to URL or client)
-  const model = (env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash').replace(/[^a-zA-Z0-9._-]/g, '');
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const configuredModel = env.GEMINI_MODEL?.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+  const modelCandidates = [
+    ...(configuredModel ? [configuredModel] : []),
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-2.5-flash'
+  ].filter((m, idx, arr) => m.length > 0 && arr.indexOf(m) === idx);
 
   const prompt = [
     'Analyze this scientific diagram, flowchart, or hand-drawn sketch.',
@@ -186,42 +191,85 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     'Fix obvious typos in labels. Use 0-based indices for edges. Max 20 nodes and 32 edges.'
   ].join('\n');
 
-  try {
-    const upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: dataBase64 } }
-            ]
-          }
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.1,
-          maxOutputTokens: 2048
-        }
-      }),
-      signal: AbortSignal.timeout(25_000)
-    });
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          { inline_data: { mime_type: mimeType, data: dataBase64 } }
+        ]
+      }
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+      maxOutputTokens: 2048
+    }
+  });
 
-    if (!upstream.ok) {
+  try {
+    let lastStatus = 0;
+    let payload: {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    } | null = null;
+
+    for (const model of modelCandidates) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const upstream = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: requestBody,
+        signal: AbortSignal.timeout(25_000)
+      });
+
+      lastStatus = upstream.status;
+      if (upstream.ok) {
+        payload = (await upstream.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+        };
+        break;
+      }
+
+      // Only retry with next model when the model name is missing/deprecated (404)
+      if (upstream.status !== 404) {
+        break;
+      }
+    }
+
+    if (!payload) {
+      const code =
+        lastStatus === 401 || lastStatus === 403
+          ? 'AUTH_ERROR'
+          : lastStatus === 429
+          ? 'RATE_LIMIT'
+          : lastStatus === 404
+          ? 'MODEL_NOT_FOUND'
+          : 'UPSTREAM_ERROR';
       return new Response(
-        JSON.stringify({ ok: false, error: 'Não foi possível analisar o diagrama agora. Tente novamente ou use o OCR local.' }),
-        { status: upstream.status === 429 ? 429 : 502, headers }
+        JSON.stringify({
+          ok: false,
+          code,
+          upstreamStatus: lastStatus,
+          error:
+            code === 'AUTH_ERROR'
+              ? 'Chave GEMINI_API_KEY recusada pelo Google (verifique se ela é válida e não foi revogada).'
+              : code === 'RATE_LIMIT'
+              ? 'Limite temporário da API gratuita atingido. Tente em instantes ou use o OCR local.'
+              : 'Não foi possível analisar o diagrama agora. Tente novamente ou use o OCR local.'
+        }),
+        { status: lastStatus === 429 ? 429 : 502, headers }
       );
     }
 
-    const payload = (await upstream.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const parts = payload.candidates?.[0]?.content?.parts ?? [];
+    const textPart = parts.find((p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0);
+    const rawText = (textPart?.text ?? '')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '');
     const parsed = JSON.parse(rawText) as { nodes?: unknown[]; edges?: unknown[] };
 
     const nodes: DiagramNodeOut[] = [];
