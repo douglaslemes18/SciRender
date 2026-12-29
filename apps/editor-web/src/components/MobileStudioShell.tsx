@@ -19,6 +19,7 @@ import {
   HardDrive,
   HelpCircle,
   Home,
+  KeyRound,
   Layers,
   MessageSquarePlus,
   Moon,
@@ -288,6 +289,7 @@ export function MobileStudioShell({
                 { label: en ? 'Polish layout' : 'Polir layout', Icon: Sparkles, run: () => window.dispatchEvent(new CustomEvent('scirender:open-polish')) },
                 { label: en ? 'Text → Figure' : 'Texto → Figura', Icon: FileText, run: () => window.dispatchEvent(new CustomEvent('scirender:open-text-draft')) },
                 { label: en ? 'SVG Studio' : 'Estúdio SVG', Icon: Wand2, run: () => window.dispatchEvent(new CustomEvent('scirender:open-svg-studio')) },
+                { label: en ? 'My API (BYOK)' : 'Minha API (BYOK)', Icon: KeyRound, run: () => window.dispatchEvent(new CustomEvent('scirender:open-byok')) },
                 { label: en ? 'Plot digitizer' : 'Ler gráfico', Icon: ScanLine, run: () => window.dispatchEvent(new CustomEvent('scirender:open-digitizer')) },
                 { label: en ? 'Local OCR' : 'OCR local', Icon: ScanText, run: () => window.dispatchEvent(new CustomEvent('scirender:open-ocr')) },
                 {
@@ -536,7 +538,8 @@ export function MobileStudioShell({
                           { label: en ? 'Text → Figure' : 'Texto → Figura', sub: en ? '0 MB · no LLM' : '0 MB · sem LLM', Icon: FileText, evt: 'scirender:open-text-draft' },
                           { label: en ? 'SVG Studio' : 'Estúdio SVG', sub: en ? 'AI + 0 MB vector' : 'IA + vetor local', Icon: Wand2, evt: 'scirender:open-svg-studio' },
                           { label: en ? 'Plot Digitizer' : 'Ler gráfico', sub: en ? '0 MB · CSV/SVG' : '0 MB · CSV/SVG', Icon: ScanLine, evt: 'scirender:open-digitizer' },
-                          { label: en ? 'Local OCR' : 'OCR local', sub: '~10–14 MB opt.', Icon: ScanText, evt: 'scirender:open-ocr' }
+                          { label: en ? 'Local OCR' : 'OCR local', sub: '~10–14 MB opt.', Icon: ScanText, evt: 'scirender:open-ocr' },
+                          { label: en ? 'My API (BYOK)' : 'Minha API', sub: en ? 'Own key · private' : 'Chave própria', Icon: KeyRound, evt: 'scirender:open-byok' }
                         ] as const
                       ).map(({ label, sub, Icon, evt }) => (
                         <button

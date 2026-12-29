@@ -18,6 +18,7 @@ import {
   Hand,
   HardDrive,
   HelpCircle,
+  KeyRound,
   Layers,
   MessageSquarePlus,
   MousePointer2,
@@ -104,6 +105,13 @@ const ScientificElementsModal = lazy(() =>
 const AiSvgStudioModal = lazy(() =>
   import('./components/AiSvgStudioModal.js').then((m) => ({ default: m.AiSvgStudioModal }))
 );
+const ByokSettingsModal = lazy(() =>
+  import('./components/ByokSettingsModal.js').then((m) => ({ default: m.ByokSettingsModal }))
+);
+const ReplaceItemModal = lazy(() =>
+  import('./components/ReplaceItemModal.js').then((m) => ({ default: m.ReplaceItemModal }))
+);
+import { getByokVaultSummaryLabel, useByokVault } from './lib/ai-client.js';
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
@@ -267,6 +275,12 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const [polishOpen, setPolishOpen] = useState(false);
   const [textDraftOpen, setTextDraftOpen] = useState(false);
   const [svgStudioOpen, setSvgStudioOpen] = useState(false);
+  const [svgStudioTab, setSvgStudioTab] = useState<'generate' | 'vectorize'>('generate');
+  const [svgReplaceNodeId, setSvgReplaceNodeId] = useState<string | null>(null);
+  const [replaceItemNodeId, setReplaceItemNodeId] = useState<string | null>(null);
+  const [byokOpen, setByokOpen] = useState(false);
+  const byokVault = useByokVault();
+  const hasByokRoute = Object.values(byokVault.routes).some((t) => t !== 'site');
   const [digitizerOpen, setDigitizerOpen] = useState(false);
   const [ocrOpen, setOcrOpen] = useState(false);
   const [fontPickerOpen, setFontPickerOpen] = useState(false);
@@ -498,7 +512,17 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     const onOpenPlate = () => setPlateOpen(true);
     const onOpenPolish = () => setPolishOpen(true);
     const onOpenTextDraft = () => setTextDraftOpen(true);
-    const onOpenSvgStudio = () => setSvgStudioOpen(true);
+    const onOpenSvgStudio = (e: Event) => {
+      const ce = e as CustomEvent<{ replaceNodeId?: string; initialTab?: 'generate' | 'vectorize' } | undefined>;
+      setSvgReplaceNodeId(ce.detail?.replaceNodeId ?? null);
+      setSvgStudioTab(ce.detail?.initialTab ?? 'generate');
+      setSvgStudioOpen(true);
+    };
+    const onOpenReplaceItem = (e: Event) => {
+      const ce = e as CustomEvent<{ nodeId?: string } | undefined>;
+      if (ce.detail?.nodeId) setReplaceItemNodeId(ce.detail.nodeId);
+    };
+    const onOpenByok = () => setByokOpen(true);
     const onOpenDigitizer = () => setDigitizerOpen(true);
     const onOpenOcr = () => setOcrOpen(true);
     const onOpenFontPicker = (e: Event) => {
@@ -522,6 +546,8 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     window.addEventListener('scirender:open-polish', onOpenPolish);
     window.addEventListener('scirender:open-text-draft', onOpenTextDraft);
     window.addEventListener('scirender:open-svg-studio', onOpenSvgStudio);
+    window.addEventListener('scirender:open-replace-item', onOpenReplaceItem);
+    window.addEventListener('scirender:open-byok', onOpenByok);
     window.addEventListener('scirender:open-digitizer', onOpenDigitizer);
     window.addEventListener('scirender:open-ocr', onOpenOcr);
     window.addEventListener('scirender:open-font-picker', onOpenFontPicker);
@@ -538,6 +564,8 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       window.removeEventListener('scirender:open-polish', onOpenPolish);
       window.removeEventListener('scirender:open-text-draft', onOpenTextDraft);
       window.removeEventListener('scirender:open-svg-studio', onOpenSvgStudio);
+      window.removeEventListener('scirender:open-replace-item', onOpenReplaceItem);
+      window.removeEventListener('scirender:open-byok', onOpenByok);
       window.removeEventListener('scirender:open-digitizer', onOpenDigitizer);
       window.removeEventListener('scirender:open-ocr', onOpenOcr);
       window.removeEventListener('scirender:open-font-picker', onOpenFontPicker);
@@ -562,7 +590,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
         setPaletteOpen((v) => !v);
         return;
       }
-      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || svgStudioOpen || digitizerOpen || ocrOpen || fontPickerOpen || sciElemOpen || bgEditor?.open) {
+      if (exportOpen || projectsOpen || newFigureOpen || shortcutsOpen || paletteOpen || visualSearchOpen || chartsOpen || flowOpen || chemOpen || preflightOpen || plateOpen || polishOpen || textDraftOpen || svgStudioOpen || replaceItemNodeId || byokOpen || digitizerOpen || ocrOpen || fontPickerOpen || sciElemOpen || bgEditor?.open) {
         return;
       }
       if (isEditable) {
@@ -679,6 +707,8 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     polishOpen,
     textDraftOpen,
     svgStudioOpen,
+    replaceItemNodeId,
+    byokOpen,
     digitizerOpen,
     ocrOpen,
     fontPickerOpen,
@@ -1200,6 +1230,38 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                       </div>
                     </div>
                   </button>
+                  <div className="mt-1 border-t border-slate-100 px-1.5 pt-1.5 pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiMenuOpen(false);
+                        setByokOpen(true);
+                      }}
+                      className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left hover:bg-teal-50"
+                    >
+                      <KeyRound className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-semibold text-slate-900">
+                          {en ? 'My API (BYOK)' : 'Minha API (BYOK)'}
+                        </div>
+                        <div className="mt-0.5">
+                          <span
+                            className={`inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
+                              hasByokRoute
+                                ? 'border-teal-300 bg-teal-50 text-teal-900'
+                                : 'border-slate-200 bg-slate-50 text-slate-600'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${hasByokRoute ? 'bg-teal-600' : 'bg-slate-400'}`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{getByokVaultSummaryLabel(byokVault, en)}</span>
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1706,7 +1768,32 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
         {svgStudioOpen && (
           <AiSvgStudioModal
             open={svgStudioOpen}
-            onClose={() => setSvgStudioOpen(false)}
+            initialTab={svgStudioTab}
+            replaceNodeId={svgReplaceNodeId}
+            onClose={() => {
+              setSvgStudioOpen(false);
+              setSvgReplaceNodeId(null);
+            }}
+          />
+        )}
+
+        {replaceItemNodeId && (
+          <ReplaceItemModal
+            open={Boolean(replaceItemNodeId)}
+            nodeId={replaceItemNodeId}
+            onClose={() => setReplaceItemNodeId(null)}
+            onOpenSvgStudio={(nodeId, tab) => {
+              setSvgReplaceNodeId(nodeId);
+              setSvgStudioTab(tab);
+              setSvgStudioOpen(true);
+            }}
+          />
+        )}
+
+        {byokOpen && (
+          <ByokSettingsModal
+            open={byokOpen}
+            onClose={() => setByokOpen(false)}
           />
         )}
 

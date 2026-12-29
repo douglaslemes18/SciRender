@@ -508,6 +508,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
   const [newTplName, setNewTplName] = useState('');
   const [confirmDeleteTplId, setConfirmDeleteTplId] = useState<string | null>(null);
   const [confirmDeleteUploadId, setConfirmDeleteUploadId] = useState<string | null>(null);
+  const [uploadsFilter, setUploadsFilter] = useState<'all' | 'favorites' | 'svg' | 'image'>('all');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const doc = useEditorStore((s) => s.doc);
@@ -527,6 +528,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
   const addUserUpload = useEditorStore((s) => s.addUserUpload);
   const userUploads = useEditorStore((s) => s.userUploads);
   const insertSavedUserUpload = useEditorStore((s) => s.insertSavedUserUpload);
+  const toggleFavoriteUserUpload = useEditorStore((s) => s.toggleFavoriteUserUpload);
   const deleteSavedUserUpload = useEditorStore((s) => s.deleteSavedUserUpload);
   const setStatus = useEditorStore((s) => s.setStatus);
   const applyJournalPresetAction = useEditorStore((s) => s.applyJournalPresetAction);
@@ -1054,102 +1056,217 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
             </div>
           )}
 
-          {librarySubTab === 'uploads' ? (
-            <div className="sf-scroll sf-scroll-touch grid flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] content-start gap-2 overflow-y-auto p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
-              {userUploads.length === 0 ? (
-                <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-8 text-center">
-                  <Upload className="mx-auto mb-2 h-5 w-5 text-slate-400" aria-hidden="true" />
-                  <p className="text-xs font-medium text-slate-700">{t('sidebar.emptyUploadsTitle')}</p>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    {en
-                      ? <>Upload SVG/PNG above, drag files, or paste with <b>Ctrl+V</b>. Everything stays saved in this browser!</>
-                      : <>Envie SVG/PNG pelo botão acima, arraste arquivos ou cole com <b>Ctrl+V</b>. Tudo fica salvo neste navegador!</>}
-                  </p>
-                </div>
-              ) : (
-                userUploads.map((rec) => {
-                  const thumbSrc = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rec.svg)}`;
-                  const confirmingDel = confirmDeleteUploadId === rec.assetId;
-                  return (
-                    <div
-                      key={rec.assetId}
-                      className="group relative flex flex-col rounded-xl border border-slate-200/90 bg-white p-2 transition-colors hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          insertSavedUserUpload(rec);
-                          onInserted?.();
-                        }}
-                        title={en ? `Click to insert “${rec.title}” onto canvas` : `Clique para inserir “${rec.title}” na prancheta`}
-                        className="sf-focus flex flex-col text-left"
-                      >
-                        <div className="relative flex h-[72px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
-                          <img
-                            src={thumbSrc}
-                            alt={rec.title}
-                            draggable={false}
-                            className="max-h-14 max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
-                          />
-                        </div>
-                        <div className="mt-2 w-full truncate text-[11px] font-medium text-slate-800">{rec.title}</div>
-                        <div className="mt-0.5 flex w-full items-center justify-between text-[9px] text-slate-500">
-                          <span>Local</span>
-                          <span className="rounded bg-slate-100 px-1 py-0.5 font-medium uppercase text-slate-600">
-                            {rec.kind === 'image' ? 'PNG' : 'SVG'}
+          {librarySubTab === 'uploads' ? (() => {
+            const svgUploads = userUploads.filter((r) => r.kind === 'svg');
+            const imgUploads = userUploads.filter((r) => r.kind === 'image');
+            const favUploads = userUploads.filter((r) => Boolean(r.favorite));
+            const filteredUploads =
+              uploadsFilter === 'favorites'
+                ? favUploads
+                : uploadsFilter === 'svg'
+                ? svgUploads
+                : uploadsFilter === 'image'
+                ? imgUploads
+                : userUploads;
+            // Show favorites first inside "all" tab while preserving recency within each group
+            const orderedUploads = [...filteredUploads].sort(
+              (a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite))
+            );
+            const getUploadFormatLabel = (rec: (typeof userUploads)[number]): string => {
+              if (rec.kind === 'svg') return 'SVG';
+              const src = rec.originalDataUrl || rec.svg;
+              const m = /data:image\/(jpeg|jpg|png|webp|gif)/i.exec(src);
+              if (m?.[1]) {
+                const fmt = m[1].toUpperCase();
+                return fmt === 'JPEG' ? 'JPG' : fmt;
+              }
+              return 'IMG';
+            };
+
+            return (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {userUploads.length > 0 && (
+                  <div
+                    role="tablist"
+                    aria-label={en ? 'Filter uploads by type' : 'Filtrar uploads por tipo'}
+                    className="sf-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-100 bg-slate-50/70 px-2.5 py-2"
+                  >
+                    {(
+                      [
+                        { id: 'all', label: en ? 'All' : 'Todos', count: userUploads.length },
+                        { id: 'svg', label: 'SVG', count: svgUploads.length },
+                        { id: 'image', label: en ? 'Images' : 'JPG / PNG', count: imgUploads.length },
+                        { id: 'favorites', label: en ? 'Favorites' : 'Favoritos', count: favUploads.length, star: true }
+                      ] as const
+                    ).map((f) => {
+                      const active = uploadsFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setUploadsFilter(f.id)}
+                          className={`sf-focus inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                            active
+                              ? f.id === 'favorites'
+                                ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
+                                : 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:text-teal-800'
+                          }`}
+                        >
+                          {'star' in f && f.star && (
+                            <Star
+                              className={`h-2.5 w-2.5 ${active ? 'fill-white text-white' : 'fill-amber-400 text-amber-500'}`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{f.label}</span>
+                          <span className={`tabular-nums ${active ? 'opacity-90' : 'text-slate-400'}`}>
+                            {f.count}
                           </span>
-                        </div>
-                      </button>
-                      {/* Clean non-overlapping action footer for touch/desktop with 2-tap delete confirmation */}
-                      <div className="mt-1.5 flex items-center justify-end gap-1 border-t border-slate-100 pt-1.5">
-                        {rec.kind === 'image' && (
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="sf-scroll sf-scroll-touch grid flex-1 grid-cols-[repeat(auto-fill,minmax(120px,1fr))] content-start gap-2 overflow-y-auto p-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+                  {userUploads.length === 0 ? (
+                    <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-8 text-center">
+                      <Upload className="mx-auto mb-2 h-5 w-5 text-slate-400" aria-hidden="true" />
+                      <p className="text-xs font-medium text-slate-700">{t('sidebar.emptyUploadsTitle')}</p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {en
+                          ? <>Upload SVG/PNG/JPG above, drag files, or paste with <b>Ctrl+V</b>. Everything stays saved in this browser!</>
+                          : <>Envie SVG/PNG/JPG pelo botão acima, arraste arquivos ou cole com <b>Ctrl+V</b>. Tudo fica salvo neste navegador!</>}
+                      </p>
+                    </div>
+                  ) : orderedUploads.length === 0 ? (
+                    <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-6 text-center">
+                      <p className="text-xs font-medium text-slate-600">
+                        {uploadsFilter === 'favorites'
+                          ? en
+                            ? 'No favorites yet. Click the star on any upload to pin it here.'
+                            : 'Nenhum favorito ainda. Toque na estrela de qualquer item para fixar aqui.'
+                          : uploadsFilter === 'svg'
+                          ? en
+                            ? 'No SVG files saved yet.'
+                            : 'Nenhum arquivo SVG salvo ainda.'
+                          : en
+                          ? 'No raster images (JPG/PNG/WebP) saved yet.'
+                          : 'Nenhuma imagem (JPG/PNG/WebP) salva ainda.'}
+                      </p>
+                    </div>
+                  ) : (
+                    orderedUploads.map((rec) => {
+                      const thumbSrc = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rec.svg)}`;
+                      const confirmingDel = confirmDeleteUploadId === rec.assetId;
+                      const isFav = Boolean(rec.favorite);
+                      return (
+                        <div
+                          key={rec.assetId}
+                          className={`group relative flex flex-col rounded-xl border bg-white p-2 transition-colors hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)] ${
+                            isFav ? 'border-amber-300/90 ring-1 ring-amber-100' : 'border-slate-200/90'
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={() => {
                               insertSavedUserUpload(rec);
-                              const state = useEditorStore.getState();
-                              const insertedId = state.selectedNodeIds[0];
-                              if (insertedId) state.openBgEditorForNode(insertedId);
                               onInserted?.();
                             }}
-                            aria-label={en ? `Remove background from ${rec.title}` : `Remover fundo de ${rec.title}`}
-                            title={en ? 'Insert & edit background' : 'Inserir e editar fundo'}
-                            className="sf-focus flex h-7 flex-1 items-center justify-center gap-1 rounded-md border border-teal-200 bg-teal-50/70 px-1.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
+                            title={en ? `Click to insert “${rec.title}” onto canvas` : `Clique para inserir “${rec.title}” na prancheta`}
+                            className="sf-focus flex flex-col text-left"
                           >
-                            <Eraser className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            <span>{en ? 'BG' : 'Fundo'}</span>
+                            <div className="relative flex h-[72px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
+                              <img
+                                src={thumbSrc}
+                                alt={rec.title}
+                                draggable={false}
+                                className="max-h-14 max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
+                              />
+                            </div>
+                            <div className="mt-2 w-full truncate text-[11px] font-medium text-slate-800">{rec.title}</div>
+                            <div className="mt-0.5 flex w-full items-center justify-between text-[9px] text-slate-500">
+                              <span>Local</span>
+                              <span className="rounded bg-slate-100 px-1 py-0.5 font-medium uppercase text-slate-600">
+                                {getUploadFormatLabel(rec)}
+                              </span>
+                            </div>
                           </button>
-                        )}
-                        {confirmingDel ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmDeleteUploadId(null);
-                              void deleteSavedUserUpload(rec.assetId);
-                            }}
-                            onBlur={() => setConfirmDeleteUploadId(null)}
-                            className="sf-focus flex h-7 items-center justify-center rounded-md bg-red-600 px-2 text-[10px] font-semibold text-white hover:bg-red-700"
-                          >
-                            {en ? 'Confirm' : 'Confirmar'}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteUploadId(rec.assetId)}
-                            aria-label={en ? `Delete upload ${rec.title}` : `Excluir upload ${rec.title}`}
-                            title={en ? 'Remove from My Uploads' : 'Remover de Meus Uploads'}
-                            className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          ) : (
+                          {/* Clean non-overlapping action footer: Favorite + optional BG + 2-tap Delete */}
+                          <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-slate-100 pt-1.5">
+                            <button
+                              type="button"
+                              aria-pressed={isFav}
+                              onClick={() => void toggleFavoriteUserUpload(rec.assetId)}
+                              aria-label={
+                                isFav
+                                  ? en ? `Remove ${rec.title} from favorites` : `Remover ${rec.title} dos favoritos`
+                                  : en ? `Favorite ${rec.title}` : `Favoritar ${rec.title}`
+                              }
+                              title={isFav ? (en ? 'Unfavorite' : 'Desfavoritar') : en ? 'Favorite' : 'Favoritar'}
+                              className={`sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                                isFav
+                                  ? 'border-amber-300 bg-amber-50 text-amber-500 hover:bg-amber-100'
+                                  : 'border-slate-200 bg-white text-slate-400 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-500'
+                              }`}
+                            >
+                              <Star className={`h-3.5 w-3.5 ${isFav ? 'fill-amber-400' : ''}`} aria-hidden="true" />
+                            </button>
+                            <div className="flex flex-1 items-center justify-end gap-1">
+                              {rec.kind === 'image' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    insertSavedUserUpload(rec);
+                                    const state = useEditorStore.getState();
+                                    const insertedId = state.selectedNodeIds[0];
+                                    if (insertedId) state.openBgEditorForNode(insertedId);
+                                    onInserted?.();
+                                  }}
+                                  aria-label={en ? `Remove background from ${rec.title}` : `Remover fundo de ${rec.title}`}
+                                  title={en ? 'Insert & edit background' : 'Inserir e editar fundo'}
+                                  className="sf-focus flex h-7 flex-1 items-center justify-center gap-1 rounded-md border border-teal-200 bg-teal-50/70 px-1.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
+                                >
+                                  <Eraser className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>{en ? 'BG' : 'Fundo'}</span>
+                                </button>
+                              )}
+                              {confirmingDel ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteUploadId(null);
+                                    void deleteSavedUserUpload(rec.assetId);
+                                  }}
+                                  onBlur={() => setConfirmDeleteUploadId(null)}
+                                  className="sf-focus flex h-7 items-center justify-center rounded-md bg-red-600 px-2 text-[10px] font-semibold text-white hover:bg-red-700"
+                                >
+                                  {en ? 'Confirm' : 'Confirmar'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUploadId(rec.assetId)}
+                                  aria-label={en ? `Delete upload ${rec.title}` : `Excluir upload ${rec.title}`}
+                                  title={en ? 'Remove from My Uploads' : 'Remover de Meus Uploads'}
+                                  className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })() : (
             <>
           <div className={`space-y-1.5 border-b border-slate-100 ${mobileMode ? 'px-2.5 py-2' : 'p-3'}`}>
             {(() => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createEmptyDocument, type ConnectorNode, type ShapeNode } from '@scifig/editor-core';
+import { createEmptyDocument, type ConnectorNode, type IconNode, type ShapeNode } from '@scifig/editor-core';
 import { useEditorStore } from './editor-store.js';
 
 function makeRect(id: string, x: number, y: number, w = 80, h = 60): ShapeNode {
@@ -179,6 +179,88 @@ describe('editor-store flows: autoConnectNodes & toggleNodeSizeLock', () => {
       expect(useEditorStore.getState().doc.nodes['a']?.sizeLocked).toBe(true);
       expect(useEditorStore.getState().doc.nodes['b']?.sizeLocked).toBe(true);
       expect(useEditorStore.getState().doc.nodes[conn.id]?.sizeLocked).toBeFalsy();
+    });
+  });
+
+  describe('replaceIconWithUpload', () => {
+    it('replaces an icon in place keeping ID, center, rotation, locks, and anchored arrows (single undo)', () => {
+      const doc = createEmptyDocument({ title: 'Teste replace' });
+      const left = makeRect('left', 20, 100, 60, 60);
+      const right = makeRect('right', 300, 100, 60, 60);
+      const midIcon: IconNode = {
+        id: 'mid_icon',
+        type: 'icon',
+        name: 'Bomba',
+        assetId: 'old_pump',
+        parentId: null,
+        x: 150,
+        y: 90,
+        width: 80,
+        height: 80,
+        rotation: 15,
+        scaleX: 1,
+        scaleY: 1,
+        flipX: true,
+        flipY: false,
+        opacity: 0.9,
+        visible: true,
+        locked: false,
+        sizeLocked: true,
+        sourceViewBox: { x: 0, y: 0, width: 100, height: 100 },
+        colorOverrides: { '#000000': '#ff0000' },
+        preserveAspectRatio: 'xMidYMid meet'
+      };
+      doc.nodes['left'] = left;
+      doc.nodes['mid_icon'] = midIcon;
+      doc.nodes['right'] = right;
+      doc.nodeOrder.push('left', 'mid_icon', 'right');
+      useEditorStore.getState().loadScifigDocument(doc);
+      useEditorStore.getState().autoConnectNodes('horizontal');
+
+      const beforeConns = getConnectors();
+      expect(beforeConns).toHaveLength(2);
+
+      useEditorStore.getState().replaceIconWithUpload(
+        'mid_icon',
+        {
+          assetId: 'upload_svg_newpump',
+          title: 'Nova Bomba',
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#0f766e"/></svg>',
+          viewBox: { x: 0, y: 0, width: 200, height: 100 },
+          extractedColors: ['#0f766e'],
+          hash: 'newpump123',
+          neutralizedThreats: 0
+        },
+        { skipSaveLibrary: true }
+      );
+
+      const updated = useEditorStore.getState().doc.nodes['mid_icon'] as IconNode;
+      expect(updated.id).toBe('mid_icon');
+      expect(updated.assetId).toBe('upload_svg_newpump');
+      expect(updated.name).toBe('Nova Bomba');
+      expect(updated.width).toBe(80);
+      expect(updated.height).toBe(40); // 2:1 aspect preserved inside 80x80 box!
+      expect(updated.x + updated.width / 2).toBeCloseTo(190, 0); // center preserved
+      expect(updated.y + updated.height / 2).toBeCloseTo(130, 0);
+      expect(updated.rotation).toBe(15);
+      expect(updated.flipX).toBe(true);
+      expect(updated.sizeLocked).toBe(true);
+      expect(updated.colorOverrides).toEqual({});
+
+      // Both arrows stayed anchored to mid_icon!
+      const afterConns = getConnectors();
+      expect(afterConns).toHaveLength(2);
+      expect(afterConns.map((c) => `${c.sourceAnchor.nodeId}->${c.targetAnchor.nodeId}`)).toEqual([
+        'left->mid_icon',
+        'mid_icon->right'
+      ]);
+
+      // Single Undo restores original icon!
+      useEditorStore.getState().undo();
+      const reverted = useEditorStore.getState().doc.nodes['mid_icon'] as IconNode;
+      expect(reverted.assetId).toBe('old_pump');
+      expect(reverted.name).toBe('Bomba');
+      expect(reverted.height).toBe(80);
     });
   });
 });

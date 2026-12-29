@@ -15,7 +15,9 @@ import {
   X
 } from 'lucide-react';
 import type { CatalogItem } from '@scifig/editor-core';
+import { BYOK_PROVIDERS, callSciRenderAi, useByokVault } from '../lib/ai-client.js';
 import { apiUrl } from '../lib/api.js';
+import { ByokBadge } from './ByokBadge.js';
 import { getClipReadyDevice, initClipEngine, onClipProgress } from '../lib/clip-client.js';
 import { useI18n } from '../lib/i18n.js';
 import { useModalA11y } from '../lib/useModalA11y.js';
@@ -44,6 +46,15 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
   const catalogItems = useEditorStore((s) => s.catalogItems);
   const addIconToCanvas = useEditorStore((s) => s.addIconToCanvas);
   const setStatus = useEditorStore((s) => s.setStatus);
+  const byokVault = useByokVault();
+  const visualConn = (() => {
+    const t = byokVault.routes.visual;
+    if (!t || t === 'site') return null;
+    return byokVault.connections.find((c) => c.id === t) ?? null;
+  })();
+  const cloudProviderName = visualConn
+    ? visualConn.label || BYOK_PROVIDERS[visualConn.provider].shortLabel
+    : 'Gemini';
 
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState('');
@@ -64,6 +75,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudMatches, setCloudMatches] = useState<Array<{ label: string; search: string }>>([]);
+  const [activeEngineMode, setActiveEngineMode] = useState<'cloud' | 'local' | null>(null);
 
   // Local Vector Indexing state
   const [indexedStats, setIndexedStats] = useState({ total: 0, clip: 0 });
@@ -177,15 +189,35 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
       setImageDataUrl(url);
       setFileName(file.name);
       setCustomQuery('');
-      void executeSearch(url, file.name);
+      setOutput(null);
+      setSearchError(null);
+      setCloudError(null);
+      setCloudMatches([]);
+      setActiveEngineMode(null);
+      // Do NOT auto-run an engine before the user picks Cloud AI vs Local SigLIP
     };
     reader.readAsDataURL(file);
   };
 
+  const handleRunLocal = async (url?: string, name?: string) => {
+    const targetUrl = url ?? imageDataUrl;
+    if (!targetUrl) return;
+    setActiveEngineMode('local');
+    setCloudError(null);
+    setCloudMatches([]);
+    setCustomQuery('');
+    await executeSearch(targetUrl, name ?? fileName, {
+      wiki: includeWikimedia,
+      forceClip: Boolean(clipDevice)
+    });
+  };
+
   const handleCloudIdentify = async () => {
     if (!imageDataUrl || cloudLoading) return;
+    setActiveEngineMode('cloud');
     setCloudLoading(true);
     setCloudError(null);
+    setSearchError(null);
     try {
       let payloadDataUrl = imageDataUrl;
       if (!/^data:image\/(?:png|jpeg|webp);base64,/i.test(payloadDataUrl)) {
@@ -195,21 +227,17 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
       if (!m || !m[1] || !m[2]) {
         throw new Error(en ? 'Unsupported image format.' : 'Formato de imagem inválido.');
       }
-      const res = await fetch(apiUrl('/api/ai/diagram'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'visual', mimeType: m[1].toLowerCase(), dataBase64: m[2] })
+      const aiRes = await callSciRenderAi({
+        mode: 'visual',
+        mimeType: m[1].toLowerCase(),
+        dataBase64: m[2],
+        en
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-        nodes?: Array<{ label: string; search: string }>;
-      };
-      if (!res.ok || !data.ok || !Array.isArray(data.nodes) || data.nodes.length === 0) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+      if (!aiRes.ok || !Array.isArray(aiRes.nodes) || aiRes.nodes.length === 0) {
+        throw new Error(aiRes.error || `HTTP ${aiRes.status}`);
       }
-      setCloudMatches(data.nodes.slice(0, 3));
-      const bestNode = data.nodes[0]!;
+      setCloudMatches(aiRes.nodes.slice(0, 3));
+      const bestNode = aiRes.nodes[0]!;
       const bestQuery = bestNode.search || bestNode.label;
       setCustomQuery(bestQuery);
       // Pass cloudOverride=true so local SigLIP/shape guesses do NOT interfere with Gemini results!
@@ -418,14 +446,17 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <ByokBadge mode="visual" compact className="hidden sm:inline-flex" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={en ? 'Close' : 'Fechar'}
+              className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -610,8 +641,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                   )}
                   <span>
                     {cloudLoading
-                      ? en ? 'Identifying with Cloud AI…' : 'Identificando na nuvem…'
-                      : en ? 'Cloud AI (Gemini · 0 MB)' : 'IA na Nuvem (Gemini · 0 MB)'}
+                      ? en ? `Identifying with ${cloudProviderName}…` : `Identificando com ${cloudProviderName}…`
+                      : en ? `Cloud AI (${cloudProviderName} · 0 MB)` : `IA na Nuvem (${cloudProviderName} · 0 MB)`}
                   </span>
                 </button>
 
@@ -736,6 +767,45 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
 
             {/* Right Column: Recognition Output & Ranked Matches */}
             <div className="flex min-w-0 flex-col space-y-3 lg:col-span-8">
+              {/* Always-visible engine switcher once a photo is loaded (desktop + mobile) */}
+              {imageDataUrl && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 p-1.5">
+                  <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    {en ? 'Engine:' : 'Motor:'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={cloudLoading}
+                    onClick={() => void handleCloudIdentify()}
+                    className={`sf-focus inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      activeEngineMode === 'cloud'
+                        ? 'bg-[#0b6e66] text-white shadow-sm'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-400 hover:text-teal-800'
+                    }`}
+                  >
+                    {cloudLoading ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {en ? `AI (${cloudProviderName})` : `IA (${cloudProviderName})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={searching && activeEngineMode === 'local'}
+                    onClick={() => void handleRunLocal()}
+                    className={`sf-focus inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      activeEngineMode === 'local'
+                        ? 'bg-slate-800 text-white shadow-sm'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-400 hover:text-teal-800'
+                    }`}
+                  >
+                    <Cpu className="h-3 w-3" aria-hidden="true" />
+                    {en ? 'Local (SigLIP / DB)' : 'Local (SigLIP / Banco)'}
+                  </button>
+                </div>
+              )}
+
               {/* Manual Refinement Bar */}
               <form
                 onSubmit={(e) => {
@@ -786,7 +856,9 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className={`font-semibold ${output.lowConfidence ? 'text-amber-950' : 'text-teal-950'}`}>
                       {output.engine === 'cloud-gemini'
-                        ? en ? 'Cloud AI Recognition (Gemini)' : 'Reconhecimento IA na Nuvem (Gemini)'
+                        ? en
+                          ? `Cloud AI Recognition (${cloudProviderName})`
+                          : `Reconhecimento IA na Nuvem (${cloudProviderName})`
                         : output.engine.startsWith('siglip')
                         ? en ? 'SigLIP + Database Validation' : 'Validação SigLIP + Banco de Dados'
                         : output.engine === 'db-structural'
@@ -906,6 +978,53 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                       {f.label}
                     </button>
                   ))}
+                </div>
+              )}
+
+              {imageDataUrl && !output && !searching && !cloudLoading && (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-teal-200 bg-teal-50/35 px-5 py-8 text-center">
+                  <Sparkles className="h-8 w-8 text-teal-700" aria-hidden="true" />
+                  <p className="mt-2.5 text-sm font-bold text-slate-900">
+                    {en ? 'How would you like to analyze this photo?' : 'Como deseja analisar esta foto?'}
+                  </p>
+                  <p className="mt-1 max-w-md text-xs text-slate-600">
+                    {en
+                      ? 'Choose an engine below. You can switch between them anytime with 1 click.'
+                      : 'Escolha o motor abaixo. Você pode alternar entre eles depois em 1 clique.'}
+                  </p>
+                  <div className="mt-4 grid w-full max-w-md grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCloudIdentify()}
+                      className="sf-focus flex flex-col items-center gap-1 rounded-xl border border-teal-600 bg-[#0b6e66] px-4 py-3 text-white shadow-sm hover:bg-[#085952]"
+                    >
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      <span className="text-xs font-bold">
+                        {en ? `AI (${cloudProviderName})` : `Usar IA (${cloudProviderName})`}
+                      </span>
+                      <span className="text-[10px] text-teal-100">
+                        {en ? 'High accuracy · 0 MB download' : 'Mais preciso · 0 MB download'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRunLocal()}
+                      className="sf-focus flex flex-col items-center gap-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-800 shadow-sm hover:border-teal-500 hover:bg-teal-50/50"
+                    >
+                      <Cpu className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                      <span className="text-xs font-bold">
+                        {en ? 'Local (SigLIP / DB)' : 'Usar Local (SigLIP)'}
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        {en ? '100% browser · zero API' : '100% navegador · sem API'}
+                      </span>
+                    </button>
+                  </div>
+                  {cloudError && (
+                    <div className="mt-3 max-w-md rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-900">
+                      {cloudError}
+                    </div>
+                  )}
                 </div>
               )}
 

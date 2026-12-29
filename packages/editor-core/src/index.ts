@@ -26,3 +26,4 @@ export * from './ai/layout-polish.js';
 export * from './ai/text-to-draft.js';
 export * from './ai/next-element.js';
 export * from './ai/plot-digitizer.js';
+export * from './ai/cloud-prompts.js';

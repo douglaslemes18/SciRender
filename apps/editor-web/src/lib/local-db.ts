@@ -51,6 +51,8 @@ export interface SavedUserUploadRecord {
   hash: string;
   kind: 'svg' | 'image';
   originalDataUrl?: string;
+  /** Optional user favorite flag persisted in IndexedDB. */
+  favorite?: boolean;
   createdAt: string;
 }
 

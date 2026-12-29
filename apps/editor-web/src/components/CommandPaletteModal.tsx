@@ -11,6 +11,7 @@ import {
   Grid,
   Grid3X3,
   HelpCircle,
+  KeyRound,
   Maximize2,
   Moon,
   Palette,
@@ -211,6 +212,13 @@ export function CommandPaletteModal({
         group: en ? 'AI & Automation' : 'IA e Automação',
         icon: Wand2,
         run: () => window.dispatchEvent(new CustomEvent('scirender:open-svg-studio'))
+      },
+      {
+        id: 'act-byok-settings',
+        label: en ? 'My APIs & Routing (BYOK): Gemini, Groq, DeepSeek, Grok, OpenRouter, Cerebras, Local' : 'Minhas APIs e Roteamento (BYOK): Gemini, Groq, DeepSeek, Grok, OpenRouter, Cerebras, Local',
+        group: en ? 'AI & Automation' : 'IA e Automação',
+        icon: KeyRound,
+        run: () => window.dispatchEvent(new CustomEvent('scirender:open-byok'))
       },
       {
         id: 'act-digitizer',

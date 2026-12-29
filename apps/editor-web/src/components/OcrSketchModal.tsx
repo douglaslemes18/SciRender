@@ -15,7 +15,9 @@ import {
   X
 } from 'lucide-react';
 import { rankCatalogCandidates, type CatalogItem } from '@scifig/editor-core';
+import { callSciRenderAi } from '../lib/ai-client.js';
 import { apiUrl } from '../lib/api.js';
+import { ByokBadge } from './ByokBadge.js';
 import { useI18n } from '../lib/i18n.js';
 import { detectHardwareProfile, runLocalOcr, type OcrWordBlock } from '../lib/ocr-client.js';
 import {
@@ -249,33 +251,20 @@ export function OcrSketchModal({ open, onClose }: OcrSketchModalProps) {
       if (!m || !m[1] || !m[2]) {
         throw new Error(en ? 'Unsupported image format (use PNG, JPG, or WebP).' : 'Formato inválido (use PNG, JPG ou WebP).');
       }
-      const res = await fetch(apiUrl('/api/ai/diagram'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mimeType: m[1].toLowerCase(), dataBase64: m[2] })
+      const aiRes = await callSciRenderAi({
+        mode: 'diagram',
+        mimeType: m[1].toLowerCase(),
+        dataBase64: m[2],
+        en
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        configured?: boolean;
-        error?: string;
-        nodes?: Array<{ label: string; search: string }>;
-        edges?: Array<{ from: number; to: number }>;
-      };
-      if (!res.ok || !data.ok || !Array.isArray(data.nodes)) {
-        if (res.status === 503 || data.configured === false) {
-          throw new Error(
-            en
-              ? 'Cloud AI secret (GEMINI_API_KEY) is not configured on this server yet. Use local OCR (0 key) instead.'
-              : 'A chave segura no servidor (GEMINI_API_KEY) ainda não está configurada neste ambiente. Use o OCR local abaixo.'
-          );
-        }
-        throw new Error(data.error || `HTTP ${res.status}`);
+      if (!aiRes.ok || !Array.isArray(aiRes.nodes)) {
+        throw new Error(aiRes.error || `HTTP ${aiRes.status}`);
       }
-      if (data.nodes.length === 0) {
+      if (aiRes.nodes.length === 0) {
         throw new Error(en ? 'No diagram elements detected.' : 'Nenhum elemento detectado no diagrama.');
       }
 
-      const initialRows: OcrRowState[] = data.nodes.map((n, idx) => ({
+      const initialRows: OcrRowState[] = aiRes.nodes.map((n, idx) => ({
         text: n.label,
         confidence: 98,
         bbox: { x0: idx * 120, y0: 40, x1: idx * 120 + 90, y1: 80 },
@@ -286,9 +275,9 @@ export function OcrSketchModal({ open, onClose }: OcrSketchModalProps) {
         searchQuery: n.search
       }));
       setBlocks(initialRows);
-      setLayout(data.nodes.length > 4 ? 'snake' : 'horizontal');
+      setLayout(aiRes.nodes.length > 4 ? 'snake' : 'horizontal');
       setDetectedEdges(
-        (data.edges ?? []).map((e) => ({
+        (aiRes.edges ?? []).map((e) => ({
           fromIdx: e.from,
           toIdx: e.to,
           strength: 1,
@@ -299,7 +288,7 @@ export function OcrSketchModal({ open, onClose }: OcrSketchModalProps) {
 
       // Match using the AI-provided clean English scientific keyword!
       await Promise.allSettled(
-        data.nodes.map(async (n, idx) => {
+        aiRes.nodes.map(async (n, idx) => {
           const cands = await fetchIconCandidatesForLabel(n.search || n.label);
           setBlocks((prev) =>
             prev.map((x, j) =>
@@ -443,14 +432,17 @@ export function OcrSketchModal({ open, onClose }: OcrSketchModalProps) {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <ByokBadge mode="diagram" compact className="hidden sm:inline-flex" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={en ? 'Close' : 'Fechar'}
+              className="sf-focus flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="sf-modal-body sf-scroll space-y-3.5 p-4 sm:p-5">

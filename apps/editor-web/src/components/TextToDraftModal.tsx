@@ -24,7 +24,9 @@ import {
   type DraftRelationKind,
   type ScientificDraftPlan
 } from '@scifig/editor-core';
+import { callSciRenderAi } from '../lib/ai-client.js';
 import { apiUrl } from '../lib/api.js';
+import { ByokBadge } from './ByokBadge.js';
 import { useI18n } from '../lib/i18n.js';
 import {
   enhanceDraftSemantically,
@@ -377,28 +379,22 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     setCloudLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(apiUrl('/api/ai/diagram'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'text', text: trimmed.slice(0, 4000) })
+      const aiRes = await callSciRenderAi({
+        mode: 'text',
+        text: trimmed.slice(0, 4000),
+        en
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-        nodes?: Array<{ label: string; search: string; categoryHint?: DraftEntity['categoryHint'] }>;
-        edges?: Array<{ from: number; to: number; kind?: DraftRelation['kind']; label?: string }>;
-      };
-      if (!res.ok || !data.ok || !Array.isArray(data.nodes) || data.nodes.length === 0) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+      if (!aiRes.ok || !Array.isArray(aiRes.nodes) || aiRes.nodes.length === 0) {
+        throw new Error(aiRes.error || `HTTP ${aiRes.status}`);
       }
-      const entities: DraftEntity[] = data.nodes.map((n, idx) => ({
+      const entities: DraftEntity[] = aiRes.nodes.map((n, idx) => ({
         id: `gem_${idx}`,
         key: `gem_${idx}`,
         label: n.label,
         searchQuery: n.search || n.label,
         categoryHint: n.categoryHint ?? 'general'
       }));
-      const relations: DraftRelation[] = (data.edges ?? []).map((e) => ({
+      const relations: DraftRelation[] = (aiRes.edges ?? []).map((e) => ({
         fromId: `gem_${e.from}`,
         toId: `gem_${e.to}`,
         kind: e.kind ?? 'process',
@@ -407,9 +403,13 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
       setCloudPlan({ entities, relations });
       setCloudSourceText(trimmed);
       setSemanticStatus(
-        en
-          ? `Cloud AI generated ${entities.length} steps & ${relations.length} arrows.`
-          : `IA na nuvem gerou ${entities.length} etapas e ${relations.length} setas.`
+        aiRes.fallbackFrom
+          ? en
+            ? `Failover: ${aiRes.fallbackFrom} failed → served by ${aiRes.providerLabel} (${entities.length} steps).`
+            : `Fallback: ${aiRes.fallbackFrom} falhou → atendido por ${aiRes.providerLabel} (${entities.length} etapas).`
+          : en
+          ? `${aiRes.source === 'byok' ? aiRes.providerLabel : 'Cloud AI'} generated ${entities.length} steps & ${relations.length} arrows.`
+          : `${aiRes.source === 'byok' ? aiRes.providerLabel : 'IA na nuvem'} gerou ${entities.length} etapas e ${relations.length} setas.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -730,14 +730,17 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={en ? 'Close' : 'Fechar'}
-            className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <ByokBadge mode="text" compact className="hidden sm:inline-flex" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={en ? 'Close' : 'Fechar'}
+              className="sf-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

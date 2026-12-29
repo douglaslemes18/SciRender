@@ -21,6 +21,7 @@ import {
   Lock,
   Paintbrush,
   PaintRoller,
+  RefreshCw,
   Sliders,
   Sparkles,
   Trash2,
@@ -601,6 +602,28 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
         {unlinkPill}
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('scirender:open-replace-item', { detail: { nodeId: ic.id } })
+            )
+          }
+          aria-label={
+            en
+              ? 'Replace item or generate new SVG (keeps arrows)'
+              : 'Substituir item ou gerar SVG novo (mantém setas)'
+          }
+          title={
+            en
+              ? 'Replace item with another icon or AI-generated SVG — keeps all connected arrows'
+              : 'Substituir item por outro ícone ou gerar SVG novo com IA — mantém todas as setas'
+          }
+          className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2 text-[10px] font-semibold text-teal-900 transition-colors hover:bg-teal-100 max-md:min-h-[34px] max-md:px-2.5"
+        >
+          <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="whitespace-nowrap">{en ? 'Replace' : 'Substituir'}</span>
+        </button>
         {ic.assetId.startsWith('upload_img_') && (
           <button
             type="button"

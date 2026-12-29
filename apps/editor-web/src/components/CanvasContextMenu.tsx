@@ -11,11 +11,13 @@ import {
   Group,
   Lock,
   Maximize2,
+  RefreshCw,
   Trash2,
   Type,
   Ungroup,
   Unlock,
-  Unlink2
+  Unlink2,
+  Wand2
 } from 'lucide-react';
 import type { ConnectorNode } from '@scifig/editor-core';
 import { useI18n } from '../lib/i18n.js';
@@ -129,6 +131,23 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
           <div className="my-1 h-px bg-slate-100" />
           {selectedNodeIds.length > 1 &&
             item(en ? 'Group selection' : 'Agrupar seleção', Group, groupSelected, { shortcut: formatShortcutLabel(shortcuts.group) })}
+          {node.type === 'icon' && (
+            <>
+              {item(en ? 'Replace icon (keep arrows)' : 'Substituir ícone (manter setas)', RefreshCw, () => {
+                window.dispatchEvent(
+                  new CustomEvent('scirender:open-replace-item', { detail: { nodeId: node.id } })
+                );
+              })}
+              {item(en ? 'Generate new SVG here (AI)' : 'Gerar SVG novo no lugar (IA)', Wand2, () => {
+                window.dispatchEvent(
+                  new CustomEvent('scirender:open-svg-studio', {
+                    detail: { replaceNodeId: node.id, initialTab: 'generate' }
+                  })
+                );
+              })}
+              <div className="my-1 h-px bg-slate-100" />
+            </>
+          )}
           {node.type === 'group' &&
             item(en ? 'Ungroup' : 'Desagrupar', Ungroup, ungroupSelected, { shortcut: formatShortcutLabel(shortcuts.ungroup) })}
           {node.type === 'connector' && (

@@ -363,7 +363,14 @@ interface EditorStore {
     upload: ProcessedUserUpload,
     opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean; initialWidth?: number }
   ) => void;
+  replaceIconWithCatalogItem: (nodeId: string, asset: CatalogItem) => Promise<void>;
+  replaceIconWithUpload: (
+    nodeId: string,
+    upload: ProcessedUserUpload,
+    opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean }
+  ) => void;
   insertSavedUserUpload: (record: SavedUserUploadRecord) => void;
+  toggleFavoriteUserUpload: (assetId: string) => Promise<void>;
   deleteSavedUserUpload: (assetId: string) => Promise<void>;
   saveCurrentAsProject: (customTitle?: string) => Promise<void>;
   openSavedProject: (record: SavedProjectRecord) => void;
@@ -1653,6 +1660,142 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       }
     },
 
+    replaceIconWithCatalogItem: async (nodeId, asset) => {
+      try {
+        set({ statusMessage: `Substituindo por “${asset.titlePt}”…` });
+        await get().fetchNormalizedSvg(asset);
+        let arrowCount = 0;
+        const next = get().commandManager.execute(`Substituir por ${asset.titleEn}`, (draft) => {
+          const target = draft.nodes[nodeId];
+          if (!target || target.type !== 'icon') return;
+          const vb = asset.viewBox ?? { x: 0, y: 0, width: 100, height: 100 };
+          const aspect = vb.height > 0 ? vb.width / vb.height : 1;
+          const box = Math.max(target.width, target.height, 24);
+          const cx = target.x + target.width / 2;
+          const cy = target.y + target.height / 2;
+          const newW = aspect >= 1 ? box : Math.max(20, Math.round(box * aspect));
+          const newH = aspect >= 1 ? Math.max(20, Math.round(box / aspect)) : box;
+
+          target.assetId = asset.id;
+          target.name = asset.titleEn;
+          target.sourceViewBox = vb;
+          target.colorOverrides = {};
+          target.x = Math.round(cx - newW / 2);
+          target.y = Math.round(cy - newH / 2);
+          target.width = newW;
+          target.height = newH;
+
+          draft.assetsManifest[asset.id] = {
+            assetId: asset.id,
+            hash: asset.hash,
+            title: asset.titleEn,
+            source: asset.source,
+            author: asset.author,
+            license: asset.license,
+            sourceUrl: asset.sourceUrl,
+            shareAlike: asset.shareAlike,
+            citationDoi: asset.citationDoi
+          };
+          arrowCount = syncAnchoredConnectors(draft, new Set([nodeId]));
+        });
+
+        const nextRecent = [asset, ...get().recentIcons.filter((x) => x.id !== asset.id)].slice(0, 12);
+        persistCatalogList(RECENT_ICONS_KEY, nextRecent);
+        const en = isEnglishLocale();
+        commitDoc(next, {
+          selectedNodeId: nodeId,
+          selectedNodeIds: [nodeId],
+          recentIcons: nextRecent,
+          statusMessage:
+            arrowCount > 0
+              ? en
+                ? `Replaced with “${asset.titleEn}” (${arrowCount} arrow(s) kept · Ctrl+Z undoes).`
+                : `Substituído por “${asset.titleEn}” (${arrowCount} seta(s) mantida(s) · Ctrl+Z desfaz).`
+              : en
+              ? `Replaced with “${asset.titleEn}” (Ctrl+Z undoes).`
+              : `Substituído por “${asset.titleEn}” (Ctrl+Z desfaz).`
+        });
+      } catch (err) {
+        set({ statusMessage: `Erro ao substituir ícone: ${String(err)}` });
+      }
+    },
+
+    replaceIconWithUpload: (nodeId, upload, opts) => {
+      set((s) => ({
+        svgAssets: { ...s.svgAssets, [upload.assetId]: upload.svg },
+        extractedColorsByAsset: { ...s.extractedColorsByAsset, [upload.assetId]: upload.extractedColors },
+        ...(opts?.originalDataUrl
+          ? { originalRasterDataByAsset: { ...s.originalRasterDataByAsset, [upload.assetId]: opts.originalDataUrl } }
+          : {})
+      }));
+
+      if (!opts?.skipSaveLibrary) {
+        const existingFav = get().userUploads.find((r) => r.assetId === upload.assetId)?.favorite;
+        const record: SavedUserUploadRecord = {
+          assetId: upload.assetId,
+          title: upload.title,
+          svg: upload.svg,
+          viewBox: upload.viewBox,
+          extractedColors: upload.extractedColors,
+          hash: upload.hash,
+          kind: upload.assetId.startsWith('upload_img_') ? 'image' : 'svg',
+          originalDataUrl: opts?.originalDataUrl,
+          ...(existingFav ? { favorite: true } : {}),
+          createdAt: new Date().toISOString()
+        };
+        set((s) => ({
+          userUploads: [record, ...s.userUploads.filter((r) => r.assetId !== record.assetId)]
+        }));
+        void saveUserUploadLocal(record).catch(() => {});
+      }
+
+      let arrowCount = 0;
+      const next = get().commandManager.execute(`Substituir por ${upload.title}`, (draft) => {
+        const target = draft.nodes[nodeId];
+        if (!target || target.type !== 'icon') return;
+        const aspect = upload.viewBox.height > 0 ? upload.viewBox.width / upload.viewBox.height : 1;
+        const box = Math.max(target.width, target.height, 24);
+        const cx = target.x + target.width / 2;
+        const cy = target.y + target.height / 2;
+        const newW = aspect >= 1 ? box : Math.max(20, Math.round(box * aspect));
+        const newH = aspect >= 1 ? Math.max(20, Math.round(box / aspect)) : box;
+
+        target.assetId = upload.assetId;
+        target.name = upload.title;
+        target.sourceViewBox = upload.viewBox;
+        target.colorOverrides = {};
+        target.x = Math.round(cx - newW / 2);
+        target.y = Math.round(cy - newH / 2);
+        target.width = newW;
+        target.height = newH;
+
+        draft.assetsManifest[upload.assetId] = {
+          assetId: upload.assetId,
+          hash: upload.hash,
+          title: upload.title,
+          source: 'user-upload',
+          author: 'Usuário (local)',
+          license: 'Upload Local',
+          sourceUrl: 'https://local.invalid/upload'
+        };
+        arrowCount = syncAnchoredConnectors(draft, new Set([nodeId]));
+      });
+
+      const en = isEnglishLocale();
+      commitDoc(next, {
+        selectedNodeId: nodeId,
+        selectedNodeIds: [nodeId],
+        statusMessage:
+          arrowCount > 0
+            ? en
+              ? `Replaced with “${upload.title}” (${arrowCount} arrow(s) kept · Ctrl+Z undoes).`
+              : `Substituído por “${upload.title}” (${arrowCount} seta(s) mantida(s) · Ctrl+Z desfaz).`
+            : en
+            ? `Replaced with “${upload.title}” (Ctrl+Z undoes).`
+            : `Substituído por “${upload.title}” (Ctrl+Z desfaz).`
+      });
+    },
+
     addUserUpload: (upload, opts) => {
       const doc = get().commandManager.getState();
       const firstPanel = doc.panels[0];
@@ -1674,6 +1817,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
 
       // Save permanently in the local "Meus Uploads" library (IndexedDB)
       if (!opts?.skipSaveLibrary) {
+        const existingFav = get().userUploads.find((r) => r.assetId === upload.assetId)?.favorite;
         const record: SavedUserUploadRecord = {
           assetId: upload.assetId,
           title: upload.title,
@@ -1683,6 +1827,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           hash: upload.hash,
           kind: upload.assetId.startsWith('upload_img_') ? 'image' : 'svg',
           originalDataUrl: opts?.originalDataUrl,
+          ...(existingFav ? { favorite: true } : {}),
           createdAt: new Date().toISOString()
         };
         set((s) => ({
@@ -1751,6 +1896,24 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         { originalDataUrl: record.originalDataUrl, skipSaveLibrary: true }
       );
       set({ statusMessage: `Upload salvo “${record.title}” inserido na prancheta.` });
+    },
+
+    toggleFavoriteUserUpload: async (assetId) => {
+      let updated: SavedUserUploadRecord | null = null;
+      set((s) => ({
+        userUploads: s.userUploads.map((r) => {
+          if (r.assetId !== assetId) return r;
+          updated = { ...r, favorite: !r.favorite };
+          return updated;
+        })
+      }));
+      if (updated) {
+        try {
+          await saveUserUploadLocal(updated);
+        } catch {
+          // ignore IndexedDB failure silently; state stays responsive
+        }
+      }
     },
 
     deleteSavedUserUpload: async (assetId) => {
