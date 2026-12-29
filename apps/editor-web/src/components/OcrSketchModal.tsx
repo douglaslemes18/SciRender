@@ -422,13 +422,13 @@ export function OcrSketchModal({ open, onClose }: OcrSketchModalProps) {
             <div className="min-w-0">
               <h2 id="ocr-modal-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
                 {en
-                  ? 'Local Scientific OCR → Editable Figure'
-                  : 'OCR Científico Local → Figura Editável'}
+                  ? 'Scientific OCR → Editable Figure (Local + Cloud AI)'
+                  : 'OCR Científico → Figura Editável (Local + Nuvem opcional)'}
               </h2>
               <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
-                  ? 'Reads labels, matches real catalog SVGs & detects connecting arrows · 100% local · Zero paid APIs.'
-                  : 'Lê rótulos, busca ícones reais no banco e detecta setas na imagem · 100% local · Sem APIs pagas.'}
+                  ? 'Reads labels, matches real catalog SVGs & detects connecting arrows · Local Tesseract or optional Cloud AI.'
+                  : 'Lê rótulos, busca ícones reais no banco e detecta setas na imagem · Tesseract local ou IA na Nuvem opcional.'}
               </p>
             </div>
           </div>

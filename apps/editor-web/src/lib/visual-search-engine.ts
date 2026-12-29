@@ -492,8 +492,8 @@ export async function runVisualSearch(opts: {
     let reasonPt = 'Aproximação estrutural';
     let reasonEn = 'Structural match';
     if (isCloudMode) {
-      reasonPt = cloudLabel ? `Gemini · ${cloudLabel}` : 'IA na Nuvem (Gemini)';
-      reasonEn = cloudLabel ? `Gemini · ${cloudLabel}` : 'Cloud AI (Gemini)';
+      reasonPt = cloudLabel ? `IA na Nuvem · ${cloudLabel}` : 'IA na Nuvem';
+      reasonEn = cloudLabel ? `Cloud AI · ${cloudLabel}` : 'Cloud AI';
     } else if (visInfo?.usedSiglipDb) {
       reasonPt = directTermHit ? 'SigLIP banco + conceito' : 'SigLIP foto → ícone';
       reasonEn = directTermHit ? 'SigLIP DB + concept' : 'SigLIP image → icon';

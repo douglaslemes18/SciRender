@@ -721,7 +721,9 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
             </div>
             <div className="min-w-0">
               <h2 id="text-draft-title" className="truncate text-[13px] font-semibold text-slate-900 sm:text-sm">
-                {en ? 'Methods / Abstract → Figure Draft' : 'Texto (Methods / Abstract) → Rascunho de Figura'}
+                {en
+                  ? 'Methods / Abstract → Figure Draft (Local + Cloud AI)'
+                  : 'Texto → Rascunho de Figura (Local + Nuvem opcional)'}
               </h2>
               <p className="hidden text-[11px] text-slate-500 sm:block">
                 {en
