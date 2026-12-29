@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://scirender.pages.dev/"><strong>Abrir SciRender</strong></a> ·
   <a href="https://github.com/douglaslemes18/SciRender/releases"><strong>Releases</strong></a> ·
-  <a href="CHANGELOG.md"><strong>Changelog (v0.2.0)</strong></a> ·
+  <a href="CHANGELOG.md"><strong>Changelog (v0.2.1)</strong></a> ·
   <a href="LICENSE"><strong>Licença MIT</strong></a>
 </p>
 
@@ -22,10 +22,10 @@
 - **Motor Gráfico Híbrido (Konva Canvas 2D + Overlay HTML/SVG)**: réguas físicas em `mm`/`cm`/`in`/`px`, painéis A/B/C com *Duplicar Etapa*, redimensionamento pelos 4 cantos, edição inline de texto científico (`H_{2}O`, `Ca^{2+}`, símbolos gregos), setas magnéticas ancoradas e **5 pincéis paramétricos** (bicamada lipídica, DNA, RNA, vaso sanguíneo e cadeia).
 - **Novidades da v0.2.0**:
   - **Experiência Mobile (`MobileStudioShell`)**: interface otimizada para toque em smartphones e tablets com barra inferior (`Ícones`, `Templates`, `+`, `Editar`, `Mais`), gestos de pinça/pan, filtros recolhíveis e suporte a orientação paisagem sem perder recursos do desktop.
+  - **Busca inteligente PT↔EN tolerante a erros (`smart-search.ts`)**: sinônimos bidirecionais (ex.: `filtro` ↔ `filter` ↔ `filtration` ↔ `funnel`), stemming leve e correção automática de digitação (`filtor` → `filtration`, `hlpc` → `hplc`) compartilhados entre SQLite FTS5, catálogo estático e IA.
   - **IA 100% local e gratuita (zero API paga / sem LLMs gigantes)**:
-    - *Camada instantânea (0 MB extra)*: **Sugestão contextual** (`NextElementBar`), **Polir layout** (`LayoutPolishModal`), **Texto → Rascunho de figura** (`TextToDraftModal`) e **Digitalizador de gráficos** (`PlotDigitizerModal`).
+    - *Camada instantânea (0 MB extra)*: **Busca visual por foto** (`VisualSearchModal`), **Sugestão contextual** (`NextElementBar`), **Polir layout** (`LayoutPolishModal`), **Texto → Rascunho de figura** (`TextToDraftModal`, com pré-visualização dupla ao vivo de SVGs reais + esquema e seleção em lote por clique-e-arraste) e **Digitalizador de gráficos** (`PlotDigitizerModal`).
     - *Camada opcional sob demanda (lazy-load + aviso prévio)*: **OCR científico local** (`Tesseract.js`) e **Remoção de fundo por IA** (`RMBG-1.4` quantizado via Transformers.js), mantendo o removedor instantâneo por cor como padrão.
-  - **Busca Visual (`VisualSearchModal`)**: encontre ícones semelhantes a partir de fotos ou imagens enviadas.
   - **Tipografia Avançada (`FontPickerModal`)**: catálogo lazy com **208 Google Fonts**, alternância/fallback automático com **Fontsource (jsDelivr CDN)**, suporte opcional a **fontes locais do PC** (`window.queryLocalFonts()` em Chromium), favoritos/recentes, preview com `H₂O → Ca²⁺`, pesos reais (`100`–`900`) e pares tipográficos em 1 clique.
   - **Novas ferramentas científicas**: **Gráficos & R²** (`ChartBuilderModal`), **Fluxograma de protocolo** (`FlowWizardModal`), **Moléculas 2D ChEMBL** (`ChemDrawQuickModal`), **Designer de Microplacas 6–96 poços** (`MicroplateModal`) e **Preflight Editorial / Legenda automática** (`CaptionPreflightModal`).
 - **Acessibilidade e Revisão**: paletas seguras para daltonismo (**Okabe-Ito**, **Viridis**, **Tol Bright**, **Escala de cinza**), simulador CVD em tempo real, alerta de fonte `< 6 pt`, notas de revisão ancoradas em `(x, y)`, **Modo Noturno** e **`PT | EN` automático** conforme o idioma/região do navegador.
@@ -43,7 +43,7 @@
 
 ```bash
 npm install
-npm run test                    # 40 testes unitários (13 arquivos — editor-core + asset-pipeline)
+npm run test                    # 43 testes unitários (14 arquivos — editor-core + asset-pipeline)
 npm run typecheck               # Verificação TypeScript estrita
 npm run build:web               # Build web + miniaturas SVG estáticas dos templates
 npm run build                   # Build completo de todos os pacotes

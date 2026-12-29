@@ -802,48 +802,12 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
         <div className="mt-auto space-y-0.5 pt-1.5">
           <button
             type="button"
-            title={en ? '2D Chemical Structures (Free ChEMBL API)' : 'Moléculas 2D (ChEMBL Gratuito)'}
-            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-chem'))}
-            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-semibold text-slate-600 hover:bg-slate-200/60 hover:text-teal-800"
-          >
-            <Atom className="h-4 w-4 text-teal-700" aria-hidden="true" />
-            <span className="leading-none">{en ? 'Chem' : 'Quím.'}</span>
-          </button>
-          <button
-            type="button"
-            title={en ? 'Text-to-Protocol Flowchart Wizard' : 'Assistente de Fluxograma de Protocolo'}
-            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-flow-wizard'))}
-            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-semibold text-slate-600 hover:bg-slate-200/60 hover:text-teal-800"
-          >
-            <GitBranch className="h-4 w-4 text-teal-700" aria-hidden="true" />
-            <span className="leading-none">{en ? 'Flow' : 'Fluxo'}</span>
-          </button>
-          <button
-            type="button"
-            title={en ? 'Scientific Chart Generator (CSV, Error bars, R²)' : 'Gerador de Gráficos Científicos (CSV, Erro, R²)'}
-            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-charts'))}
-            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-semibold text-slate-600 hover:bg-slate-200/60 hover:text-teal-800"
-          >
-            <BarChart3 className="h-4 w-4 text-teal-700" aria-hidden="true" />
-            <span className="leading-none">{en ? 'Charts' : 'Gráficos'}</span>
-          </button>
-          <button
-            type="button"
             title={en ? 'AI Visual Search (photo/image)' : 'Busca Visual IA (foto/imagem)'}
             onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-visual-search'))}
-            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl bg-teal-50/80 py-1 text-[9px] font-semibold text-teal-800 ring-1 ring-teal-200/70 hover:bg-teal-100"
+            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl bg-teal-50/80 py-1.5 text-[9px] font-semibold text-teal-800 ring-1 ring-teal-200/70 hover:bg-teal-100"
           >
             <ScanSearch className="h-4 w-4 text-teal-700" aria-hidden="true" />
             <span className="leading-none">{en ? 'Photo' : 'Foto IA'}</span>
-          </button>
-          <button
-            type="button"
-            title={en ? 'Quick search (Ctrl+K)' : 'Busca rápida (Ctrl+K)'}
-            onClick={() => window.dispatchEvent(new CustomEvent('scirender:open-palette'))}
-            className="sf-focus flex w-[48px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[9px] font-medium text-slate-400 hover:bg-slate-200/60 hover:text-teal-700"
-          >
-            <Search className="h-4 w-4" aria-hidden="true" />
-            <span className="leading-none">Ctrl+K</span>
           </button>
         </div>
       </nav>

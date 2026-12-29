@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import {
   buildCreditsReport,
+  COLORBLIND_PALETTES,
   CVD_MODES,
   extractColorsFromSvg,
   fromCssPx,

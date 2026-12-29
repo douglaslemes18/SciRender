@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Sparkles, X } from 'lucide-react';
-import { getContextualNextSuggestions, type CatalogItem } from '@scifig/editor-core';
+import { getContextualNextSuggestions, rankCatalogCandidates, type CatalogItem } from '@scifig/editor-core';
 import { apiUrl } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.js';
 import { searchStaticCatalog } from '../lib/static-catalog.js';
@@ -29,6 +29,15 @@ export function NextElementBar({ compactMobile = false }: { compactMobile?: bool
   const [resolved, setResolved] = useState<NextSuggestionResolved[]>([]);
   const [inserting, setInserting] = useState<string | null>(null);
   const cacheRef = useRef<Map<string, CatalogItem | null>>(new Map());
+  const prevNodeCountRef = useRef<number>(doc.nodeOrder.length);
+
+  // Re-show contextual suggestions whenever the user inserts a new element into the figure
+  useEffect(() => {
+    if (doc.nodeOrder.length > prevNodeCountRef.current && dismissedKey) {
+      setDismissedKey('');
+    }
+    prevNodeCountRef.current = doc.nodeOrder.length;
+  }, [doc.nodeOrder.length, dismissedKey]);
 
   // Content-sensitive signature so editing a text or renaming a layer refreshes suggestions immediately
   const contentSig = useMemo(() => {
@@ -62,18 +71,18 @@ export function NextElementBar({ compactMobile = false }: { compactMobile?: bool
         if (item === undefined) {
           item = null;
           try {
-            const res = await fetch(apiUrl(`/api/catalog/search?q=${encodeURIComponent(c.query)}&limit=1`));
+            const res = await fetch(apiUrl(`/api/catalog/search?q=${encodeURIComponent(c.query)}&limit=8`));
             if (res.ok) {
               const data = (await res.json()) as { items?: CatalogItem[] };
-              item = data.items?.[0] ?? null;
+              item = rankCatalogCandidates(data.items ?? [], c.query, { preferIllustrated: true });
             }
           } catch {
             // Static fallback below
           }
           if (!item) {
             try {
-              const sRes = await searchStaticCatalog({ q: c.query, limit: 1 });
-              item = sRes.items[0] ?? null;
+              const sRes = await searchStaticCatalog({ q: c.query, limit: 8 });
+              item = rankCatalogCandidates(sRes.items, c.query, { preferIllustrated: true });
             } catch {
               item = null;
             }

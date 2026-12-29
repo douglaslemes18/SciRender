@@ -19,6 +19,7 @@ export * from './charts/scientific-charts.js';
 export * from './charts/microplate.js';
 export * from './flowchart/protocol-flow.js';
 export * from './catalog/compact-catalog.js';
+export * from './catalog/smart-search.js';
 export * from './ai/layout-polish.js';
 export * from './ai/text-to-draft.js';
 export * from './ai/next-element.js';

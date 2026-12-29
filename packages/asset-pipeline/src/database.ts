@@ -1,7 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { CatalogItem, ViewBox } from '@scifig/editor-core';
+import {
+  expandSearchToken,
+  foldSearchText,
+  resolveFuzzyTerms,
+  type CatalogItem,
+  type ViewBox
+} from '@scifig/editor-core';
 import { REGISTERED_SOURCES, type SourceDescriptor } from './sources.js';
 
 export interface StoredAssetRecord {
@@ -51,7 +57,26 @@ export interface SourceStatusRow extends SourceDescriptor {
   lastMessage: string | null;
 }
 
-function buildFtsQuery(raw: string): string | null {
+function compileFtsToken(tok: string, expandSynonyms: boolean): string {
+  const clean = foldSearchText(tok).replace(/[^\p{L}\p{N}_-]+/gu, '');
+  if (!clean) return '';
+  if (!expandSynonyms) return `"${clean}"*`;
+  const terms = expandSearchToken(clean);
+  if (terms.length <= 1) return `"${clean}"*`;
+  const safeTerms = Array.from(
+    new Set(
+      terms
+        .map((t) => t.replace(/[^\p{L}\p{N}_ -]+/gu, ' ').trim())
+        .filter((t) => t.length >= 2)
+    )
+  ).slice(0, 12);
+  if (safeTerms.length <= 1) return `"${clean}"*`;
+  // Exact/multi-word phrases stay quoted; single words use prefix wildcard
+  const parts = safeTerms.map((t) => (t.includes(' ') ? `"${t}"` : `"${t}"*`));
+  return `(${parts.join(' OR ')})`;
+}
+
+function buildFtsQuery(raw: string, expandSynonyms = true): string | null {
   const orGroups = raw
     .split(/\s*\|\s*|\s+OR\s+/i)
     .map((g) => g.trim())
@@ -63,10 +88,14 @@ function buildFtsQuery(raw: string): string | null {
       .split(/\s+/)
       .filter((t) => t.length >= 1);
     if (tokens.length === 0) continue;
-    if (tokens.length === 1) {
-      compiled.push(`"${tokens[0]}"*`);
+    const tokenClauses = tokens
+      .map((t) => compileFtsToken(t, expandSynonyms))
+      .filter(Boolean);
+    if (tokenClauses.length === 0) continue;
+    if (tokenClauses.length === 1) {
+      compiled.push(tokenClauses[0]!);
     } else {
-      compiled.push(`(${tokens.map((t) => `"${t}"*`).join(' AND ')})`);
+      compiled.push(`(${tokenClauses.join(' AND ')})`);
     }
   }
   if (compiled.length === 0) return null;
@@ -381,8 +410,7 @@ export class CatalogDatabase {
       where.push('a.share_alike = 0');
     }
 
-    const ftsQuery = query.q ? buildFtsQuery(query.q) : null;
-    if (ftsQuery) {
+    const runFts = (expr: string): { total: number; items: CatalogItem[] } => {
       const whereClause = where.length > 0 ? `AND ${where.join(' AND ')}` : '';
       const countRow = this.db
         .prepare(
@@ -391,7 +419,7 @@ export class CatalogDatabase {
            JOIN assets a ON a.id = f.id
            WHERE assets_fts MATCH ? ${whereClause}`
         )
-        .get(ftsQuery, ...params) as { cnt: number };
+        .get(expr, ...params) as { cnt: number };
 
       const rows = this.db
         .prepare(
@@ -402,12 +430,40 @@ export class CatalogDatabase {
            ORDER BY bm25(assets_fts), (a.cached_svg_path IS NOT NULL) DESC, a.title_en ASC
            LIMIT ? OFFSET ?`
         )
-        .all(ftsQuery, ...params, limit, offset) as Array<Record<string, unknown>>;
+        .all(expr, ...params, limit, offset) as Array<Record<string, unknown>>;
 
       return {
         total: Number(countRow.cnt),
         items: rows.map((r) => this.mapRowToCatalogItem(r, apiBase))
       };
+    };
+
+    const ftsQuery = query.q ? buildFtsQuery(query.q, true) : null;
+    if (ftsQuery) {
+      let res = runFts(ftsQuery);
+      // Automatic typo-tolerant fuzzy fallback (e.g. `filtor` -> `filter` / `filtration` / `filtro`)
+      if (res.total === 0 && query.q) {
+        const rawTokens = foldSearchText(query.q)
+          .replace(/[^\p{L}\p{N}_-]+/gu, ' ')
+          .split(/\s+/)
+          .filter((t) => t.length >= 4);
+        if (rawTokens.length >= 1 && rawTokens.length <= 2) {
+          const fuzzyTerms = new Set<string>();
+          for (const t of rawTokens) {
+            for (const cand of resolveFuzzyTerms(t, undefined, 4)) {
+              fuzzyTerms.add(cand);
+            }
+          }
+          if (fuzzyTerms.size > 0) {
+            const fuzzyExpr = Array.from(fuzzyTerms)
+              .slice(0, 12)
+              .map((t) => (t.includes(' ') ? `"${t}"` : `"${t}"*`))
+              .join(' OR ');
+            res = runFts(fuzzyExpr);
+          }
+        }
+      }
+      return res;
     }
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';

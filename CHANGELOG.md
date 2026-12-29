@@ -2,6 +2,22 @@
 
 Todas as mudanças relevantes do **SciRender** são documentadas neste arquivo, seguindo [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.2.1] - 2026-12-28
+
+### Novidades e Melhorias
+- **Motor unificado de busca inteligente (`smart-search.ts`):** compartilhado entre a API SQLite FTS5, o catálogo estático e a IA — adiciona sinônimos bidirecionais PT↔EN (ex.: `filtro` ↔ `filter` ↔ `filtration` ↔ `funnel`), stemming leve e correção automática de erros/transposições (`damerauLevenshtein`, ex.: `filtor` → `filter`/`filtration`, `hlpc` → `hplc`).
+- **Ranking científico para IA (`rankCatalogCandidates`):** prioriza ícones ilustrados sobre silhuetas do PhyloPic e pontua correspondência por palavra inteira (`\b`) em `TextToDraftModal` e `NextElementBar`.
+- **Pré-visualização dupla ao vivo em `Texto → Rascunho`:** busca automaticamente até 3 alternativas de SVGs reais por elemento, exibe lado a lado *1. Ícones SVG reais* e *2. Esquema (caixas + fluxo)* clicáveis para escolher o modo de inserção, permite trocar cada SVG por caixa e ativar/desativar itens em lote clicando e arrastando.
+- **Interface mais limpa:** barra superior sem barra de rolagem horizontal em `1280×800` (menu **`+` / `Gerar`** agrupa Gráficos, Fluxograma, Moléculas 2D ChEMBL e Microplaca; **`Busca visual por foto`** movida para o menu **`IA`**) e rail lateral esquerdo enxuto (apenas as 4 abas + `Foto IA`).
+- **Recomendações contextuais ampliadas (`next-element.ts`):** novas regras para filtração/seringa, vidraria, anatomia/neuro e microbiologia, além de fallback laboratorial geral e reexibição ao inserir novo item.
+
+### Correções
+- **Crash ao selecionar ícone (`InspectorPanel.tsx`):** corrigido import ausente de `COLORBLIND_PALETTES`, que derrubava o editor no `ErrorBoundary` e impedia o `NextElementBar` de aparecer.
+- **Sobreposição de dropdowns:** elevado `<header>` para `z-40` em `App.tsx` para os menus `+`, `IA` e `Pincéis` sempre aparecerem acima da barra contextual do canvas.
+
+### Qualidade e Testes
+- Adicionado `smart-search.test.ts` (**14/14 arquivos, 43/43 testes**).
+
 ## [0.2.0] - 2026-12-28
 
 Grande atualização focada em experiência mobile, catálogo compactado em shards, recursos de IA 100% locais e gratuitos, tipografia avançada e produtividade editorial.

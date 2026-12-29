@@ -19,6 +19,15 @@ interface PairingRule {
  */
 const PAIRING_RULES: readonly PairingRule[] = [
   {
+    trigger: /filtro|filter|filtration|filtracao|funil|funnel|seringa|syringe/i,
+    suggestions: [
+      { query: 'filtration', labelPt: 'Filtração', labelEn: 'Filtration', reasonPt: 'Etapa de filtração', reasonEn: 'Filtration step' },
+      { query: 'syringe', labelPt: 'Seringa', labelEn: 'Syringe', reasonPt: 'Filtração em seringa', reasonEn: 'Syringe filtration' },
+      { query: 'centrifuge', labelPt: 'Centrífuga', labelEn: 'Centrifuge', reasonPt: 'Clarificação de amostra', reasonEn: 'Sample clarification' },
+      { query: 'hplc', labelPt: 'HPLC', labelEn: 'HPLC', reasonPt: 'Análise após preparo', reasonEn: 'Post-prep analysis' }
+    ]
+  },
+  {
     trigger: /hplc|uhplc|cromatograf|chromatograph|agilent|orbitrap|lc[- ]?ms/i,
     suggestions: [
       { query: 'syringe', labelPt: 'Seringa', labelEn: 'Syringe', reasonPt: 'Preparo de amostra HPLC', reasonEn: 'HPLC sample prep' },
@@ -62,7 +71,41 @@ const PAIRING_RULES: readonly PairingRule[] = [
       { query: 'microscope', labelPt: 'Microscópio', labelEn: 'Microscope', reasonPt: 'Imagem celular', reasonEn: 'Cell imaging' },
       { query: 'antibody', labelPt: 'Marcador', labelEn: 'Marker Ab', reasonPt: 'Imunofenotipagem', reasonEn: 'Immunostaining' }
     ]
+  },
+  {
+    trigger: /bequer|beaker|erlenmeyer|flask|balao|vidrar|glassware|buret|pipet|provet/i,
+    suggestions: [
+      { query: 'pipette', labelPt: 'Pipeta', labelEn: 'Pipette', reasonPt: 'Transferência de volume', reasonEn: 'Volume transfer' },
+      { query: 'funnel', labelPt: 'Funil / Filtro', labelEn: 'Funnel / Filter', reasonPt: 'Separação e filtração', reasonEn: 'Filtration step' },
+      { query: 'tube', labelPt: 'Tubo', labelEn: 'Tube', reasonPt: 'Coleta de amostra', reasonEn: 'Sample collection' },
+      { query: 'centrifuge', labelPt: 'Centrífuga', labelEn: 'Centrifuge', reasonPt: 'Separação de fases', reasonEn: 'Phase separation' }
+    ]
+  },
+  {
+    trigger: /neuron|brain|cerebro|sinaps|synaps|axon|heart|coracao|lung|pulmao|liver|figado|kidney|rim/i,
+    suggestions: [
+      { query: 'blood', labelPt: 'Sangue', labelEn: 'Blood', reasonPt: 'Perfusão / coleta', reasonEn: 'Perfusion / sampling' },
+      { query: 'syringe', labelPt: 'Seringa', labelEn: 'Syringe', reasonPt: 'Administração / coleta', reasonEn: 'Injection / sampling' },
+      { query: 'microscope', labelPt: 'Microscópio', labelEn: 'Microscope', reasonPt: 'Histologia / imagem', reasonEn: 'Histology / imaging' },
+      { query: 'drug', labelPt: 'Fármaco', labelEn: 'Drug', reasonPt: 'Intervenção terapêutica', reasonEn: 'Therapeutic intervention' }
+    ]
+  },
+  {
+    trigger: /virus|bacter|ecoli|escherichia|microb|biofilm|fung|yeast|levedur/i,
+    suggestions: [
+      { query: 'plate', labelPt: 'Placa de cultura', labelEn: 'Culture plate', reasonPt: 'Cultivo / crescimento', reasonEn: 'Growth assay' },
+      { query: 'microscope', labelPt: 'Microscópio', labelEn: 'Microscope', reasonPt: 'Morfologia e contagem', reasonEn: 'Morphology / count' },
+      { query: 'antibody', labelPt: 'Anticorpo', labelEn: 'Antibody', reasonPt: 'Resposta imune', reasonEn: 'Immune response' },
+      { query: 'drug', labelPt: 'Antimicrobiano', labelEn: 'Drug', reasonPt: 'Teste de inibição', reasonEn: 'Inhibition test' }
+    ]
   }
+];
+
+const DEFAULT_LAB_FALLBACK: readonly NextSuggestionChip[] = [
+  { query: 'pipette', labelPt: 'Pipeta', labelEn: 'Pipette', reasonPt: 'Fluxo laboratorial', reasonEn: 'Lab workflow' },
+  { query: 'filtration', labelPt: 'Filtração', labelEn: 'Filtration', reasonPt: 'Preparo de amostra', reasonEn: 'Sample prep' },
+  { query: 'centrifuge', labelPt: 'Centrífuga', labelEn: 'Centrifuge', reasonPt: 'Separação', reasonEn: 'Separation' },
+  { query: 'microscope', labelPt: 'Microscópio', labelEn: 'Microscope', reasonPt: 'Análise visual', reasonEn: 'Visual analysis' }
 ];
 
 /**
@@ -88,6 +131,19 @@ export function getContextualNextSuggestions(doc: SceneGraph, limit = 4): NextSu
     for (const chip of rule.suggestions) {
       if (seenQueries.has(chip.query)) continue;
       // Avoid suggesting something whose exact label/query is already clearly placed in the scene
+      if (corpus.includes(chip.labelPt.toLowerCase()) || corpus.includes(chip.labelEn.toLowerCase())) {
+        continue;
+      }
+      seenQueries.add(chip.query);
+      picked.push(chip);
+      if (picked.length >= limit) return picked;
+    }
+  }
+
+  // Fallback so adding ANY scientific element still surfaces helpful lab next-steps
+  if (picked.length < limit) {
+    for (const chip of DEFAULT_LAB_FALLBACK) {
+      if (seenQueries.has(chip.query)) continue;
       if (corpus.includes(chip.labelPt.toLowerCase()) || corpus.includes(chip.labelEn.toLowerCase())) {
         continue;
       }

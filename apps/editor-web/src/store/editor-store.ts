@@ -404,7 +404,12 @@ interface EditorStore {
   insertDraftFromText: (
     plan: ScientificDraftPlan,
     iconMap: ReadonlyMap<string, CatalogItem | null>,
-    opts?: { layout?: 'horizontal' | 'snake' | 'vertical'; placement?: 'below' | 'side' | 'replace' }
+    opts?: {
+      layout?: 'horizontal' | 'snake' | 'vertical';
+      placement?: 'below' | 'side' | 'replace';
+      includeArrows?: boolean;
+      useIcons?: boolean;
+    }
   ) => Promise<void>;
 
   loadCollisionScene: () => Promise<void>;
@@ -821,6 +826,8 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     insertDraftFromText: async (plan, iconMap, opts) => {
       if (plan.entities.length === 0) return;
       const layout = opts?.layout ?? (plan.entities.length <= 4 ? 'horizontal' : 'snake');
+      const includeArrows = opts?.includeArrows !== false;
+      const useIcons = opts?.useIcons !== false;
       const curState = get().commandManager.getState();
       const hasExisting = curState.nodeOrder.some((id) => curState.nodes[id]?.visible);
       const placement: 'below' | 'side' | 'replace' =
@@ -882,7 +889,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       // Pre-fetch icon SVG strings in parallel (respecting CORS proxy & sanitizer)
       await Promise.all(
         plan.entities.map(async (ent) => {
-          const item = iconMap.get(ent.id) ?? null;
+          const item = useIcons ? iconMap.get(ent.id) ?? null : null;
           let svgText: string | null = null;
           if (item?.svgUrl) {
             try {
@@ -1068,7 +1075,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         }
 
         // Anchored magnetic arrows connecting entities (curved arcs for non-adjacent same-row hops!)
-        for (let k = 0; k < plan.relations.length; k++) {
+        if (includeArrows) for (let k = 0; k < plan.relations.length; k++) {
           const rel = plan.relations[k]!;
           const fromNodeId = nodeIdByEnt.get(rel.fromId);
           const toNodeId = nodeIdByEnt.get(rel.toId);

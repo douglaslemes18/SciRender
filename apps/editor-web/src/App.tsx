@@ -22,9 +22,11 @@ import {
   MousePointer2,
   PanelLeft,
   PanelRight,
+  Plus,
   Redo2,
   Ruler,
   ScanLine,
+  ScanSearch,
   ScanText,
   Search,
   Sparkles,
@@ -202,6 +204,8 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const [fontPickerNodeId, setFontPickerNodeId] = useState<string | null>(null);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [aiMenuPos, setAiMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [genMenuOpen, setGenMenuOpen] = useState(false);
+  const [genMenuPos, setGenMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [chartImport, setChartImport] = useState<{ type: ScientificChartType; csv: string; title?: string } | null>(null);
   const [newFigureOpen, setNewFigureOpen] = useState(false);
   const [newFigureIsWelcome, setNewFigureIsWelcome] = useState(false);
@@ -215,6 +219,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const dragDepthRef = useRef(0);
   const brushMenuRef = useRef<HTMLDivElement | null>(null);
   const aiMenuRef = useRef<HTMLDivElement | null>(null);
+  const genMenuRef = useRef<HTMLDivElement | null>(null);
   const scifigInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const appliedTemplateRef = useRef<string | null>(null);
@@ -246,9 +251,9 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     }
   }, [isTablet, isMobile, viewportW]);
 
-  // Close brush / AI dropdowns on outside click or Escape
+  // Close brush / AI / generators dropdowns on outside click or Escape
   useEffect(() => {
-    if (!brushMenuOpen && !aiMenuOpen) return;
+    if (!brushMenuOpen && !aiMenuOpen && !genMenuOpen) return;
     const onOutside = (e: MouseEvent) => {
       if (brushMenuRef.current && !brushMenuRef.current.contains(e.target as Node)) {
         setBrushMenuOpen(false);
@@ -256,11 +261,15 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       if (aiMenuRef.current && !aiMenuRef.current.contains(e.target as Node)) {
         setAiMenuOpen(false);
       }
+      if (genMenuRef.current && !genMenuRef.current.contains(e.target as Node)) {
+        setGenMenuOpen(false);
+      }
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setBrushMenuOpen(false);
         setAiMenuOpen(false);
+        setGenMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onOutside);
@@ -269,7 +278,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       window.removeEventListener('mousedown', onOutside);
       window.removeEventListener('keydown', onEsc);
     };
-  }, [brushMenuOpen, aiMenuOpen]);
+  }, [brushMenuOpen, aiMenuOpen, genMenuOpen]);
 
   const importIncomingFile = async (file: File) => {
     try {
@@ -622,7 +631,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
       )}
       {/* Zone 1: Top Studio Bar (compact native header on smartphones; desktop untouched) */}
       <header
-        className={`sf-safe-t sf-safe-x relative z-20 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2 sm:px-3 ${
+        className={`sf-safe-t sf-safe-x relative z-40 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:gap-2 sm:px-3 ${
           isLandscape ? 'h-10' : isMobile ? 'h-12' : 'h-13'
         }`}
       >
@@ -651,7 +660,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
               type="text"
               value={doc.document.title}
               onChange={(e) => updateDocumentMeta({ title: e.target.value })}
-              className="sf-focus w-24 truncate rounded-md border border-transparent px-1.5 py-0.5 text-xs font-semibold text-slate-900 hover:border-slate-200 focus:border-teal-500 focus:bg-white xl:w-40"
+              className="sf-focus w-24 truncate rounded-md border border-transparent px-1.5 py-0.5 text-xs font-semibold text-slate-900 hover:border-slate-200 focus:border-teal-500 focus:bg-white 2xl:w-44"
             />
           </div>
         </div>
@@ -804,42 +813,66 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             >
               <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              onClick={() => setChartsOpen(true)}
-              aria-label={locale === 'en' ? 'Insert scientific chart (CSV / R²)' : 'Inserir gráfico científico (CSV / R²)'}
-              title={locale === 'en' ? 'Scientific chart generator (Bar, R², HPLC curve, Boxplot)' : 'Gerador de gráficos científicos (Barras, R², Curva HPLC, Boxplot)'}
-              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
-            >
-              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setFlowOpen(true)}
-              aria-label={locale === 'en' ? 'Generate protocol flowchart' : 'Gerar fluxograma de protocolo'}
-              title={locale === 'en' ? 'Text-to-Protocol Flowchart Wizard' : 'Assistente de Fluxograma de Protocolo (Texto → Setas magnéticas)'}
-              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
-            >
-              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setChemOpen(true)}
-              aria-label={locale === 'en' ? '2D Chemical structures (ChEMBL)' : 'Moléculas 2D (ChEMBL gratuito)'}
-              title={locale === 'en' ? 'ChemRender-lite: live 2D molecules (EMBL-EBI ChEMBL)' : 'ChemRender-lite: buscar moléculas 2D (EMBL-EBI ChEMBL)'}
-              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
-            >
-              <Atom className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlateOpen(true)}
-              aria-label={locale === 'en' ? 'Microplate & assay designer (6–96 wells)' : 'Designer de microplacas (6–96 poços)'}
-              title={locale === 'en' ? 'Microplate Designer (6, 12, 24, 48, 96 wells · ELISA / IC50)' : 'Designer de Microplacas (6–96 poços · ELISA / Diluição 1:2)'}
-              className="sf-focus flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-teal-800"
-            >
-              <Grid3X3 className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            {/* Grouped Scientific Generators dropdown (replaces 4 cluttered icons) */}
+            <div ref={genMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setGenMenuPos({
+                    top: rect.bottom + 6,
+                    left: Math.max(8, Math.min(window.innerWidth - 268, rect.left))
+                  });
+                  setGenMenuOpen((v) => !v);
+                  setAiMenuOpen(false);
+                }}
+                aria-expanded={genMenuOpen}
+                aria-label={en ? 'Insert scientific generators' : 'Inserir geradores científicos'}
+                title={en ? 'Charts, Flowcharts, 2D Molecules, Microplates & Visual Search' : 'Gráficos, Fluxograma, Moléculas 2D, Microplaca e Busca Visual'}
+                className={`sf-focus flex h-7 items-center gap-1 rounded-md px-1.5 text-[10px] font-semibold transition-colors ${
+                  genMenuOpen
+                    ? 'bg-slate-200/80 text-slate-900 ring-1 ring-slate-300'
+                    : 'text-slate-700 hover:bg-white hover:text-teal-800'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden 2xl:inline">{en ? 'Insert' : 'Gerar'}</span>
+              </button>
+              {genMenuOpen && genMenuPos && (
+                <div
+                  style={{ top: genMenuPos.top, left: genMenuPos.left }}
+                  className="fixed z-50 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_38px_rgba(15,23,42,0.18)]"
+                >
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    {en ? 'Scientific Generators' : 'Geradores Científicos'}
+                  </div>
+                  {(
+                    [
+                      { label: en ? 'Charts (CSV / R²)' : 'Gráficos (CSV / R²)', sub: en ? 'Bar, HPLC curve, Boxplot' : 'Barras, curva HPLC, boxplot', Icon: BarChart3, run: () => setChartsOpen(true) },
+                      { label: en ? 'Protocol Flowchart' : 'Fluxograma de protocolo', sub: en ? 'Text → magnetic arrows' : 'Texto → setas magnéticas', Icon: GitBranch, run: () => setFlowOpen(true) },
+                      { label: en ? '2D Molecules (ChEMBL)' : 'Moléculas 2D (ChEMBL)', sub: en ? 'Free 2.4M+ chemical structures' : 'Estruturas químicas gratuitas', Icon: Atom, run: () => setChemOpen(true) },
+                      { label: en ? 'Microplate (6–96 wells)' : 'Microplaca (6–96 poços)', sub: en ? 'ELISA, IC50 & serial dilution' : 'ELISA, IC50 e diluição seriada', Icon: Grid3X3, run: () => setPlateOpen(true) }
+                    ] as const
+                  ).map(({ label, sub, Icon, run }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        setGenMenuOpen(false);
+                        run();
+                      }}
+                      className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-teal-50"
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-semibold text-slate-900">{label}</div>
+                        <div className="truncate text-[9px] text-slate-500">{sub}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div ref={aiMenuRef} className="relative">
               <button
@@ -851,6 +884,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                     left: Math.max(8, Math.min(window.innerWidth - 268, rect.left))
                   });
                   setAiMenuOpen((v) => !v);
+                  setGenMenuOpen(false);
                 }}
                 aria-expanded={aiMenuOpen}
                 aria-label={en ? 'Smart & Local AI Tools' : 'Ferramentas inteligentes e IA local'}
@@ -862,7 +896,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden xl:inline">{en ? 'AI' : 'IA'}</span>
+                <span className="hidden 2xl:inline">{en ? 'AI' : 'IA'}</span>
               </button>
               {aiMenuOpen && aiMenuPos && (
                 <div
@@ -874,6 +908,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                   </div>
                   {(
                     [
+                      { label: en ? 'Photo Visual Search' : 'Busca visual por foto', sub: en ? 'Find similar icons from image' : 'Achar ícones similares por imagem', Icon: ScanSearch, run: () => setVisualSearchOpen(true) },
                       { label: en ? 'Polish layout' : 'Polir layout', sub: en ? 'Fix overlaps & alignment' : 'Corrigir sobreposição e alinhar', Icon: Sparkles, run: () => setPolishOpen(true) },
                       { label: en ? 'Text → Figure draft' : 'Texto → Rascunho de figura', sub: en ? 'Methods / Abstract (no LLM)' : 'Methods / Abstract (sem LLM)', Icon: FileText, run: () => setTextDraftOpen(true) },
                       { label: en ? 'Plot Digitizer' : 'Digitalizar gráfico', sub: en ? 'PNG/JPG curve → CSV/SVG' : 'Imagem PNG/JPG → CSV/SVG', Icon: ScanLine, run: () => setDigitizerOpen(true) }
@@ -1079,7 +1114,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 sm:px-2.5 md:flex'}`}
           >
             <FolderKanban className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-            <span className="hidden xl:inline">{en ? 'Projects' : 'Projetos'}</span>
+            <span className="hidden 2xl:inline">{en ? 'Projects' : 'Projetos'}</span>
             {savedProjectsCount > 0 && (
               <span className="rounded-full bg-teal-100 px-1.5 text-[9px] font-semibold text-teal-800 tabular-nums">
                 {savedProjectsCount}
@@ -1102,7 +1137,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             onClick={() => setShortcutsOpen(true)}
             aria-label={en ? 'Keyboard shortcuts and help (?)' : 'Atalhos de teclado e ajuda (?)'}
             title={en ? 'Shortcuts & guide (?)' : 'Atalhos e guia (?)'}
-            className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 lg:flex'}`}
+            className={`${isMobile ? 'hidden' : 'sf-focus hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 xl:flex'}`}
           >
             <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
