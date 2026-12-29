@@ -18,6 +18,7 @@ import {
   getByokVault,
   maskApiKey,
   moveByokConnection,
+  resetSiteApiCooldown,
   saveByokConfig,
   saveByokConnection,
   setAiRoute,
@@ -65,6 +66,7 @@ describe('ai-client BYOK security & replacement guarantees', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     clearByokConfig();
+    resetSiteApiCooldown();
     vi.restoreAllMocks();
   });
 
@@ -410,5 +412,46 @@ describe('ai-client BYOK security & replacement guarantees', () => {
       diagram: gq.connection.id,
       visual: gq.connection.id
     });
+  });
+
+  it('11. applies 4s client cooldown on free site API without throttling BYOK keys', async () => {
+    resetSiteApiCooldown();
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ ok: true, provider: 'groq', nodes: [{ label: 'HPLC', search: 'hplc' }], edges: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    ) as typeof fetch;
+
+    const first = await callSciRenderAi({ mode: 'text', text: 'Sample injected into HPLC.' });
+    expect(first.ok).toBe(true);
+    expect(first.serverProvider).toBe('groq');
+
+    // Immediate second call on the free site API must be blocked locally by cooldown
+    const second = await callSciRenderAi({ mode: 'text', text: 'Sample injected into HPLC.' });
+    expect(second.ok).toBe(false);
+    expect(second.code).toBe('COOLDOWN');
+    expect(second.status).toBe(429);
+
+    // BYOK key must NOT be blocked by the site cooldown
+    saveByokConfig({
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      apiKey: 'AQ.TEST_BYOK_NO_COOLDOWN_1234',
+      rememberDevice: false
+    });
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { parts: [{ text: '{"nodes":[{"label":"OK","search":"flask"}],"edges":[]}' }] } }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    ) as typeof fetch;
+    const byokRes = await callSciRenderAi({ mode: 'text', text: 'Sample injected into HPLC.' });
+    expect(byokRes.ok).toBe(true);
+    expect(byokRes.source).toBe('byok');
   });
 });

@@ -767,6 +767,9 @@ export interface AiClientResponse {
   ok: boolean;
   source: 'byok' | 'site';
   providerLabel: string;
+  /** Which server backend answered when source === 'site' (e.g., 'gemini', 'groq', 'cloudflare-ai'). */
+  serverProvider?: string;
+  serverFallback?: boolean;
   status: number;
   code?: string;
   error?: string;
@@ -777,6 +780,17 @@ export interface AiClientResponse {
   edges?: DiagramEdgeOut[];
   title?: string;
   svg?: string;
+}
+
+// Client-side cooldown & in-flight deduplication ONLY for the free shared site API (BYOK is never throttled)
+const SITE_API_COOLDOWN_MS = 4_000;
+const siteInFlightModes = new Set<AiMode>();
+let siteLastCallAt = 0;
+
+/** Test helper to reset client-side site cooldown between isolated unit tests. */
+export function resetSiteApiCooldown(): void {
+  siteInFlightModes.clear();
+  siteLastCallAt = 0;
 }
 
 function combineSignals(timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; cancel: () => void } {
@@ -1138,7 +1152,39 @@ async function callSiteProxy(
   externalSignal?: AbortSignal
 ): Promise<AiClientResponse> {
   const en = Boolean(req.en);
-  const timeoutMs = req.mode === 'svg' ? 22_000 : 18_000;
+
+  // Protect shared free-tier quotas from accidental rapid double-clicks
+  if (siteInFlightModes.has(req.mode)) {
+    return {
+      ok: false,
+      source: 'site',
+      providerLabel: 'SciRender',
+      status: 429,
+      code: 'IN_FLIGHT',
+      error: en
+        ? 'A request is already running — please wait for it to finish.'
+        : 'Já existe uma requisição em andamento — aguarde finalizar.'
+    };
+  }
+  const waitMs = SITE_API_COOLDOWN_MS - (Date.now() - siteLastCallAt);
+  if (waitMs > 0) {
+    const secs = Math.max(1, Math.ceil(waitMs / 1000));
+    return {
+      ok: false,
+      source: 'site',
+      providerLabel: 'SciRender',
+      status: 429,
+      code: 'COOLDOWN',
+      error: en
+        ? `Please wait ${secs}s before calling the free site API again (or connect your own key in BYOK).`
+        : `Aguarde ${secs}s antes de chamar a API gratuita novamente (ou conecte sua própria chave em BYOK).`
+    };
+  }
+
+  siteInFlightModes.add(req.mode);
+  siteLastCallAt = Date.now();
+
+  const timeoutMs = req.mode === 'svg' ? 25_000 : 22_000;
   const { signal, cancel } = combineSignals(timeoutMs, externalSignal);
 
   try {
@@ -1158,6 +1204,8 @@ async function callSiteProxy(
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       configured?: boolean;
+      provider?: string;
+      fallback?: boolean;
       code?: string;
       error?: string;
       title?: string;
@@ -1200,13 +1248,24 @@ async function callSiteProxy(
           error: en ? 'Generated SVG was blocked by sanitizer.' : 'O SVG retornado foi bloqueado pela sanitização.'
         };
       }
-      return { ok: true, source: 'site', providerLabel: 'SciRender', status: 200, title: data.title, svg: safeSvg };
+      return {
+        ok: true,
+        source: 'site',
+        providerLabel: data.provider ? data.provider : 'SciRender',
+        serverProvider: data.provider,
+        serverFallback: Boolean(data.fallback),
+        status: 200,
+        title: data.title,
+        svg: safeSvg
+      };
     }
 
     return {
       ok: true,
       source: 'site',
-      providerLabel: 'SciRender',
+      providerLabel: data.provider ? data.provider : 'SciRender',
+      serverProvider: data.provider,
+      serverFallback: Boolean(data.fallback),
       status: 200,
       nodes: data.nodes,
       edges: data.edges
@@ -1224,6 +1283,7 @@ async function callSiteProxy(
         : getModeErrorFallback(req.mode, en)
     };
   } finally {
+    siteInFlightModes.delete(req.mode);
     cancel();
   }
 }
