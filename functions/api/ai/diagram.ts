@@ -178,9 +178,10 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   const configuredModel = env.GEMINI_MODEL?.trim().replace(/[^a-zA-Z0-9._-]/g, '');
   const modelCandidates = [
     ...(configuredModel ? [configuredModel] : []),
-    'gemini-3.8-flash',
     'gemini-3.6-flash',
-    'gemini-2.5-flash'
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-4-hydrogen'
   ].filter((m, idx, arr) => m.length > 0 && arr.indexOf(m) === idx);
 
   const prompt = [
