@@ -11,7 +11,8 @@
 <p align="center">
   <a href="https://scirender.pages.dev/"><strong>Launch SciRender</strong></a> ·
   <a href="https://github.com/douglaslemes18/SciRender/releases"><strong>Releases</strong></a> ·
-  <a href="CHANGELOG.md"><strong>Changelog (v0.2.4)</strong></a> ·
+  <a href="https://github.com/douglaslemes18/SciRender/releases/tag/v0.2.7"><strong>v0.2.7</strong></a> ·
+  <a href="CHANGELOG.md"><strong>Changelog</strong></a> ·
   <a href="LICENSE"><strong>MIT License</strong></a>
 </p>
 
@@ -35,11 +36,26 @@
   - Glassmorphic floating bar on **mobile** (vertical right-edge default, zero overlap with zoom/empty-artboard/bottom nav) and **optional on desktop** (toggle button in the top-right toolbar).
   - Drag to snap automatically to sides (vertical) or top/bottom (horizontal), customize/reorder items, toggle labels, and reset to default — saved independently for mobile and desktop in `localStorage`.
 - **3-Stage Bilingual Smart Search (`smart-search.ts`)**: Exact-match-first ranking, separated PT↔EN scientific synonym groups, and Damerau-Levenshtein typo tolerance (`filtro`/`filtor` → `filtration 1/2`, `Funnel`; `hlpc` → `HPLC`; `agilent` → `Agilent HPLC`) shared across SQLite FTS5, the static sharded catalog, and AI matching.
-- **100% Free Local AI Tools (Zero Paid APIs / No Giant LLMs)**:
-  - **AI Visual Search (`VisualSearchModal`)**: Upload, paste (`Ctrl+V`), or capture a photo — robust 24-point background sampling, contrast normalization, mirror-invariant structural matching, quick samples (`HPLC`, `Microscope`, `Cell`, `Erlenmeyer`), match filters, multi-insert (`+`), optional quantized **CLIP `q8` (~150 MB cached)**, and Wikimedia Commons public SVG lookup.
-  - **Methods / Abstract → Figure Draft (`TextToDraftModal`)**: Live dual preview (**Real SVGs** with **`Auto arrows ON/OFF`** toggle + **Schematic flow** with verb labels), independent clickable cards (default: SVG icons only), click-and-drag batch selection, icon deduplication, acyclic forward-flow parsing, and optional **`[EN]` semantic AI (`MiniLM-L6-v2`, ~23 MB cached)**.
+- **AI SVG Studio (`AiSvgStudioModal`) — Cloud Generation & 0-Cost Local Vectorizer**:
+  - **Generate SVG (AI)**: Prompt + 4 styles (`Flat Scientific`, `Line Art`, `Isometric`, `Schematic`) + optional reference image → double-sanitized editable vector icon (`sanitizeGeneratedSvg` + DOMPurify) rendered safely via `<img>` data URI, ready to insert or download.
+  - **Local Image → SVG Vectorizer (0 MB / 0 API)**: Pure zero-dependency browser vectorizer (`image-vectorizer.ts`) supporting multi-color **Poster** (k-means 2–8 layers with seam-free stroke bleed) and **Silhouette** (alpha-aware opacity/threshold cutoff).
+- **Multi-API BYOK ("My APIs & Routing") with Priority Failover**:
+  - Connect **multiple API keys** simultaneously across **7 providers** (**Gemini**, **Groq**, **OpenRouter `:free`**, **DeepSeek**, **Grok/xAI**, **Cerebras**, and **OpenAI-compatible / Ollama / LM Studio**).
+  - **Per-Area Routing**: Assign each AI independently to **SVG Studio**, **Text → Figure**, **Diagram OCR**, and **Visual Search** (e.g., `DeepSeek` for fast text/SVG + `Groq`/`Gemini` for vision), with `1º / 2º / 3º` priority ordering (`↑`/`↓`) and **automatic failover strictly between your own connected APIs** (never silently falls back to the site API).
+  - **Security-First Key Handling**: Stored in `sessionStorage` by default (wiped when tab closes), optional `localStorage` opt-in, direct browser-to-provider CORS calls by default, optional stateless anti-SSRF relay (`/api/ai/byok`, fixed allowlist, `x-user-api-key` header only), HTTPS enforcement for non-local endpoints, and strict secret redaction in errors.
+- **Server-Side Resilience (Cloudflare Gemini → Groq Automatic Fallback)**:
+  - Default free site proxy (`/api/ai/diagram`) automatically fails over from `GEMINI_API_KEY` to `GROQ_API_KEY` (`qwen/qwen3.8-27b`, OTPM-safe token caps) when Gemini is overloaded or rate-limited.
+- **In-Place Item Replacement (`ReplaceItemModal` & `ContextualSelectionBar`)**:
+  - Select any icon and click **`Replace`** (or right-click → **`Replace icon (keep arrows)`** / **`Generate new SVG here (AI)`**) to swap it from the scientific library, **My Uploads**, disk upload, local vectorizer, or **AI SVG Studio** while preserving its exact ID, center, rotation, flips, locks, and **every anchored arrow** (single-step Undo/Redo).
+- **Organized My Uploads (`SVG`, `JPG / PNG`, `Favorites`)**:
+  - Separate tabs with live counts (`All`, `SVG`, `JPG / PNG`, `Favorites`), real format badges (`SVG`/`JPG`/`PNG`/`WEBP`/`GIF`), and 1-click **Favorite** stars persisted locally in IndexedDB.
+- **100% Free Local AI Tools + Optional Cloud AI**:
+  - **AI Visual Search (`VisualSearchModal`)**: Explicit **Cloud AI vs Local SigLIP** choice on upload and an always-visible live engine switcher (`desktop + mobile`), dynamic active-provider labels, quantized **SigLIP `int8` (`wasm q8`)** validated against the pre-indexed icon database, multi-insert (`+`), and Wikimedia Commons SVG lookup.
+  - **Methods / Abstract → Figure Draft (`TextToDraftModal`)**: Live dual preview (**Real SVGs** with **`Auto arrows ON/OFF`** toggle + **Schematic flow** with verb labels), independent clickable cards, optional **`[EN]` semantic AI (`MiniLM-L6-v2`)**, and optional **Cloud AI (`PT/EN`)**.
   - **Instant 0 MB Helpers**: Contextual next-element ribbon (`NextElementBar`), automatic **Layout Polish** (`LayoutPolishModal`), and **Plot Digitizer** (`PlotDigitizerModal`).
-  - **Optional On-Demand**: Local scientific **OCR (`Tesseract.js`)** and **Hybrid Background Removal** (`Original` / `Solid BG` flood-fill / optional `RMBG-1.4` AI with letterbox padding, edge-variance detection, `<2%`/`>98%` sanity guard, singleton worker, and non-destructive 1-click **Original** restore).
+  - **Optional On-Demand**: Local scientific **OCR (`Tesseract.js`)** + Cloud Diagram Extraction, and **Hybrid Background Removal** (`Original` / `Solid BG` flood-fill / **`BEN2-ONNX` WebGPU** or **`RMBG-1.4` WASM** with `<2%`/`>98%` sanity guard and 1-click **Original** restore).
+- **Scientific Elements, Journal Themes & Serverless Share Links**:
+  - **Tables / Colorbars / Vector Legends** (`ScientificElementsModal`), **1-click journal themes** (`Nature`, `Cell`, `ACS`, `Elsevier`), and compressed URL **`#fig=`** serverless share links (`share-link.ts`).
 - **Mobile Studio Experience (`MobileStudioShell`)**: Touch-first layout for phones and tablets with bottom navigation (`Icons`, `Templates`, `+`, `Edit`, `More`), **draggable bottom sheets** with snap heights (`45%` / `72%` / `93%`), full safe-area scrolling, horizontal single-row modal presets, coherent **`Português | English`** selector, pinch/pan gestures, clean compositor redraws on tab resume/DPR changes, and full feature parity.
 - **Advanced Typography (`FontPickerModal`)**: Lazy-loaded catalog of **208 Google Fonts**, automatic **Fontsource (jsDelivr CDN)** fallback, optional **Local Font Access API** (Chromium), favorites/recents, real weights (`100`–`900`), `H₂O → Ca²⁺` sample preview, and 1-click font pairings.
 - **Scientific Generators & Preflight**: **Charts & R²** (`ChartBuilderModal`), **Protocol Flowchart Wizard** (`FlowWizardModal`), **2D ChEMBL Molecules** (`ChemDrawQuickModal`), **6–96 Well Microplate Designer** (`MicroplateModal`), and **Journal Preflight / Auto-Caption** (`CaptionPreflightModal`).
@@ -57,7 +73,7 @@
 
 ```bash
 npm install
-npm run test                    # 51 unit tests (15 test files — editor-core + asset-pipeline)
+npm run test                    # 103 unit tests (26 test files)
 npm run typecheck               # Strict TypeScript check
 npm run build:web               # Web build + static template SVG thumbnails
 npm run build                   # Build all workspaces
@@ -78,7 +94,7 @@ SciRender ships with a **compacted, sharded static catalog** (`catalog-manifest.
    - **Root directory:** `/`
    - **Build command:** `npm run build:web`
    - **Build output directory:** `apps/editor-web/dist`
-   - **Environment variable:** `NODE_VERSION = 22`
+   - **Environment variables:** `NODE_VERSION = 24` (and optional encrypted Secrets `GEMINI_API_KEY` + fallback `GROQ_API_KEY` for the default `/api/ai/diagram` proxy).
 3. Click **Save and Deploy** — SciRender runs completely free on `*.pages.dev` (or your custom domain).
 
 ## Monorepo Structure
