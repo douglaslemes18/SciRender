@@ -178,8 +178,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
   const configuredModel = env.GEMINI_MODEL?.trim().replace(/[^a-zA-Z0-9._-]/g, '');
   const modelCandidates = [
     ...(configuredModel ? [configuredModel] : []),
-    'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
     'gemini-3.8-flash',
     'gemini-4-hydrogen'
   ].filter((m, idx, arr) => m.length > 0 && arr.indexOf(m) === idx);
@@ -204,7 +204,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.1,
-      maxOutputTokens: 2048
+      maxOutputTokens: 4096
     }
   });
 
@@ -216,27 +216,32 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
 
     for (const model of modelCandidates) {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
-        },
-        body: requestBody,
-        signal: AbortSignal.timeout(25_000)
-      });
+      try {
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey
+          },
+          body: requestBody,
+          signal: AbortSignal.timeout(12_000)
+        });
 
-      lastStatus = upstream.status;
-      if (upstream.ok) {
-        payload = (await upstream.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-        };
-        break;
-      }
+        lastStatus = upstream.status;
+        if (upstream.ok) {
+          payload = (await upstream.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+          };
+          break;
+        }
 
-      // Retry with next model when the model name is missing/deprecated (404) or temporarily overloaded (500/503)
-      if (upstream.status !== 404 && upstream.status !== 500 && upstream.status !== 503) {
-        break;
+        // Retry with next model when missing/deprecated (404) or temporarily overloaded (500/503)
+        if (upstream.status !== 404 && upstream.status !== 500 && upstream.status !== 503) {
+          break;
+        }
+      } catch {
+        // Per-model timeout/network glitch: try next candidate
+        lastStatus = 504;
       }
     }
 
