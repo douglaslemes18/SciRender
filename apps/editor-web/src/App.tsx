@@ -1178,18 +1178,48 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
               </button>
               {aiMenuOpen && aiMenuPos && (
                 <div
-                  style={{ top: aiMenuPos.top, left: aiMenuPos.left }}
-                  className="fixed z-50 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_38px_rgba(15,23,42,0.18)]"
+                  style={{ top: aiMenuPos.top, left: Math.max(8, Math.min(window.innerWidth - 304, aiMenuPos.left)) }}
+                  className="fixed z-50 w-72 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_38px_rgba(15,23,42,0.18)]"
                 >
-                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                    {en ? 'Instant Local Tools (0 MB)' : 'Instantâneas (0 MB extra)'}
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
+                    {en ? 'Local + Optional Online AI' : 'Local + IA Online opcional'}
                   </div>
                   {(
                     [
-                      { label: en ? 'Photo Visual Search' : 'Busca visual por foto', sub: en ? 'Find similar icons from image' : 'Achar ícones similares por imagem', Icon: ScanSearch, run: () => setVisualSearchOpen(true) },
+                      { label: en ? 'Photo Visual Search' : 'Busca visual por foto', sub: en ? 'SigLIP local or Cloud AI' : 'SigLIP local ou IA online', badge: en ? 'LOCAL+CLOUD' : 'LOCAL+ONLINE', Icon: ScanSearch, run: () => setVisualSearchOpen(true) },
+                      { label: en ? 'Text → Figure draft' : 'Texto → Rascunho de figura', sub: en ? '0 MB parser or Cloud AI' : 'Parser 0 MB ou IA online', badge: en ? 'LOCAL+CLOUD' : 'LOCAL+ONLINE', Icon: FileText, run: () => setTextDraftOpen(true) },
+                      { label: en ? 'SVG Studio' : 'Estúdio SVG', sub: en ? '0 MB vectorizer or Cloud AI' : 'Vetorizador 0 MB ou IA online', badge: en ? 'LOCAL+CLOUD' : 'LOCAL+ONLINE', Icon: Wand2, run: () => setSvgStudioOpen(true) },
+                      { label: en ? 'Scientific OCR' : 'OCR Científico', sub: en ? 'Tesseract (~10–14 MB) or Cloud AI' : 'Tesseract (~10–14 MB) ou IA online', badge: en ? 'LOCAL+CLOUD' : 'LOCAL+ONLINE', Icon: ScanText, run: () => setOcrOpen(true) }
+                    ] as const
+                  ).map(({ label, sub, badge, Icon, run }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        setAiMenuOpen(false);
+                        run();
+                      }}
+                      className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-sky-50/70"
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate text-[11px] font-semibold text-slate-900">{label}</span>
+                          <span className="shrink-0 rounded bg-sky-100 px-1 py-0.5 text-[7.5px] font-bold tracking-wide text-sky-800">
+                            {badge}
+                          </span>
+                        </div>
+                        <div className="truncate text-[9px] text-slate-500">{sub}</div>
+                      </div>
+                    </button>
+                  ))}
+
+                  <div className="mt-1 border-t border-slate-100 px-2 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                    {en ? '100% Local (Never leaves browser)' : '100% Local (não sai do navegador)'}
+                  </div>
+                  {(
+                    [
                       { label: en ? 'Polish layout' : 'Polir layout', sub: en ? 'Fix overlaps & alignment' : 'Corrigir sobreposição e alinhar', Icon: Sparkles, run: () => setPolishOpen(true) },
-                      { label: en ? 'Text → Figure draft' : 'Texto → Rascunho de figura', sub: en ? 'Methods / Abstract (no LLM)' : 'Methods / Abstract (sem LLM)', Icon: FileText, run: () => setTextDraftOpen(true) },
-                      { label: en ? 'SVG Studio (AI + Local)' : 'Estúdio SVG (IA + Local)', sub: en ? 'Generate SVG or vectorize 0 MB' : 'Gerar SVG ou vetorizar 0 MB', Icon: Wand2, run: () => setSvgStudioOpen(true) },
                       { label: en ? 'Plot Digitizer' : 'Digitalizar gráfico', sub: en ? 'PNG/JPG curve → CSV/SVG' : 'Imagem PNG/JPG → CSV/SVG', Icon: ScanLine, run: () => setDigitizerOpen(true) }
                     ] as const
                   ).map(({ label, sub, Icon, run }) => (
@@ -1200,36 +1230,20 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
                         setAiMenuOpen(false);
                         run();
                       }}
-                      className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-teal-50"
+                      className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-emerald-50/70"
                     >
-                      <Icon className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-semibold text-slate-900">{label}</div>
+                      <Icon className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate text-[11px] font-semibold text-slate-900">{label}</span>
+                          <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.5 text-[7.5px] font-bold tracking-wide text-emerald-800">
+                            LOCAL
+                          </span>
+                        </div>
                         <div className="truncate text-[9px] text-slate-500">{sub}</div>
                       </div>
                     </button>
                   ))}
-                  <div className="mt-1 border-t border-slate-100 px-2 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                    {en ? 'Optional On-Demand' : 'Opcional sob demanda'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAiMenuOpen(false);
-                      setOcrOpen(true);
-                    }}
-                    className="sf-focus flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-amber-50"
-                  >
-                    <ScanText className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <div className="truncate text-[11px] font-semibold text-slate-900">
-                        {en ? 'Local OCR (Tesseract.js)' : 'OCR Científico (Tesseract.js)'}
-                      </div>
-                      <div className="truncate text-[9px] text-slate-500">
-                        {en ? 'Diagram photo → text (~10–14 MB)' : 'Foto/rascunho → texto (~10–14 MB)'}
-                      </div>
-                    </div>
-                  </button>
                   <div className="mt-1 border-t border-slate-100 px-1.5 pt-1.5 pb-0.5">
                     <button
                       type="button"

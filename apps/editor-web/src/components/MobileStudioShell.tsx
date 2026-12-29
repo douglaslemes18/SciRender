@@ -526,22 +526,22 @@ export function MobileStudioShell({
                     </div>
                   </section>
 
-                  {/* Smart AI & Automation (local, zero paid APIs) */}
+                  {/* Smart AI & Automation (Local + Optional Online) */}
                   <section className="space-y-2">
                     <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      {en ? 'Smart AI & Automation (Local)' : 'IA & Automação Local'}
+                      {en ? 'AI Tools (Local + Online)' : 'IA & Automação (Local + Online)'}
                     </h3>
                     <div className="grid grid-cols-2 gap-2">
                       {(
                         [
-                          { label: en ? 'Polish layout' : 'Polir layout', sub: en ? '0 MB · auto-fix' : '0 MB · revisar', Icon: Sparkles, evt: 'scirender:open-polish' },
-                          { label: en ? 'Text → Figure' : 'Texto → Figura', sub: en ? '0 MB · no LLM' : '0 MB · sem LLM', Icon: FileText, evt: 'scirender:open-text-draft' },
-                          { label: en ? 'SVG Studio' : 'Estúdio SVG', sub: en ? 'AI + 0 MB vector' : 'IA + vetor local', Icon: Wand2, evt: 'scirender:open-svg-studio' },
-                          { label: en ? 'Plot Digitizer' : 'Ler gráfico', sub: en ? '0 MB · CSV/SVG' : '0 MB · CSV/SVG', Icon: ScanLine, evt: 'scirender:open-digitizer' },
-                          { label: en ? 'Local OCR' : 'OCR local', sub: '~10–14 MB opt.', Icon: ScanText, evt: 'scirender:open-ocr' },
-                          { label: en ? 'My API (BYOK)' : 'Minha API', sub: en ? 'Own key · private' : 'Chave própria', Icon: KeyRound, evt: 'scirender:open-byok' }
+                          { label: en ? 'Polish layout' : 'Polir layout', sub: en ? '100% local · 0 MB' : '100% local · 0 MB', mode: 'local', Icon: Sparkles, evt: 'scirender:open-polish' },
+                          { label: en ? 'Plot Digitizer' : 'Ler gráfico', sub: en ? '100% local · CSV/SVG' : '100% local · CSV/SVG', mode: 'local', Icon: ScanLine, evt: 'scirender:open-digitizer' },
+                          { label: en ? 'Text → Figure' : 'Texto → Figura', sub: en ? 'Local or Cloud AI' : 'Local ou IA online', mode: 'hybrid', Icon: FileText, evt: 'scirender:open-text-draft' },
+                          { label: en ? 'SVG Studio' : 'Estúdio SVG', sub: en ? 'Vectorize or AI' : 'Vetorizar ou IA online', mode: 'hybrid', Icon: Wand2, evt: 'scirender:open-svg-studio' },
+                          { label: en ? 'OCR → Figure' : 'OCR → Figura', sub: en ? 'Tesseract or Cloud' : 'Tesseract ou IA online', mode: 'hybrid', Icon: ScanText, evt: 'scirender:open-ocr' },
+                          { label: en ? 'My API (BYOK)' : 'Minha API', sub: en ? 'Manage online keys' : 'Gerenciar chaves', mode: 'online', Icon: KeyRound, evt: 'scirender:open-byok' }
                         ] as const
-                      ).map(({ label, sub, Icon, evt }) => (
+                      ).map(({ label, sub, mode, Icon, evt }) => (
                         <button
                           key={label}
                           type="button"
@@ -549,14 +549,37 @@ export function MobileStudioShell({
                             close();
                             window.dispatchEvent(new CustomEvent(evt));
                           }}
-                          className="sf-focus flex min-h-[58px] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-2.5 py-2 text-left active:border-teal-500 active:bg-teal-50"
+                          className="sf-focus flex min-h-[60px] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-2.5 py-2 text-left active:border-teal-500 active:bg-teal-50"
                         >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                          <span
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                              mode === 'local'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : mode === 'online'
+                                ? 'bg-teal-50 text-teal-700'
+                                : 'bg-sky-50 text-sky-700'
+                            }`}
+                          >
                             <Icon className="h-4 w-4" aria-hidden="true" />
                           </span>
                           <div className="min-w-0">
-                            <div className="line-clamp-2 text-[11.5px] font-semibold leading-tight text-slate-900">{label}</div>
-                            <div className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">{sub}</div>
+                            <div className="line-clamp-1 text-[11.5px] font-semibold leading-tight text-slate-900">{label}</div>
+                            <div className="mt-0.5 line-clamp-1 text-[9.5px] text-slate-500">{sub}</div>
+                            <span
+                              className={`mt-1 inline-block rounded px-1 py-px text-[7.5px] font-bold tracking-wide ${
+                                mode === 'local'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : mode === 'online'
+                                  ? 'bg-teal-100 text-teal-800'
+                                  : 'bg-sky-100 text-sky-800'
+                              }`}
+                            >
+                              {mode === 'local'
+                                ? 'LOCAL'
+                                : mode === 'online'
+                                ? 'ONLINE'
+                                : en ? 'LOCAL+CLOUD' : 'LOCAL+ONLINE'}
+                            </span>
                           </div>
                         </button>
                       ))}
