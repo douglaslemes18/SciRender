@@ -82,7 +82,7 @@ export interface DetectedConcept {
 }
 
 export interface VisualSearchOutput {
-  engine: 'siglip-webgpu' | 'siglip-wasm' | 'db-structural' | 'local-descriptor';
+  engine: 'cloud-gemini' | 'siglip-webgpu' | 'siglip-wasm' | 'db-structural' | 'local-descriptor';
   descriptor: StructuralDescriptor;
   detectedConcepts: DetectedConcept[];
   activeQuery: string;
@@ -203,6 +203,9 @@ export async function runVisualSearch(opts: {
   includeWikimedia?: boolean;
   useClipIfReady?: boolean;
   forceClip?: boolean;
+  /** When true (Cloud AI Gemini result), completely isolate results from local SigLIP/DB shape guesses. */
+  cloudOverride?: boolean;
+  cloudLabel?: string;
 }): Promise<VisualSearchOutput> {
   const {
     imageDataUrl,
@@ -210,26 +213,37 @@ export async function runVisualSearch(opts: {
     overrideQuery,
     includeWikimedia = true,
     useClipIfReady = true,
-    forceClip = false
+    forceClip = false,
+    cloudOverride = false,
+    cloudLabel
   } = opts;
 
-  const shouldRunSiglip = forceClip || (useClipIfReady && getClipReadyDevice() !== null);
+  const isCloudMode = Boolean(cloudOverride && overrideQuery && overrideQuery.trim());
+  const shouldRunSiglip = !isCloudMode && (forceClip || (useClipIfReady && getClipReadyDevice() !== null));
 
   let descriptor: StructuralDescriptor;
   let siglipEmbedding: number[] | null = null;
   let detectedConcepts: DetectedConcept[] = [];
   let dbHits: DatabaseVisualHit[] = [];
-  let engine: VisualSearchOutput['engine'] = 'local-descriptor';
+  let engine: VisualSearchOutput['engine'] = isCloudMode ? 'cloud-gemini' : 'local-descriptor';
   let lowConfidence = false;
   let precomputedCount = 0;
 
   const canReuseCache =
+    !isCloudMode &&
     lastAnalyzedCache !== null &&
     lastAnalyzedCache.imageDataUrl === imageDataUrl &&
     lastAnalyzedCache.fileName === fileName &&
     (!shouldRunSiglip || lastAnalyzedCache.siglipEmbedding !== null);
 
-  if (canReuseCache && lastAnalyzedCache) {
+  if (isCloudMode) {
+    // Cloud AI mode: zero interference from local SigLIP/shape guesses!
+    const img = await loadImageElement(imageDataUrl, false);
+    descriptor = computeStructuralDescriptor(img);
+    detectedConcepts = [];
+    dbHits = [];
+    lowConfidence = false;
+  } else if (canReuseCache && lastAnalyzedCache) {
     descriptor = lastAnalyzedCache.descriptor;
     siglipEmbedding = lastAnalyzedCache.siglipEmbedding;
     detectedConcepts = lastAnalyzedCache.detectedConcepts;
@@ -352,17 +366,19 @@ export async function runVisualSearch(opts: {
     overrideQuery?.trim() || topConcept?.wikimediaQuery || topConcept?.labelEn || 'laboratory glassware';
 
   // Fetch canonical CatalogItems for direct DB hits + semantic search + Wikimedia in parallel!
-  const topDbIds = dbHits.slice(0, 20).map((h) => h.id);
+  const topDbIds = isCloudMode ? [] : dbHits.slice(0, 20).map((h) => h.id);
   const [resolvedDbItems, catalogCandidates, wikiCandidates] = await Promise.all([
-    getStaticCatalogItemsByIds(topDbIds).catch(() => new Map<string, CatalogItem>()),
-    fetchCatalogCandidates(activeQuery, 20),
+    topDbIds.length > 0
+      ? getStaticCatalogItemsByIds(topDbIds).catch(() => new Map<string, CatalogItem>())
+      : Promise.resolve(new Map<string, CatalogItem>()),
+    fetchCatalogCandidates(activeQuery, isCloudMode ? 28 : 20),
     includeWikimedia
       ? searchWikimediaScientificSvgs(wikiTerm, 6).catch(() => [])
       : Promise.resolve([])
   ]);
 
   const poolMap = new Map<string, CatalogItem>();
-  // Direct database visual matches enter the pool FIRST!
+  // In local mode, direct database visual matches enter the pool FIRST!
   for (const id of topDbIds) {
     const it = resolvedDbItems.get(id);
     if (it) poolMap.set(it.id, it);
@@ -372,7 +388,7 @@ export async function runVisualSearch(opts: {
 
   // Live structural check only for semantic candidates not already in our precomputed DB index
   const poolList = [...poolMap.values()];
-  const toScoreLive = poolList.filter((it) => !vectorScoreMap.has(it.id)).slice(0, 12);
+  const toScoreLive = isCloudMode ? [] : poolList.filter((it) => !vectorScoreMap.has(it.id)).slice(0, 12);
   const newIndexEntries: VisualIndexRecord[] = [];
   await Promise.allSettled(
     toScoreLive.map(async (item) => {
@@ -414,7 +430,7 @@ export async function runVisualSearch(opts: {
     .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const wordRes = queryTerms.map((t) => new RegExp(`\\b${t}\\b`, 'i'));
 
-  const allowExact = !lowConfidence && (engine.startsWith('siglip') || Boolean(overrideQuery?.trim()));
+  const allowExact = isCloudMode || (!lowConfidence && (engine.startsWith('siglip') || Boolean(overrideQuery?.trim())));
 
   const results: VisualSearchResultItem[] = poolList.map((item) => {
     const rankIdx = catalogRank.get(item.id);
@@ -423,7 +439,11 @@ export async function runVisualSearch(opts: {
     const isPhylo = item.source.toLowerCase().includes('phylopic');
 
     let semNorm = 0.25;
-    if (overrideQuery?.trim() && directTermHit) {
+    if (isCloudMode) {
+      // Strictly follow Cloud AI semantic rank & term hits — zero local interference!
+      const rankScore = rankIdx !== undefined ? 1 - (rankIdx / totalCatalog) * 0.45 : 0.65;
+      semNorm = directTermHit ? Math.max(0.75, rankScore) : rankScore * 0.82;
+    } else if (overrideQuery?.trim() && directTermHit) {
       semNorm = 0.9;
     } else if (detectedConcepts.length === 0 && !overrideQuery?.trim()) {
       // Never inflate fallback keyword results above real visual DB matches when no concept was detected
@@ -437,15 +457,17 @@ export async function runVisualSearch(opts: {
     }
     if (preferIllustrated && isPhylo) semNorm *= 0.4;
 
-    const visInfo = vectorScoreMap.get(item.id);
-    const visNorm = visInfo ? Math.min(1, Math.max(0, visInfo.visualSim)) : semNorm * 0.6;
+    const visInfo = isCloudMode ? undefined : vectorScoreMap.get(item.id);
+    const visNorm = visInfo ? Math.min(1, Math.max(0, visInfo.visualSim)) : semNorm * 0.85;
 
     // Weight REAL visual database similarity heavily when SigLIP DB ran!
     let fused: number;
-    if (overrideQuery?.trim()) {
+    if (isCloudMode) {
+      fused = semNorm;
+    } else if (overrideQuery?.trim()) {
       fused = visInfo?.usedSiglipDb ? visNorm * 0.5 + semNorm * 0.5 : semNorm * 0.7 + visNorm * 0.3;
     } else if (visInfo?.usedSiglipDb) {
-      fused = visNorm * 0.74 + semNorm * 0.26;
+      fused = visNorm * 0.80 + semNorm * 0.20;
     } else if (visInfo?.usedClipVec) {
       fused = visNorm * 0.68 + semNorm * 0.32;
     } else if (engine === 'db-structural') {
@@ -460,14 +482,19 @@ export async function runVisualSearch(opts: {
 
     const canItemBeExact =
       allowExact &&
-      (Boolean(overrideQuery?.trim() && directTermHit) ||
-        Boolean(visInfo?.usedSiglipDb && visInfo.cosine >= 0.75) ||
-        Boolean(directTermHit && visNorm >= 0.58));
+      (isCloudMode
+        ? directTermHit || (rankIdx !== undefined && rankIdx < 8)
+        : Boolean(overrideQuery?.trim() && directTermHit) ||
+          Boolean(visInfo?.usedSiglipDb && visInfo.cosine >= 0.75) ||
+          Boolean(directTermHit && visNorm >= 0.58));
     const tier = classifyTier(score, canItemBeExact);
 
     let reasonPt = 'Aproximação estrutural';
     let reasonEn = 'Structural match';
-    if (visInfo?.usedSiglipDb) {
+    if (isCloudMode) {
+      reasonPt = cloudLabel ? `Gemini · ${cloudLabel}` : 'IA na Nuvem (Gemini)';
+      reasonEn = cloudLabel ? `Gemini · ${cloudLabel}` : 'Cloud AI (Gemini)';
+    } else if (visInfo?.usedSiglipDb) {
       reasonPt = directTermHit ? 'SigLIP banco + conceito' : 'SigLIP foto → ícone';
       reasonEn = directTermHit ? 'SigLIP DB + concept' : 'SigLIP image → icon';
     } else if (visInfo?.usedClipVec) {

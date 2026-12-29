@@ -137,7 +137,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
     async (
       dataUrl: string,
       name: string,
-      opts?: { override?: string; forceClip?: boolean; wiki?: boolean }
+      opts?: { override?: string; forceClip?: boolean; wiki?: boolean; cloudOverride?: boolean; cloudLabel?: string }
     ) => {
       setSearching(true);
       setSearchError(null);
@@ -147,8 +147,10 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
           fileName: name,
           overrideQuery: opts?.override,
           includeWikimedia: opts?.wiki ?? includeWikimedia,
-          useClipIfReady: true,
-          forceClip: opts?.forceClip
+          useClipIfReady: !opts?.cloudOverride,
+          forceClip: opts?.forceClip,
+          cloudOverride: opts?.cloudOverride,
+          cloudLabel: opts?.cloudLabel
         });
         setOutput(res);
         setIndexedStats({ total: res.indexedCount, clip: res.clipIndexedCount });
@@ -207,9 +209,16 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       setCloudMatches(data.nodes.slice(0, 3));
-      const bestQuery = data.nodes[0]!.search || data.nodes[0]!.label;
+      const bestNode = data.nodes[0]!;
+      const bestQuery = bestNode.search || bestNode.label;
       setCustomQuery(bestQuery);
-      await executeSearch(imageDataUrl, fileName, { override: bestQuery, wiki: includeWikimedia });
+      // Pass cloudOverride=true so local SigLIP/shape guesses do NOT interfere with Gemini results!
+      await executeSearch(imageDataUrl, fileName, {
+        override: bestQuery,
+        wiki: includeWikimedia,
+        cloudOverride: true,
+        cloudLabel: bestNode.label
+      });
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -626,7 +635,12 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                             const q = m.search || m.label;
                             setCustomQuery(q);
                             if (imageDataUrl) {
-                              void executeSearch(imageDataUrl, fileName, { override: q, wiki: includeWikimedia });
+                              void executeSearch(imageDataUrl, fileName, {
+                                override: q,
+                                wiki: includeWikimedia,
+                                cloudOverride: true,
+                                cloudLabel: m.label
+                              });
                             }
                           }}
                           className="sf-focus rounded-full border border-teal-300 bg-white px-2 py-0.5 text-[9.5px] font-semibold text-teal-900 hover:bg-teal-100"
@@ -771,14 +785,18 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className={`font-semibold ${output.lowConfidence ? 'text-amber-950' : 'text-teal-950'}`}>
-                      {output.engine.startsWith('siglip')
+                      {output.engine === 'cloud-gemini'
+                        ? en ? 'Cloud AI Recognition (Gemini)' : 'Reconhecimento IA na Nuvem (Gemini)'
+                        : output.engine.startsWith('siglip')
                         ? en ? 'SigLIP + Database Validation' : 'Validação SigLIP + Banco de Dados'
                         : output.engine === 'db-structural'
                         ? en ? 'Database Shape Validation' : 'Validação por Forma no Banco'
                         : en ? 'Visual Structure Analysis' : 'Análise Estrutural Local'}
                     </span>
                     <span className="rounded-full bg-white px-2 py-0.5 text-[9.5px] font-medium text-slate-600 ring-1 ring-slate-200">
-                      {output.engine === 'siglip-webgpu'
+                      {output.engine === 'cloud-gemini'
+                        ? 'Gemini · 0 MB'
+                        : output.engine === 'siglip-webgpu'
                         ? 'SigLIP + DB · WebGPU'
                         : output.engine === 'siglip-wasm'
                         ? 'SigLIP + DB · WASM'

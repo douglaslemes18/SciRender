@@ -148,6 +148,20 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
 
   // Glassware
   {
+    id: 'syringe-filter',
+    labelPt: 'Filtro de Seringa / Membrana (PTFE/Nylon)',
+    labelEn: 'Syringe Filter / Membrane Filter',
+    prompt: 'a small round plastic disc syringe filter or membrane filter cartridge with luer lock inlet and outlet ports on white background',
+    prompts: [
+      'a blue or red circular disc syringe filter for HPLC sample filtration isolated on white',
+      'a laboratory nylon PTFE PVDF syringe membrane filter disc illustration',
+      'circular disc filtration cartridge with short nozzle tips'
+    ],
+    searchQuery: 'filtration | syringe filter | filter | membrane filter',
+    wikimediaQuery: 'syringe filter',
+    categoryGroup: 'glassware'
+  },
+  {
     id: 'kitasato',
     labelPt: 'Kitasato / Frasco de Filtração a Vácuo',
     labelEn: 'Kitasato / Vacuum Filtration Flask',
