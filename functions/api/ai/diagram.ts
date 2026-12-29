@@ -18,13 +18,19 @@ interface Env {
 interface DiagramNodeOut {
   label: string;
   search: string;
+  categoryHint?: 'instrument' | 'cell' | 'molecule' | 'assay' | 'organism' | 'general';
 }
 
 interface DiagramEdgeOut {
   from: number;
   to: number;
   label?: string;
+  kind?: 'activate' | 'inhibit' | 'convert' | 'process';
 }
+
+const VALID_CAT_HINTS = new Set(['instrument', 'cell', 'molecule', 'assay', 'organism', 'general']);
+const VALID_EDGE_KINDS = new Set(['activate', 'inhibit', 'convert', 'process']);
+const MAX_TEXT_LEN = 4000;
 
 const MAX_BASE64_LEN = 4 * 1024 * 1024; // ~3 MB binary image cap
 const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -142,7 +148,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown };
+  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown };
   try {
     const raw = await request.text();
     if (raw.length > MAX_BASE64_LEN + 2048) {
@@ -151,7 +157,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         headers
       });
     }
-    body = JSON.parse(raw) as { mimeType?: unknown; dataBase64?: unknown; mode?: unknown };
+    body = JSON.parse(raw) as { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown };
   } catch {
     return new Response(JSON.stringify({ ok: false, error: 'JSON inválido.' }), {
       status: 400,
@@ -159,19 +165,72 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  const mimeType = typeof body.mimeType === 'string' ? body.mimeType.toLowerCase() : '';
-  const dataBase64 = typeof body.dataBase64 === 'string' ? body.dataBase64.replace(/\s+/g, '') : '';
-  if (!ALLOWED_MIMES.has(mimeType)) {
-    return new Response(JSON.stringify({ ok: false, error: 'Formato de imagem não suportado.' }), {
-      status: 400,
-      headers
-    });
-  }
-  if (!dataBase64 || dataBase64.length > MAX_BASE64_LEN || !/^[A-Za-z0-9+/=]+$/.test(dataBase64)) {
-    return new Response(JSON.stringify({ ok: false, error: 'Dados de imagem inválidos.' }), {
-      status: 400,
-      headers
-    });
+  const mode = body.mode === 'visual' ? 'visual' : body.mode === 'text' ? 'text' : 'diagram';
+  let requestParts: Array<Record<string, unknown>>;
+
+  if (mode === 'text') {
+    const cleanedText =
+      typeof body.text === 'string' ? body.text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ').trim() : '';
+    if (cleanedText.length < 10) {
+      return new Response(JSON.stringify({ ok: false, error: 'Texto muito curto (mín. 10 caracteres).' }), {
+        status: 400,
+        headers
+      });
+    }
+    if (cleanedText.length > MAX_TEXT_LEN) {
+      return new Response(JSON.stringify({ ok: false, error: `Texto muito longo (máx. ${MAX_TEXT_LEN} caracteres).` }), {
+        status: 400,
+        headers
+      });
+    }
+    const textPrompt = [
+      'Convert the following scientific Methods or Abstract paragraph (Portuguese or English) into a clean, editable scientific figure draft.',
+      'Extract up to 10 key entities/steps/reagents/equipment in exact causal/chronological order and all directed relationships between them.',
+      'Keep labels short and in the SAME language as the input text. Give "search" as 1-3 English scientific catalog keywords (e.g., "Agilent HPLC", "erlenmeyer flask", "centrifuge", "spectrophotometer", "dna", "nucleus", "cell", "mitochondria", "antibody", "syringe", "mouse").',
+      'Classify each node "categoryHint" as one of: instrument, cell, molecule, assay, organism, general.',
+      'Classify each edge "kind" as one of: activate, inhibit, convert, process.',
+      'Return ONLY valid JSON matching:',
+      '{"nodes":[{"label":"short label","search":"english icon keyword","categoryHint":"instrument"}],"edges":[{"from":0,"to":1,"kind":"process","label":"short verb"}]}',
+      'Use 0-based indices for edges. Max 10 nodes and 18 edges.',
+      '',
+      'TEXT:',
+      cleanedText
+    ].join('\n');
+    requestParts = [{ text: textPrompt }];
+  } else {
+    const mimeType = typeof body.mimeType === 'string' ? body.mimeType.toLowerCase() : '';
+    const dataBase64 = typeof body.dataBase64 === 'string' ? body.dataBase64.replace(/\s+/g, '') : '';
+    if (!ALLOWED_MIMES.has(mimeType)) {
+      return new Response(JSON.stringify({ ok: false, error: 'Formato de imagem não suportado.' }), {
+        status: 400,
+        headers
+      });
+    }
+    if (!dataBase64 || dataBase64.length > MAX_BASE64_LEN || !/^[A-Za-z0-9+/=]+$/.test(dataBase64)) {
+      return new Response(JSON.stringify({ ok: false, error: 'Dados de imagem inválidos.' }), {
+        status: 400,
+        headers
+      });
+    }
+    const prompt =
+      mode === 'visual'
+        ? [
+            'Identify the main scientific equipment, glassware, biological structure, cell, organ, or molecule in this photo or illustration.',
+            'Return ONLY valid JSON matching this schema:',
+            '{"nodes":[{"label":"exact concise name (e.g. Kitasato / Vacuum Filtration Flask, HPLC System, Buchner Funnel, Erlenmeyer Flask, Mitochondrion)","search":"2-4 short English scientific catalog keywords separated by | (e.g. erlenmeyer | flask | filter | buchner)"}],"edges":[]}',
+            'If there are 2-3 plausible closely related matches, return up to 3 items in nodes ordered from most specific to broader.'
+          ].join('\n')
+        : [
+            'Analyze this scientific diagram, flowchart, or hand-drawn sketch.',
+            'Extract every distinct node/step/equipment in logical reading order and every directed arrow connecting them.',
+            'Return ONLY valid JSON matching this schema:',
+            '{"nodes":[{"label":"short clean label","search":"1-2 English scientific catalog keywords like bottle, hplc, column, spectrophotometer, vial, cell, dna, nucleus, computer, centrifuge, syringe"}],"edges":[{"from":0,"to":1,"label":"optional short verb"}]}',
+            'Fix obvious typos in labels. Use 0-based indices for edges. Max 20 nodes and 32 edges.'
+          ].join('\n');
+    requestParts = [
+      { text: prompt },
+      { inline_data: { mime_type: mimeType, data: dataBase64 } }
+    ];
   }
 
   // 5. Call Gemini API server-side using x-goog-api-key header (never leaked to URL or client)
@@ -184,32 +243,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     'gemini-4-hydrogen'
   ].filter((m, idx, arr) => m.length > 0 && arr.indexOf(m) === idx);
 
-  const mode = body.mode === 'visual' ? 'visual' : 'diagram';
-  const prompt =
-    mode === 'visual'
-      ? [
-          'Identify the main scientific equipment, glassware, biological structure, cell, organ, or molecule in this photo or illustration.',
-          'Return ONLY valid JSON matching this schema:',
-          '{"nodes":[{"label":"exact concise name (e.g. Kitasato / Vacuum Filtration Flask, HPLC System, Buchner Funnel, Erlenmeyer Flask, Mitochondrion)","search":"2-4 short English scientific catalog keywords separated by | (e.g. erlenmeyer | flask | filter | buchner)"}],"edges":[]}',
-          'If there are 2-3 plausible closely related matches, return up to 3 items in nodes ordered from most specific to broader.'
-        ].join('\n')
-      : [
-          'Analyze this scientific diagram, flowchart, or hand-drawn sketch.',
-          'Extract every distinct node/step/equipment in logical reading order and every directed arrow connecting them.',
-          'Return ONLY valid JSON matching this schema:',
-          '{"nodes":[{"label":"short clean label","search":"1-2 English scientific catalog keywords like bottle, hplc, column, spectrophotometer, vial, cell, dna, nucleus, computer, centrifuge, syringe"}],"edges":[{"from":0,"to":1,"label":"optional short verb"}]}',
-          'Fix obvious typos in labels. Use 0-based indices for edges. Max 20 nodes and 32 edges.'
-        ].join('\n');
-
   const requestBody = JSON.stringify({
-    contents: [
-      {
-        parts: [
-          { text: prompt },
-          { inline_data: { mime_type: mimeType, data: dataBase64 } }
-        ]
-      }
-    ],
+    contents: [{ parts: requestParts }],
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: 0.1,
@@ -289,15 +324,18 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
 
     const nodes: DiagramNodeOut[] = [];
     for (const item of (Array.isArray(parsed.nodes) ? parsed.nodes : []).slice(0, 20)) {
-      const obj = item as { label?: unknown; search?: unknown };
+      const obj = item as { label?: unknown; search?: unknown; categoryHint?: unknown };
       const label = sanitizeText(obj?.label, 64);
-      const search = sanitizeText(obj?.search, 40) || label;
-      if (label.length >= 1) nodes.push({ label, search });
+      const search = sanitizeText(obj?.search, 64) || label;
+      const cat = typeof obj?.categoryHint === 'string' && VALID_CAT_HINTS.has(obj.categoryHint)
+        ? (obj.categoryHint as DiagramNodeOut['categoryHint'])
+        : undefined;
+      if (label.length >= 1) nodes.push(cat ? { label, search, categoryHint: cat } : { label, search });
     }
 
     const edges: DiagramEdgeOut[] = [];
     for (const item of (Array.isArray(parsed.edges) ? parsed.edges : []).slice(0, 32)) {
-      const obj = item as { from?: unknown; to?: unknown; label?: unknown };
+      const obj = item as { from?: unknown; to?: unknown; label?: unknown; kind?: unknown };
       const from = Number(obj?.from);
       const to = Number(obj?.to);
       if (
@@ -310,7 +348,13 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
         from !== to
       ) {
         const edgeLabel = sanitizeText(obj?.label, 32);
-        edges.push(edgeLabel ? { from, to, label: edgeLabel } : { from, to });
+        const kind = typeof obj?.kind === 'string' && VALID_EDGE_KINDS.has(obj.kind)
+          ? (obj.kind as DiagramEdgeOut['kind'])
+          : undefined;
+        const outEdge: DiagramEdgeOut = { from, to };
+        if (edgeLabel) outEdge.label = edgeLabel;
+        if (kind) outEdge.kind = kind;
+        edges.push(outEdge);
       }
     }
 

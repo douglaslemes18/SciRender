@@ -300,6 +300,11 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   const [semanticRelations, setSemanticRelations] = useState<DraftRelation[] | null>(null);
   const semanticCancelRef = useRef(false);
 
+  // Optional Cloud AI (Gemini Flash-Lite, 0 MB download, PT/EN)
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudPlan, setCloudPlan] = useState<ScientificDraftPlan | null>(null);
+  const [cloudSourceText, setCloudSourceText] = useState<string>('');
+
   // Stop drag-to-toggle batch selection wherever the user releases pointer
   useEffect(() => {
     const stop = () => {
@@ -366,7 +371,55 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     };
   }, [open, semanticEnabled, text, basePlan, en]);
 
+  const handleCloudDraft = async () => {
+    const trimmed = text.trim();
+    if (trimmed.length < 10 || cloudLoading) return;
+    setCloudLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(apiUrl('/api/ai/diagram'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'text', text: trimmed.slice(0, 4000) })
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        nodes?: Array<{ label: string; search: string; categoryHint?: DraftEntity['categoryHint'] }>;
+        edges?: Array<{ from: number; to: number; kind?: DraftRelation['kind']; label?: string }>;
+      };
+      if (!res.ok || !data.ok || !Array.isArray(data.nodes) || data.nodes.length === 0) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const entities: DraftEntity[] = data.nodes.map((n, idx) => ({
+        id: `gem_${idx}`,
+        key: `gem_${idx}`,
+        label: n.label,
+        searchQuery: n.search || n.label,
+        categoryHint: n.categoryHint ?? 'general'
+      }));
+      const relations: DraftRelation[] = (data.edges ?? []).map((e) => ({
+        fromId: `gem_${e.from}`,
+        toId: `gem_${e.to}`,
+        kind: e.kind ?? 'process',
+        verb: e.label ?? ''
+      }));
+      setCloudPlan({ entities, relations });
+      setCloudSourceText(trimmed);
+      setSemanticStatus(
+        en
+          ? `Cloud AI generated ${entities.length} steps & ${relations.length} arrows.`
+          : `IA na nuvem gerou ${entities.length} etapas e ${relations.length} setas.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloudLoading(false);
+    }
+  };
+
   const plan = useMemo<ScientificDraftPlan>(() => {
+    if (cloudPlan && cloudSourceText === text.trim()) return cloudPlan;
     if (!semanticEnabled || (semanticExtras.length === 0 && !semanticRelations)) return basePlan;
     const mergedEntities = [...basePlan.entities];
     for (const extra of semanticExtras) {
@@ -392,7 +445,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
       }
     }
     return { entities: mergedEntities, relations: mergedRels };
-  }, [basePlan, semanticEnabled, semanticExtras, semanticRelations, en]);
+  }, [basePlan, cloudPlan, cloudSourceText, text, semanticEnabled, semanticExtras, semanticRelations, en]);
 
   const semanticExtraIds = useMemo(() => new Set(semanticExtras.map((e) => e.id)), [semanticExtras]);
 
@@ -733,6 +786,41 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                   {en ? 'Searching SVG icons…' : 'Buscando ícones SVG…'}
                 </span>
               )}
+              <button
+                type="button"
+                disabled={cloudLoading || text.trim().length < 10}
+                onClick={() => {
+                  if (cloudPlan && cloudSourceText === text.trim()) {
+                    setCloudPlan(null);
+                    setSemanticStatus('');
+                  } else {
+                    void handleCloudDraft();
+                  }
+                }}
+                title={
+                  en
+                    ? 'Optional Gemini Flash-Lite (0 MB, PT/EN). Sends only the pasted text.'
+                    : 'Gemini Flash-Lite opcional (0 MB, PT/EN). Envia apenas o texto colado.'
+                }
+                className={`sf-focus inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-45 ${
+                  cloudPlan && cloudSourceText === text.trim()
+                    ? 'border-teal-600 bg-[#0b6e66] text-white hover:bg-[#085952]'
+                    : 'border-teal-400 bg-white text-teal-800 hover:bg-teal-50'
+                }`}
+              >
+                {cloudLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                )}
+                <span>
+                  {cloudLoading
+                    ? en ? 'Analyzing…' : 'Analisando…'
+                    : cloudPlan && cloudSourceText === text.trim()
+                    ? en ? 'Cloud AI [PT/EN]: ON' : 'IA Nuvem [PT/EN]: ATIVA'
+                    : en ? 'Cloud AI [PT/EN] (0 MB)' : 'IA Nuvem [PT/EN] (0 MB)'}
+                </span>
+              </button>
               {semanticLoading ? (
                 <button
                   type="button"
