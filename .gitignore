@@ -8,3 +8,5 @@ data/svg-store/
 data/thumbs/
 .env
 .env.*
+.dev.vars
+.dev.vars.*

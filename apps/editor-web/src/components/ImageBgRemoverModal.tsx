@@ -12,7 +12,7 @@ import {
   Wand2,
   X
 } from 'lucide-react';
-import { runAiBackgroundMask } from '../lib/bg-ai-client.js';
+import { runAiBackgroundMask, type BgAiEngine } from '../lib/bg-ai-client.js';
 import { useI18n } from '../lib/i18n.js';
 import { detectHardwareProfile } from '../lib/ocr-client.js';
 import { useModalA11y } from '../lib/useModalA11y.js';
@@ -326,6 +326,7 @@ export function ImageBgRemoverModal({
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [flatSolidBg, setFlatSolidBg] = useState(false);
   const hw = detectHardwareProfile();
+  const [aiEngine, setAiEngine] = useState<BgAiEngine>(() => (hw.hasWebGpu ? 'ben2' : 'rmbg'));
 
   const paintPreview = useCallback(() => {
     const canvas = canvasRef.current;
@@ -465,6 +466,7 @@ export function ImageBgRemoverModal({
 
     try {
       const res = await runAiBackgroundMask(sourceDataUrl, {
+        engine: aiEngine,
         signal: ac.signal,
         onProgress: (label, pct) => {
           if (aiAbortRef.current === ac && !ac.signal.aborted) {
@@ -902,9 +904,57 @@ export function ImageBgRemoverModal({
               )}
               {aiPanelOpen && (
                 <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-[10px] text-amber-950">
+                  <div className="space-y-1">
+                    <div className="text-[9px] font-semibold uppercase tracking-wide text-amber-900/80">
+                      {en ? 'Choose local AI model' : 'Escolher modelo de IA local'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        disabled={!hw.hasWebGpu || aiRunning}
+                        onClick={() => setAiEngine('ben2')}
+                        title={
+                          hw.hasWebGpu
+                            ? en ? 'Studio-grade cutouts for glass & fine edges (MIT)' : 'Melhor recorte para vidro e bordas finas (MIT)'
+                            : en ? 'Requires WebGPU' : 'Requer WebGPU'
+                        }
+                        className={`sf-focus rounded-md border px-2 py-1 text-left leading-tight transition-colors disabled:opacity-40 ${
+                          aiEngine === 'ben2'
+                            ? 'border-teal-600 bg-white text-teal-900 ring-1 ring-teal-500'
+                            : 'border-amber-200 bg-white/70 text-slate-700 hover:border-teal-400'
+                        }`}
+                      >
+                        <div className="font-semibold">BEN2 (MIT)</div>
+                        <div className="text-[8.5px] text-slate-500">
+                          {hw.hasWebGpu ? '~209 MB · GPU' : en ? 'No WebGPU' : 'Sem WebGPU'}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={aiRunning}
+                        onClick={() => setAiEngine('rmbg')}
+                        className={`sf-focus rounded-md border px-2 py-1 text-left leading-tight transition-colors disabled:opacity-40 ${
+                          aiEngine === 'rmbg'
+                            ? 'border-teal-600 bg-white text-teal-900 ring-1 ring-teal-500'
+                            : 'border-amber-200 bg-white/70 text-slate-700 hover:border-teal-400'
+                        }`}
+                      >
+                        <div className="font-semibold">RMBG-1.4</div>
+                        <div className="text-[8.5px] text-slate-500">~45 MB · CPU</div>
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex items-start gap-1.5 font-semibold">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
-                    <span>{en ? 'One-time download: ~45 MB (RMBG-1.4 q8)' : 'Download único: ~45 MB (RMBG-1.4 q8)'}</span>
+                    <span>
+                      {aiEngine === 'ben2'
+                        ? en
+                          ? 'One-time download: ~209 MB (BEN2 MIT · WebGPU fp16)'
+                          : 'Download único: ~209 MB (BEN2 MIT · WebGPU fp16)'
+                        : en
+                        ? 'One-time download: ~45 MB (RMBG-1.4 q8 · WASM)'
+                        : 'Download único: ~45 MB (RMBG-1.4 q8 · WASM)'}
+                    </span>
                   </div>
                   <p className="leading-snug text-amber-900/90">
                     {hw.isMobileLike

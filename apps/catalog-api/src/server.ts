@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import {
   cacheNormalizedSvgForRecord,
   CatalogDatabase,
@@ -10,6 +11,45 @@ import {
   normalizeSvg,
   SVG_LIMITS
 } from '@scifig/asset-pipeline';
+
+type AiDiagramHandler = (ctx: {
+  request: Request;
+  env: { GEMINI_API_KEY?: string; GEMINI_MODEL?: string };
+}) => Promise<Response>;
+
+let cachedAiHandler: AiDiagramHandler | null = null;
+async function getLocalAiDiagramHandler(): Promise<AiDiagramHandler> {
+  if (cachedAiHandler) return cachedAiHandler;
+  const modPath = join(REPO_ROOT, 'functions', 'api', 'ai', 'diagram.ts');
+  const mod = (await import(pathToFileURL(modPath).href)) as { onRequestPost: AiDiagramHandler };
+  cachedAiHandler = mod.onRequestPost;
+  return cachedAiHandler;
+}
+
+function loadLocalGeminiEnv(): { GEMINI_API_KEY?: string; GEMINI_MODEL?: string } {
+  const env: { GEMINI_API_KEY?: string; GEMINI_MODEL?: string } = {
+    GEMINI_API_KEY: process.env['GEMINI_API_KEY'],
+    GEMINI_MODEL: process.env['GEMINI_MODEL']
+  };
+  try {
+    const devVarsPath = join(REPO_ROOT, '.dev.vars');
+    if (existsSync(devVarsPath)) {
+      for (const line of readFileSync(devVarsPath, 'utf8').split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq <= 0) continue;
+        const k = trimmed.slice(0, eq).trim();
+        const v = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+        if (k === 'GEMINI_API_KEY' && !env.GEMINI_API_KEY) env.GEMINI_API_KEY = v;
+        if (k === 'GEMINI_MODEL' && !env.GEMINI_MODEL) env.GEMINI_MODEL = v;
+      }
+    }
+  } catch {
+    // ignore unreadable .dev.vars
+  }
+  return env;
+}
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..');
 const DATA_DIR = process.env['SCIFIG_DATA_DIR'] ?? join(REPO_ROOT, 'data');
@@ -1052,6 +1092,41 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       console.error('[proxy-svg]', err);
       sendJson(req, res, 502, { error: 'Falha ao buscar SVG externo.' });
     }
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/api/ai/diagram') {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const maxBytes = 5 * 1024 * 1024;
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        sendJson(req, res, 413, { ok: false, error: 'Imagem muito grande (máx. 3 MB).' });
+        return;
+      }
+      chunks.push(buf);
+    }
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === 'string') headers.set(k, v);
+      else if (Array.isArray(v)) headers.set(k, v.join(', '));
+    }
+    const webReq = new Request(`http://127.0.0.1:${PORT}/api/ai/diagram`, {
+      method: 'POST',
+      headers,
+      body: Buffer.concat(chunks)
+    });
+    const handleAiDiagramPost = await getLocalAiDiagramHandler();
+    const webRes = await handleAiDiagramPost({ request: webReq, env: loadLocalGeminiEnv() });
+    const outBuf = Buffer.from(await webRes.arrayBuffer());
+    const outHeaders: Record<string, string> = {};
+    webRes.headers.forEach((v, k) => {
+      outHeaders[k] = v;
+    });
+    res.writeHead(webRes.status, outHeaders);
+    res.end(outBuf);
     return;
   }
 

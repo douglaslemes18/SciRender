@@ -1,8 +1,12 @@
 /**
- * Lazy singleton Web Worker client for optional quantized `briaai/RMBG-1.4` (~45 MB one-time cache).
+ * Lazy singleton Web Worker client for local AI background removal:
+ * - WebGPU: `onnx-community/BEN2-ONNX` (MIT, `fp16` ~209 MB cached once — studio-grade glass cutouts!)
+ * - WASM fallback: `briaai/RMBG-1.4` (`q8` ~45 MB cached once)
  * Serializes concurrent calls (preventing worker termination from hanging another caller),
  * filters progress by `reqId`, and resets cleanly on fatal worker errors.
  */
+
+export type BgAiEngine = 'auto' | 'ben2' | 'rmbg';
 
 export interface BgAiMaskResult {
   width: number;
@@ -38,6 +42,7 @@ function resetWorker(reason = 'Worker reiniciado') {
 export async function runAiBackgroundMask(
   imageDataUrl: string,
   opts: {
+    engine?: BgAiEngine;
     onProgress?: (label: string, pct: number) => void;
     signal?: AbortSignal;
   } = {}
@@ -131,6 +136,6 @@ export async function runAiBackgroundMask(
     opts.signal?.addEventListener('abort', onAbort, { once: true });
     worker.addEventListener('message', onMessage);
     worker.addEventListener('error', onError);
-    worker.postMessage({ reqId, imageDataUrl });
+    worker.postMessage({ reqId, imageDataUrl, engine: opts.engine ?? 'auto' });
   });
 }

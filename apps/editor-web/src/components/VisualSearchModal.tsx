@@ -101,12 +101,10 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
       const pct = ev.progress ?? 0;
       const label =
         ev.status === 'ready'
-          ? en ? 'CLIP ready' : 'CLIP pronto'
-          : ev.status === 'encoding-concepts'
-          ? en ? 'Encoding scientific taxonomy…' : 'Codificando taxonomia científica…'
+          ? en ? 'SigLIP ready' : 'SigLIP pronto'
           : ev.file
           ? `${ev.file.split('/').pop()} (${pct}%)`
-          : en ? 'Loading open-source CLIP…' : 'Carregando CLIP open source…';
+          : en ? 'Loading open-source SigLIP…' : 'Carregando SigLIP open source…';
       setClipProgress({ label, pct });
     });
     return () => {
@@ -151,8 +149,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
         });
         setOutput(res);
         setIndexedStats({ total: res.indexedCount, clip: res.clipIndexedCount });
-        if (res.engine.startsWith('clip')) {
-          setClipDevice(res.engine === 'clip-webgpu' ? 'webgpu' : 'wasm');
+        if (res.engine.startsWith('siglip')) {
+          setClipDevice(res.engine === 'siglip-webgpu' ? 'webgpu' : 'wasm');
         }
       } catch (err) {
         setSearchError(err instanceof Error ? err.message : String(err));
@@ -195,8 +193,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
     } catch (err) {
       setClipError(
         en
-          ? `Could not load CLIP model (offline or blocked CDN). Instant local structural search remains active. (${String(err)})`
-          : `Não foi possível baixar o modelo CLIP (offline ou rede bloqueada). A busca estrutural local continua funcionando normalmente. (${String(err)})`
+          ? `Could not load SigLIP model (offline or blocked CDN). Instant database shape search remains active. (${String(err)})`
+          : `Não foi possível baixar o modelo SigLIP (offline ou rede bloqueada). A busca direta por forma no banco continua funcionando. (${String(err)})`
       );
     } finally {
       setClipLoading(false);
@@ -515,7 +513,7 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900">
                     <Cpu className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                    CLIP Open Source (Local)
+                    SigLIP + Banco (Local)
                   </span>
                   {clipDevice && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[9px] font-semibold uppercase text-teal-800">
@@ -526,8 +524,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
                 <p className="text-[10px] leading-snug text-slate-500">
                   {en
-                    ? 'Runs Xenova/clip-vit-base-patch32 (q8, ~150 MB one-time cached download) in your browser (WebGPU/WASM). Free forever; may be slower on simple phones.'
-                    : 'Executa Xenova/clip-vit-base-patch32 (q8, ~150 MB em download único em cache) no navegador (WebGPU/WASM). Gratuito; pode ser lento em celulares simples.'}
+                    ? 'Runs Google SigLIP vision encoder (int8, ~89 MB one-time cached download) validated directly against the pre-indexed icon database. Free forever; no text model download needed.'
+                    : 'Executa o encoder visual Google SigLIP (int8, ~89 MB em download único em cache) validado direto contra o banco pré-indexado de ícones. Gratuito; sem baixar modelo de texto.'}
                 </p>
 
                 {!clipDevice && (
@@ -544,8 +542,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                     )}
                     <span>
                       {clipLoading
-                        ? en ? 'Loading CLIP model…' : 'Carregando modelo CLIP…'
-                        : en ? 'Enable local CLIP AI' : 'Ativar IA CLIP local'}
+                        ? en ? 'Loading SigLIP model…' : 'Carregando modelo SigLIP…'
+                        : en ? 'Enable SigLIP Visual AI' : 'Ativar IA visual SigLIP'}
                     </span>
                   </button>
                 )}
@@ -674,21 +672,39 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
 
               {/* Detected Object & Similarity Summary */}
               {output && (
-                <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 text-[11px]">
+                <div
+                  className={`rounded-xl border p-3 text-[11px] ${
+                    output.lowConfidence
+                      ? 'border-amber-200 bg-amber-50/70'
+                      : 'border-teal-200 bg-teal-50/50'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-teal-950">
-                      {output.engine.startsWith('clip')
-                        ? en ? 'CLIP Recognition' : 'Reconhecimento CLIP'
+                    <span className={`font-semibold ${output.lowConfidence ? 'text-amber-950' : 'text-teal-950'}`}>
+                      {output.engine.startsWith('siglip')
+                        ? en ? 'SigLIP + Database Validation' : 'Validação SigLIP + Banco de Dados'
+                        : output.engine === 'db-structural'
+                        ? en ? 'Database Shape Validation' : 'Validação por Forma no Banco'
                         : en ? 'Visual Structure Analysis' : 'Análise Estrutural Local'}
                     </span>
                     <span className="rounded-full bg-white px-2 py-0.5 text-[9.5px] font-medium text-slate-600 ring-1 ring-slate-200">
-                      {output.engine === 'clip-webgpu'
-                        ? 'CLIP · WebGPU'
-                        : output.engine === 'clip-wasm'
-                        ? 'CLIP · WASM'
+                      {output.engine === 'siglip-webgpu'
+                        ? 'SigLIP + DB · WebGPU'
+                        : output.engine === 'siglip-wasm'
+                        ? 'SigLIP + DB · WASM'
+                        : output.engine === 'db-structural'
+                        ? en ? 'DB Shape Index · 0 MB' : 'Índice do Banco · 0 MB'
                         : en ? 'Offline descriptor · 92-dim' : 'Descritor offline · 92-dim'}
                     </span>
                   </div>
+
+                  {output.lowConfidence && (
+                    <p className="mt-1.5 text-[10px] leading-snug text-amber-900">
+                      {en
+                        ? 'Low confidence — results below are visual approximations. Pick a concept chip or type the equipment name to refine.'
+                        : 'Confiança baixa — os resultados abaixo são aproximações visuais. Clique em um conceito ou digite o nome do equipamento para refinar.'}
+                    </p>
+                  )}
 
                   {output.detectedConcepts.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -715,8 +731,8 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                     <div className="mt-1.5 space-y-1.5">
                       <p className="text-[10px] text-slate-600">
                         {en
-                          ? `Matched by shape (${output.descriptor.aspectHint}) and edge geometry. Pick a quick category below or enable local CLIP AI:`
-                          : `Buscando por forma (${output.descriptor.aspectHint === 'tall' ? 'vertical' : output.descriptor.aspectHint === 'wide' ? 'horizontal' : 'quadrada'}) e geometria. Toque numa categoria rápida ou ative a IA CLIP local:`}
+                          ? `Matched by shape (${output.descriptor.aspectHint}) and edge geometry. Pick a quick category below or enable local SigLIP AI:`
+                          : `Buscando por forma (${output.descriptor.aspectHint === 'tall' ? 'vertical' : output.descriptor.aspectHint === 'wide' ? 'horizontal' : 'quadrada'}) e geometria. Toque numa categoria rápida ou ative a IA SigLIP local:`}
                       </p>
                       <div className="flex flex-wrap gap-1">
                         {(

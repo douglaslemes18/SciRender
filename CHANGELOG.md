@@ -2,6 +2,26 @@
 
 Todas as mudanças relevantes do **SciRender** são documentadas neste arquivo, seguindo [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.2.6] - 2026-12-29
+
+### Novidades e Melhorias
+- **Busca Visual IA reescrita com Google SigLIP + Banco Pré-Indexado (`visual-db-index.ts`, `build-visual-index.mjs`):**
+  - Substituído `clip-vit-base-patch32` (`~152 MB`) por **`Xenova/siglip-base-patch16-224`** (`vision_model_int8.onnx` somente, **`~89.7 MB`**, **-41%** de download).
+  - Pré-computados offline em `apps/editor-web/public/data/` (**`1.571` ícones ilustrados + `50` conceitos multi-prompt** quantizados em `int8`): `visual-index-siglip.bin` (`1.178 KB`), `siglip-concepts.bin` (`37,5 KB`), `visual-index-struct.bin` (`141,1 KB`) e `visual-index-meta.json` (`132,6 KB`).
+  - Validação direta **`foto → ícone`** no banco com votação de consenso nos Top-10 vizinhos **antes** da busca semântica (na foto de Kitasato, `kitasato` virou `#1` e `Liver` caiu de `#1` para `#264`).
+  - Forçado `wasm q8` (`~1s`) em [clip-worker.ts](apps/editor-web/src/lib/clip-worker.ts) após comprovar corrupção silenciosa do kernel `WebGPU q8` no Chrome, além de trava honesta de confiança (`lowConfidence`) e alerta âmbar no `VisualSearchModal`.
+- **Remoção de Fundo IA aprimorada (`bg-ai-worker.ts`, `ImageBgRemoverModal.tsx`):**
+  - Atualizado para `@huggingface/transformers@4.4.0` com seletor de modelo explícito no painel **IA**: **`BEN2-ONNX` (MIT, `fp16` WebGPU, `~209 MB`)** como padrão em GPUs compatíveis (`6,2 s`, recorte limpo sem buracos em vidraria transparente) e **`RMBG-1.4` (`q8` WASM, `~45 MB`)** como alternativa leve em CPU.
+  - Limpeza de ruído alfa em 2 passes eliminando halos e pontinhos isolados fora de objetos transparentes.
+- **OCR Científico → Figura Editável + Proxy Seguro Gemini (`ocr-diagram.ts`, `OcrSketchModal.tsx`, `functions/api/ai/diagram.ts`):**
+  - Corrige bug crítico (`rankCatalogCandidates()` retornava item único e falhava em `.slice()`), agora casando ícones reais do banco automaticamente (`10/10` no fluxo HPLC) com limpeza de artefatos do Tesseract (`cleanOcrLabel`), sinônimos em cascata (`buildOcrSearchQueries`), modos **`Ícones | Caixas | Textos`**, busca manual (`🔎`) por linha e padrão **`Seq.`** limpo.
+  - Novo proxy server-side **`POST /api/ai/diagram`** (Cloudflare Pages Functions + suporte local em `apps/catalog-api/src/server.ts` via `.dev.vars` ignorado no `.gitignore`) para o botão **`IA Inteligente (Nuvem)`** usando `GEMINI_API_KEY` criptografado exclusivamente no servidor (Origin allowlist, bloqueio `cross-site`, rate limit por IP, validação estrita de MIME/tamanho e sanitização JSON).
+
+### Qualidade e Testes
+- Adicionados [visual-db-index.test.ts](apps/editor-web/src/lib/visual-db-index.test.ts) e [ocr-diagram.test.ts](apps/editor-web/src/lib/ocr-diagram.test.ts).
+- **24/24 arquivos Vitest (89/89 testes)**, `build:web` e `tsc --noEmit` verdes.
+- CI ([ci.yml](.github/workflows/ci.yml)) atualizado para Node 24 nativo (`node:sqlite` + actions v7).
+
 ## [0.2.5] - 2026-12-29
 
 ### Novidades

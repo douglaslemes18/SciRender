@@ -1,7 +1,8 @@
 /**
- * Curated scientific taxonomy used by BOTH:
- * 1) Open-source CLIP zero-shot classification (`Xenova/clip-vit-base-patch32`)
- * 2) Semantic search expansion into SciRender's 20,086-item catalog & Wikimedia Commons
+ * Curated scientific taxonomy used by:
+ * 1) Open-source SigLIP (`Xenova/siglip-base-patch16-224`) multi-prompt ensembling
+ * 2) Consensus validation against SciRender's precomputed visual database index
+ * 3) Semantic search expansion into SciRender's 20,218+ catalog & Wikimedia Commons
  */
 
 export interface ScientificVisualConcept {
@@ -9,6 +10,8 @@ export interface ScientificVisualConcept {
   labelPt: string;
   labelEn: string;
   prompt: string;
+  /** Additional diverse phrasings averaged into one robust SigLIP text embedding. */
+  prompts?: readonly string[];
   searchQuery: string;
   wikimediaQuery: string;
   categoryGroup: 'analytical' | 'glassware' | 'biology' | 'molecules' | 'anatomy' | 'microbiology' | 'organisms' | 'safety';
@@ -145,10 +148,29 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
 
   // Glassware
   {
+    id: 'kitasato',
+    labelPt: 'Kitasato / Frasco de Filtração a Vácuo',
+    labelEn: 'Kitasato / Vacuum Filtration Flask',
+    prompt: 'an empty transparent glass filtering flask (Büchner or Kitasato flask) with a side arm tube near the neck on a white background',
+    prompts: [
+      'a conical glass vacuum filtration flask with sidearm hose barb',
+      'a kitasato flask buchner filtering flask side arm laboratory glassware',
+      'clear glass conical flask with side outlet tube empty white background'
+    ],
+    searchQuery: 'erlenmeyer | flask | filter | filtration | buchner | buechner | vacuum',
+    wikimediaQuery: 'Büchner flask',
+    categoryGroup: 'glassware'
+  },
+  {
     id: 'erlenmeyer',
-    labelPt: 'Erlenmeyer',
-    labelEn: 'Erlenmeyer Flask',
-    prompt: 'a conical glass erlenmeyer flask containing liquid',
+    labelPt: 'Erlenmeyer / Frasco Cônico',
+    labelEn: 'Erlenmeyer / Conical Flask',
+    prompt: 'a clear glass conical erlenmeyer laboratory flask with graduations on a white background',
+    prompts: [
+      'an empty transparent glass erlenmeyer conical flask isolated on white',
+      'a conical erlenmeyer flask containing colored liquid chemistry icon',
+      'a flat vector illustration of a scientific conical flask'
+    ],
     searchQuery: 'erlenmeyer | conical flask | flask',
     wikimediaQuery: 'erlenmeyer flask',
     categoryGroup: 'glassware'
@@ -157,7 +179,11 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
     id: 'beaker',
     labelPt: 'Béquer',
     labelEn: 'Beaker',
-    prompt: 'a cylindrical glass laboratory beaker with volume graduations',
+    prompt: 'a cylindrical clear glass laboratory beaker with volume graduations on a white background',
+    prompts: [
+      'an empty transparent glass chemistry beaker with pouring spout',
+      'a glass laboratory beaker filled with liquid illustration'
+    ],
     searchQuery: 'beaker | cylinder | cup',
     wikimediaQuery: 'laboratory beaker',
     categoryGroup: 'glassware'
@@ -166,9 +192,25 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
     id: 'round-flask',
     labelPt: 'Balão de Fundo Redondo / Volumétrico',
     labelEn: 'Volumetric / Round-Bottom Flask',
-    prompt: 'a round-bottom or pear-shaped volumetric glass chemistry flask with long neck',
+    prompt: 'a round-bottom or pear-shaped volumetric glass chemistry flask with long neck on white background',
+    prompts: [
+      'an empty clear glass volumetric flask with narrow long neck and calibration mark',
+      'a round bottom boiling flask laboratory glassware photo or icon'
+    ],
     searchQuery: 'flask | volumetric | round bottom | distillation | condenser',
     wikimediaQuery: 'volumetric flask',
+    categoryGroup: 'glassware'
+  },
+  {
+    id: 'graduated-cylinder',
+    labelPt: 'Proveta Graduada',
+    labelEn: 'Graduated Cylinder',
+    prompt: 'a tall narrow cylindrical glass graduated measuring cylinder with wide base on white background',
+    prompts: [
+      'a clear glass measuring cylinder with printed scale lines for laboratory volume'
+    ],
+    searchQuery: 'cylinder | graduated | measuring | burette',
+    wikimediaQuery: 'graduated cylinder',
     categoryGroup: 'glassware'
   },
   {
@@ -176,17 +218,71 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
     labelPt: 'Tubo de Ensaio / Vial / Eppendorf',
     labelEn: 'Test Tube / Vial / Microtube',
     prompt: 'a laboratory glass test tube, HPLC autosampler vial, or plastic Eppendorf microtube',
-    searchQuery: 'tube | vial | eppendorf | centrifuge tube | ampoule',
+    prompts: [
+      'an empty clear glass test tube isolated on white background',
+      'a conical centrifuge tube falcon tube or microcentrifuge eppendorf tube'
+    ],
+    searchQuery: 'tube | vial | eppendorf | centrifuge tube | ampoule | falcon',
     wikimediaQuery: 'test tube',
     categoryGroup: 'glassware'
   },
   {
     id: 'funnel-burette',
-    labelPt: 'Funil / Bureta de Titulação',
-    labelEn: 'Funnel / Burette',
-    prompt: 'a glass separatory funnel, filtration funnel, or titration burette on a stand',
-    searchQuery: 'funnel | burette | titration | filter',
+    labelPt: 'Funil de Büchner / Separação / Bureta',
+    labelEn: 'Büchner Funnel / Separatory Funnel / Burette',
+    prompt: 'a glass or porcelain filtration funnel, separatory funnel, or titration burette on a white background',
+    prompts: [
+      'a white ceramic buchner vacuum filtration funnel with perforated plate',
+      'a glass laboratory funnel with filter paper or conical stem',
+      'a glass separatory funnel with stopcock valve'
+    ],
+    searchQuery: 'funnel | burette | titration | filter | filtration | buechner',
     wikimediaQuery: 'separatory funnel',
+    categoryGroup: 'glassware'
+  },
+  {
+    id: 'wash-bottle',
+    labelPt: 'Pisseta / Frasco Lavador',
+    labelEn: 'Wash Bottle / Reagent Bottle',
+    prompt: 'a plastic laboratory squeeze wash bottle with curved nozzle or glass media reagent bottle with screw cap',
+    prompts: [
+      'a clear glass GL45 laboratory reagent bottle with blue screw cap on white background'
+    ],
+    searchQuery: 'bottle | reagent | media | wash bottle | jar',
+    wikimediaQuery: 'reagent bottle',
+    categoryGroup: 'glassware'
+  },
+  {
+    id: 'stirrer-hotplate',
+    labelPt: 'Agitador Magnético / Chapa Aquecedora',
+    labelEn: 'Magnetic Stirrer / Hot Plate',
+    prompt: 'a laboratory magnetic stirrer hot plate benchtop unit with control knobs and flat ceramic top',
+    prompts: [
+      'a vortex mixer or orbital shaker laboratory apparatus on white background'
+    ],
+    searchQuery: 'stirrer | hotplate | hot plate | shaker | vortex | mixer',
+    wikimediaQuery: 'magnetic stirrer',
+    categoryGroup: 'analytical'
+  },
+  {
+    id: 'rotavap',
+    labelPt: 'Rotavaporador / Destilação',
+    labelEn: 'Rotary Evaporator / Distillation',
+    prompt: 'a rotary evaporator rotavap chemistry distillation apparatus with condenser coil and water bath',
+    prompts: [
+      'a glass laboratory condenser coil distillation setup'
+    ],
+    searchQuery: 'evaporator | distillation | condenser | rotavap | reflux',
+    wikimediaQuery: 'rotary evaporator',
+    categoryGroup: 'analytical'
+  },
+  {
+    id: 'desiccator',
+    labelPt: 'Dessecador / Vidraria de Vácuo',
+    labelEn: 'Desiccator / Vacuum Jar',
+    prompt: 'a round clear glass laboratory vacuum desiccator jar with domed lid and stopcock',
+    searchQuery: 'desiccator | vacuum | jar | glassware',
+    wikimediaQuery: 'laboratory desiccator',
     categoryGroup: 'glassware'
   },
   {
@@ -194,6 +290,9 @@ export const SCIENTIFIC_VISUAL_CONCEPTS: readonly ScientificVisualConcept[] = [
     labelPt: 'Placa de Petri',
     labelEn: 'Petri Dish',
     prompt: 'a round transparent petri dish with agar gel and bacterial colonies',
+    prompts: [
+      'an empty clear round glass or plastic petri dish lid isolated on white'
+    ],
     searchQuery: 'petri | dish | agar | colony | culture',
     wikimediaQuery: 'petri dish',
     categoryGroup: 'glassware'

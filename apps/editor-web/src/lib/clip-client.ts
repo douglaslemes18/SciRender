@@ -1,5 +1,3 @@
-import { SCIENTIFIC_VISUAL_CONCEPTS } from './visual-concepts.js';
-
 export interface ClipProgressEvent {
   status: string;
   file: string;
@@ -53,11 +51,11 @@ function ensureWorker(): Worker {
         if (!handler) return;
         pending.delete(id);
         if (msg['ok']) handler.resolve(msg);
-        else handler.reject(new Error(String(msg['error'] ?? 'CLIP worker error')));
+        else handler.reject(new Error(String(msg['error'] ?? 'SigLIP worker error')));
       }
     };
     worker.onerror = (err) => {
-      const msg = err.message || 'CLIP worker crashed';
+      const msg = err.message || 'SigLIP worker crashed';
       for (const [, h] of pending) h.reject(new Error(msg));
       pending.clear();
     };
@@ -75,17 +73,15 @@ function sendReq(payload: Record<string, unknown>): Promise<Record<string, unkno
 }
 
 /**
- * Lazily initializes open-source CLIP (`Xenova/clip-vit-base-patch32`) inside a Web Worker.
- * Downloads once from Hugging Face Hub CDN and caches permanently in browser Cache API.
+ * Lazily initializes Google SigLIP vision encoder (`Xenova/siglip-base-patch16-224`, int8 ~89.7 MB)
+ * inside a dedicated Web Worker. Cached permanently in the browser Cache API.
+ * Concept text embeddings are precomputed in `/data/siglip-concepts.bin` (saving ~106 MB!).
  */
 export async function initClipEngine(): Promise<'webgpu' | 'wasm'> {
   if (readyDevice) return readyDevice;
   if (initPromise) return initPromise;
 
-  initPromise = sendReq({
-    type: 'init',
-    prompts: SCIENTIFIC_VISUAL_CONCEPTS.map((c) => ({ id: c.id, prompt: c.prompt }))
-  })
+  initPromise = sendReq({ type: 'init' })
     .then((res) => {
       const dev = res['device'] === 'webgpu' ? 'webgpu' : 'wasm';
       readyDevice = dev;
@@ -99,27 +95,26 @@ export async function initClipEngine(): Promise<'webgpu' | 'wasm'> {
   return initPromise;
 }
 
-export async function clipClassifyAndEmbed(
+export async function siglipEmbedImage(
   imageDataUrl: string
-): Promise<{ embedding: number[]; predictions: ClipPrediction[]; device: 'webgpu' | 'wasm' }> {
+): Promise<{ embedding: number[]; device: 'webgpu' | 'wasm' }> {
   const dev = await initClipEngine();
-  const res = await sendReq({ type: 'classify-and-embed', imageDataUrl });
+  const res = await sendReq({ type: 'embed', imageDataUrl });
   return {
     embedding: (res['embedding'] as number[]) ?? [],
-    predictions: (res['predictions'] as ClipPrediction[]) ?? [],
     device: dev
   };
 }
 
+/** Backwards-compatible alias used by incremental IndexedDB indexer. */
 export async function clipEmbedImage(imageDataUrl: string): Promise<number[]> {
-  await initClipEngine();
-  const res = await sendReq({ type: 'embed-only', imageDataUrl });
-  return (res['embedding'] as number[]) ?? [];
+  const { embedding } = await siglipEmbedImage(imageDataUrl);
+  return embedding;
 }
 
 /**
  * Renders any image/SVG URL into a clean 224×224 white-background PNG data URL
- * so CLIP receives consistent studio-normalized inputs regardless of SVG transparency.
+ * so SigLIP receives studio-normalized inputs identical to the offline DB index.
  */
 export async function rasterizeUrlToDataUrl(url: string, size = 224): Promise<string> {
   const img = new Image();
@@ -128,7 +123,7 @@ export async function rasterizeUrlToDataUrl(url: string, size = 224): Promise<st
   }
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();
-    img.onerror = () => reject(new Error('Failed to load image for CLIP'));
+    img.onerror = () => reject(new Error('Failed to load image for SigLIP'));
     img.src = url;
   });
   const canvas = document.createElement('canvas');

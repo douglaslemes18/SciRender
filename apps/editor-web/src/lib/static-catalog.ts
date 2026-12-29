@@ -356,3 +356,25 @@ export async function searchStaticCatalog(params: {
   const slice = matched.slice(offset, offset + limit).map((m) => recordToCatalogItem(m.rec));
   return { total: optimisticTotal ?? matched.length, items: slice };
 }
+
+/**
+ * Resolves exact canonical `CatalogItem` objects by ID from the core static shard
+ * (preserves full author, license, ShareAlike flag, DOI, tags, and valid SVG URLs).
+ */
+export async function getStaticCatalogItemsByIds(ids: readonly string[]): Promise<Map<string, CatalogItem>> {
+  const out = new Map<string, CatalogItem>();
+  if (ids.length === 0) return out;
+  const manifest = await ensureManifest();
+  const coreEntry = manifest.shards.find((s) => s.id === 'core') ?? manifest.shards[0];
+  if (!coreEntry) return out;
+  const coreItems = await ensureShard(coreEntry);
+  const want = new Set(ids);
+  for (let i = 0; i < coreItems.length; i++) {
+    const rec = coreItems[i]!.rec;
+    if (want.has(rec.id)) {
+      out.set(rec.id, recordToCatalogItem(rec));
+      if (out.size === want.size) break;
+    }
+  }
+  return out;
+}
