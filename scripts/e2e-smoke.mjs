@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const BASE_URL = (process.env.E2E_BASE_URL || 'http://127.0.0.1:4321').replace(/\/$/, '');
 const CDP_PORT = Number(process.env.E2E_CDP_PORT || 9511);
@@ -76,20 +78,36 @@ async function run() {
   const chrome = findChrome();
   assert(Boolean(chrome), 'Chrome/Chromium binary not found (set CHROME_PATH)');
 
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scirender-e2e-'));
   const args = [
     '--headless=new',
     `--remote-debugging-port=${CDP_PORT}`,
+    '--remote-debugging-address=127.0.0.1',
+    `--user-data-dir=${userDataDir}`,
     '--no-first-run',
+    '--no-default-browser-check',
     '--no-sandbox',
     '--disable-setuid-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
+    '--disable-gpu-sandbox',
+    '--disable-crash-reporter',
+    '--disable-extensions',
     'about:blank',
   ];
-  const proc = spawn(chrome, args, { stdio: 'ignore' });
+  let stderrBuf = '';
+  let exitCode = null;
+  const proc = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  proc.stderr?.on('data', (chunk) => {
+    stderrBuf = (stderrBuf + chunk.toString()).slice(-1200);
+  });
+  proc.on('exit', (code) => {
+    exitCode = code;
+  });
   try {
     let target;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 80; i++) {
+      if (exitCode !== null) break;
       await sleep(250);
       try {
         const list = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
@@ -99,7 +117,10 @@ async function run() {
         // waiting for debugger
       }
     }
-    assert(Boolean(target), `Could not attach to Chrome CDP on port ${CDP_PORT}`);
+    assert(
+      Boolean(target),
+      `Could not attach to Chrome CDP on port ${CDP_PORT} (bin=${chrome}, exit=${exitCode}${stderrBuf ? `, stderr=${stderrBuf.trim()}` : ''})`
+    );
 
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((res, rej) => {
@@ -194,7 +215,8 @@ async function run() {
     assert(cdp.errors.length === 0, `Runtime/console errors: ${cdp.errors.join(' | ')}`);
     console.log('PASS E2E smoke complete — 0 errors');
   } finally {
-    proc.kill();
+    try { proc.kill(); } catch {}
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   }
 }
 
