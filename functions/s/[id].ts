@@ -12,7 +12,7 @@ export async function onRequestGet(context: {
   const id = Array.isArray(context.params.id) ? context.params.id[0] ?? '' : context.params.id ?? '';
   const origin = new URL(context.request.url).origin;
   if (!VALID_ID_RE.test(id)) {
-    return Response.redirect(`${origin}/`, 302);
+    return Response.redirect(`${origin}/editor`, 302);
   }
-  return Response.redirect(`${origin}/?share=${encodeURIComponent(id)}`, 302);
+  return Response.redirect(`${origin}/editor?share=${encodeURIComponent(id)}`, 302);
 }

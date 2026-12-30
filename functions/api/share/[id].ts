@@ -48,8 +48,26 @@ export async function onRequestGet(context: {
         { status: 404, headers: { ...headers, 'Cache-Control': 'no-store' } }
       );
     }
-    const doc = JSON.parse(raw) as unknown;
-    return new Response(JSON.stringify({ ok: true, id, doc }), { status: 200, headers });
+    const parsed = JSON.parse(raw) as unknown;
+    // Support both v2 envelope ({ v: 2, doc, assets? }) and legacy bare SceneGraph records
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      'doc' in parsed
+    ) {
+      const envObj = parsed as { doc: unknown; assets?: Record<string, string> };
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          id,
+          doc: envObj.doc,
+          ...(envObj.assets && typeof envObj.assets === 'object' ? { assets: envObj.assets } : {})
+        }),
+        { status: 200, headers }
+      );
+    }
+    return new Response(JSON.stringify({ ok: true, id, doc: parsed }), { status: 200, headers });
   } catch {
     return new Response(JSON.stringify({ ok: false, error: 'Erro ao ler figura compartilhada.' }), {
       status: 500,

@@ -81,7 +81,7 @@ import {
 } from '../lib/local-db.js';
 import { getCurrentLocale } from '../lib/i18n.js';
 import { sanitizeSvgClient } from '../lib/sanitize-svg.js';
-import { loadStaticSources, searchStaticCatalog } from '../lib/static-catalog.js';
+import { getStaticCatalogItemsByIds, loadStaticSources, searchStaticCatalog } from '../lib/static-catalog.js';
 import type { ProcessedUserUpload } from '../lib/upload-sanitizer.js';
 
 export interface SourceStatus {
@@ -348,7 +348,7 @@ interface EditorStore {
   scheduleAutoSave: () => void;
   flushAutoSave: () => Promise<void>;
   resetNewDocument: () => Promise<void>;
-  loadScifigDocument: (doc: SceneGraph) => void;
+  loadScifigDocument: (doc: SceneGraph, incomingAssets?: Readonly<Record<string, string>>) => void;
   updateDocumentMeta: (partial: {
     title?: string;
     unit?: PhysicalUnit;
@@ -1721,35 +1721,114 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       get().scheduleAutoSave();
     },
 
-    loadScifigDocument: (nextDoc) => {
+    loadScifigDocument: (nextDoc, incomingAssets) => {
+      // Sanitize any incoming embedded SVG assets before storing (defense in depth)
+      const cleanIncoming: Record<string, string> = {};
+      if (incomingAssets) {
+        for (const [assetId, raw] of Object.entries(incomingAssets)) {
+          if (typeof raw !== 'string' || !raw.toLowerCase().includes('<svg')) continue;
+          try {
+            const clean = sanitizeSvgClient(raw);
+            if (clean && clean.toLowerCase().includes('<svg')) {
+              cleanIncoming[assetId] = clean;
+            }
+          } catch {
+            // Skip invalid SVG asset without breaking scene hydration
+          }
+        }
+      }
+
       get().commandManager.reset(nextDoc);
-      set({
+      set((s) => ({
         doc: get().commandManager.getState(),
         history: get().commandManager.getHistoryInfo(),
+        svgAssets: Object.keys(cleanIncoming).length > 0 ? { ...s.svgAssets, ...cleanIncoming } : s.svgAssets,
+        bitmapVersion: s.bitmapVersion + 1,
         selectedNodeId: null,
         selectedNodeIds: [],
+        activeEndpoint: null,
+        editingAnchorsNodeId: null,
+        bgEditor: null,
+        tool: 'select',
         mode: 'workspace',
         camera: { x: 64, y: 44, zoom: 1 },
         statusMessage: `Arquivo "${nextDoc.document.title}.scifig" aberto com sucesso.`
-      });
+      }));
       if (typeof window !== 'undefined') {
         requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('scirender:fit')));
       }
       get().scheduleAutoSave();
-      // Fetch any catalog assets missing locally
+
+      // Hydrate any missing catalog assets (IndexedDB -> static catalog shards -> local dev API fallback)
+      const missingIds: string[] = [];
+      const seenMissing = new Set<string>();
       for (const id of nextDoc.nodeOrder) {
         const node = nextDoc.nodes[id];
-        if (node && node.type === 'icon' && !get().svgAssets[node.assetId] && !node.assetId.startsWith('upload_')) {
-          void fetch(apiUrl(`/api/catalog/assets/${encodeURIComponent(node.assetId)}/svg`))
-            .then((r) => (r.ok ? r.text() : null))
-            .then((txt) => {
-              if (!txt) return;
-              const clean = sanitizeSvgClient(txt);
-              set((s) => ({ svgAssets: { ...s.svgAssets, [node.assetId]: clean } }));
-              void cacheSvgLocal(node.assetId, clean);
-            })
-            .catch(() => {});
-        }
+        if (!node || node.type !== 'icon') continue;
+        if (get().svgAssets[node.assetId] || seenMissing.has(node.assetId)) continue;
+        seenMissing.add(node.assetId);
+        missingIds.push(node.assetId);
+      }
+
+      if (missingIds.length > 0) {
+        void (async () => {
+          const stillMissing: string[] = [];
+          for (const assetId of missingIds) {
+            try {
+              const cached = await getCachedSvgLocal(assetId);
+              if (cached) {
+                const clean = sanitizeSvgClient(cached);
+                set((s) => ({
+                  svgAssets: { ...s.svgAssets, [assetId]: clean },
+                  bitmapVersion: s.bitmapVersion + 1
+                }));
+                continue;
+              }
+            } catch {
+              // IndexedDB unavailable (private mode) — continue to static catalog
+            }
+            if (!assetId.startsWith('upload_')) {
+              stillMissing.push(assetId);
+            }
+          }
+
+          if (stillMissing.length === 0) return;
+
+          // Resolve via static catalog shards first (works on Cloudflare Pages static hosting!)
+          let resolvedMap = new Map<string, CatalogItem>();
+          try {
+            resolvedMap = await getStaticCatalogItemsByIds(stillMissing);
+          } catch {
+            // Static catalog unavailable — fall through to dev API
+          }
+
+          for (const assetId of stillMissing) {
+            const catItem = resolvedMap.get(assetId);
+            if (catItem) {
+              try {
+                await get().fetchNormalizedSvg(catItem);
+                set((s) => ({ bitmapVersion: s.bitmapVersion + 1 }));
+                continue;
+              } catch {
+                // Fall through to dev API
+              }
+            }
+            // Fallback for local Express dev server
+            try {
+              const res = await fetch(apiUrl(`/api/catalog/assets/${encodeURIComponent(assetId)}/svg`));
+              if (res.ok) {
+                const clean = sanitizeSvgClient(await res.text());
+                set((s) => ({
+                  svgAssets: { ...s.svgAssets, [assetId]: clean },
+                  bitmapVersion: s.bitmapVersion + 1
+                }));
+                void cacheSvgLocal(assetId, clean);
+              }
+            } catch {
+              // Offline or unavailable
+            }
+          }
+        })();
       }
     },
 

@@ -115,7 +115,7 @@ import { getByokVaultSummaryLabel, useByokVault } from './lib/ai-client.js';
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
-import { decodeSceneFromShareHash, fetchSharedSceneById } from './lib/share-link.js';
+import { decodeSharePayloadFromHash, fetchSharedPayloadById } from './lib/share-link.js';
 import { matchesShortcut, shortcutsEqual, useShortcuts } from './lib/shortcuts.js';
 import { ThemeToggle } from './lib/theme.js';
 import { processUploadedImageFile, processUploadedSvgFile } from './lib/upload-sanitizer.js';
@@ -463,7 +463,7 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
         const params = new URLSearchParams(window.location.search);
         const shareId = params.get('share');
         if (shareId) {
-          const sharedDoc = await fetchSharedSceneById(shareId);
+          const shared = await fetchSharedPayloadById(shareId);
           params.delete('share');
           const nextSearch = params.toString();
           window.history.replaceState(
@@ -471,12 +471,14 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             '',
             `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
           );
-          if (sharedDoc) {
-            loadScifigDocument(sharedDoc);
+          if (shared) {
+            setNewFigureOpen(false);
+            setTool('select');
+            loadScifigDocument(shared.doc, shared.assets);
             setStatus(
               document.documentElement.lang === 'en'
-                ? `Shared figure “${sharedDoc.document.title}” loaded.`
-                : `Figura compartilhada “${sharedDoc.document.title}” aberta.`
+                ? `Shared figure “${shared.doc.document.title}” loaded.`
+                : `Figura compartilhada “${shared.doc.document.title}” aberta.`
             );
             return;
           }
@@ -487,14 +489,16 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
           );
         }
         if (window.location.hash.startsWith('#fig=')) {
-          const shared = await decodeSceneFromShareHash(window.location.hash);
+          const shared = await decodeSharePayloadFromHash(window.location.hash);
           if (shared) {
-            loadScifigDocument(shared);
+            setNewFigureOpen(false);
+            setTool('select');
+            loadScifigDocument(shared.doc, shared.assets);
             window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
             setStatus(
               document.documentElement.lang === 'en'
-                ? `Shared figure “${shared.document.title}” loaded locally.`
-                : `Figura compartilhada “${shared.document.title}” aberta localmente.`
+                ? `Shared figure “${shared.doc.document.title}” loaded locally.`
+                : `Figura compartilhada “${shared.doc.document.title}” aberta localmente.`
             );
             return;
           }

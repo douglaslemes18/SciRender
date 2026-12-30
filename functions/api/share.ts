@@ -17,7 +17,7 @@ interface Env {
   SHARE_KV?: KvNamespaceBinding;
 }
 
-const MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KB max per shared figure
+const MAX_PAYLOAD_BYTES = 1024 * 1024; // 1 MB max per shared figure (doc + embedded SVG/raster assets)
 const SHARE_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQ = 15;
@@ -135,16 +135,16 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  let body: { doc?: unknown };
+  let body: { doc?: unknown; assets?: unknown };
   try {
     const raw = await request.text();
     if (raw.length > MAX_PAYLOAD_BYTES) {
       return new Response(
-        JSON.stringify({ ok: false, error: 'Figura muito grande para link curto (máx. 256 KB). Exporte em .scifig.' }),
+        JSON.stringify({ ok: false, error: 'Figura muito grande para link curto (máx. 1 MB). Exporte em .scifig.' }),
         { status: 413, headers }
       );
     }
-    body = JSON.parse(raw) as { doc?: unknown };
+    body = JSON.parse(raw) as { doc?: unknown; assets?: unknown };
   } catch {
     return new Response(JSON.stringify({ ok: false, error: 'JSON inválido.' }), {
       status: 400,
@@ -160,10 +160,33 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     );
   }
 
-  const serialized = JSON.stringify(parsed.data);
+  // Only keep portable SVG strings for assetIds actually referenced by icon nodes in the scene
+  const referencedIds = new Set<string>();
+  for (const id of parsed.data.nodeOrder) {
+    const node = parsed.data.nodes[id];
+    if (node && node.type === 'icon') {
+      referencedIds.add(node.assetId);
+    }
+  }
+  const cleanAssets: Record<string, string> = {};
+  if (body.assets && typeof body.assets === 'object' && !Array.isArray(body.assets)) {
+    for (const [assetId, val] of Object.entries(body.assets as Record<string, unknown>)) {
+      if (!referencedIds.has(assetId)) continue;
+      if (typeof val !== 'string') continue;
+      const trimmed = val.trim();
+      if (!trimmed.toLowerCase().includes('<svg')) continue;
+      cleanAssets[assetId] = val;
+    }
+  }
+
+  const storedEnvelope =
+    Object.keys(cleanAssets).length > 0
+      ? { v: 2 as const, doc: parsed.data, assets: cleanAssets }
+      : { v: 2 as const, doc: parsed.data };
+  const serialized = JSON.stringify(storedEnvelope);
   if (serialized.length > MAX_PAYLOAD_BYTES) {
     return new Response(
-      JSON.stringify({ ok: false, error: 'Figura muito grande para link curto (máx. 256 KB).' }),
+      JSON.stringify({ ok: false, error: 'Figura muito grande para link curto (máx. 1 MB).' }),
       { status: 413, headers }
     );
   }

@@ -15,18 +15,27 @@ function Router() {
   const { locale } = useI18n();
   const [loc, setLoc] = useState(() => ({
     pathname: window.location.pathname,
-    search: window.location.search
+    search: window.location.search,
+    hash: window.location.hash
   }));
 
   useEffect(() => {
-    const onPop = () => setLoc({ pathname: window.location.pathname, search: window.location.search });
+    const onPop = () =>
+      setLoc({
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash
+      });
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  const hasShareTarget =
+    new URLSearchParams(loc.search).has('share') || loc.hash.startsWith('#fig=');
+  const isEditorRoute = loc.pathname.startsWith('/editor') || hasShareTarget;
+
   useEffect(() => {
-    const isEditor = loc.pathname.startsWith('/editor');
-    if (isEditor) {
+    if (isEditorRoute) {
       document.title =
         locale === 'en'
           ? 'SciRender Studio — Scientific Illustration Editor'
@@ -37,15 +46,15 @@ function Router() {
           ? 'SciRender — Free BioRender Alternative | Scientific Illustration Studio'
           : 'SciRender — Alternativa Gratuita ao BioRender | Estúdio de Ilustração Científica';
     }
-  }, [loc.pathname, locale]);
+  }, [isEditorRoute, locale]);
 
   const navigate = (nextUrl: string) => {
     window.history.pushState({}, '', nextUrl);
     const parsed = new URL(nextUrl, window.location.origin);
-    setLoc({ pathname: parsed.pathname, search: parsed.search });
+    setLoc({ pathname: parsed.pathname, search: parsed.search, hash: parsed.hash });
   };
 
-  if (loc.pathname.startsWith('/editor')) {
+  if (isEditorRoute) {
     const params = new URLSearchParams(loc.search);
     const initialTemplateId = params.get('template');
     return (

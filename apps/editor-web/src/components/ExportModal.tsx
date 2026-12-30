@@ -71,6 +71,8 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
     ratioPct?: number;
     expiresInDays?: number;
     tooLong?: boolean;
+    embeddedAssetsCount?: number;
+    omittedAssetsCount?: number;
     copied: boolean;
     error?: string;
   } | null>(null);
@@ -717,7 +719,7 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                   disabled={shareBusy !== null}
                   onClick={() => {
                     setShareBusy('short');
-                    void createShortShareUrl(doc)
+                    void createShortShareUrl(doc, svgAssets)
                       .then(async (res) => {
                         if (!res.ok) {
                           setShareState({
@@ -744,6 +746,8 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                           url: res.url,
                           mode: 'short',
                           expiresInDays: res.expiresInDays,
+                          embeddedAssetsCount: res.embeddedAssetsCount,
+                          omittedAssetsCount: res.omittedAssets.length,
                           copied: copiedOk
                         });
                         setStatus(
@@ -774,7 +778,7 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                   disabled={shareBusy !== null}
                   onClick={() => {
                     setShareBusy('hash');
-                    void buildShareUrl(doc)
+                    void buildShareUrl(doc, svgAssets)
                       .then(async (res) => {
                         let copiedOk = false;
                         try {
@@ -792,6 +796,8 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                           mode: 'hash',
                           ratioPct: res.ratioPct,
                           tooLong: res.tooLong,
+                          embeddedAssetsCount: res.embeddedAssetsCount,
+                          omittedAssetsCount: res.omittedAssets.length,
                           copied: copiedOk
                         });
                         setStatus(
@@ -854,6 +860,13 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                     </span>
                   )}
                 </div>
+                {(shareState.omittedAssetsCount ?? 0) > 0 && (
+                  <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-900">
+                    {en
+                      ? `${shareState.omittedAssetsCount} large asset(s) were omitted from the link (catalog icons re-download automatically; for large pasted images use Short link or .scifig).`
+                      : `${shareState.omittedAssetsCount} ativo(s) grande(s) ficaram fora do link (ícones do catálogo recarregam sozinhos; para imagens coladas grandes use Link curto ou .scifig).`}
+                  </p>
+                )}
               </div>
             )}
           </div>

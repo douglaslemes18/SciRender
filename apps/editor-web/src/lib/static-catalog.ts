@@ -358,22 +358,33 @@ export async function searchStaticCatalog(params: {
 }
 
 /**
- * Resolves exact canonical `CatalogItem` objects by ID from the core static shard
- * (preserves full author, license, ShareAlike flag, DOI, tags, and valid SVG URLs).
+ * Resolves exact canonical `CatalogItem` objects by ID across static catalog shards
+ * (searches priority-0/core first, then remaining shards only if IDs are still missing).
  */
 export async function getStaticCatalogItemsByIds(ids: readonly string[]): Promise<Map<string, CatalogItem>> {
   const out = new Map<string, CatalogItem>();
   if (ids.length === 0) return out;
   const manifest = await ensureManifest();
-  const coreEntry = manifest.shards.find((s) => s.id === 'core') ?? manifest.shards[0];
-  if (!coreEntry) return out;
-  const coreItems = await ensureShard(coreEntry);
   const want = new Set(ids);
-  for (let i = 0; i < coreItems.length; i++) {
-    const rec = coreItems[i]!.rec;
-    if (want.has(rec.id)) {
-      out.set(rec.id, recordToCatalogItem(rec));
-      if (out.size === want.size) break;
+  const orderedShards = [...manifest.shards].sort((a, b) => {
+    if (a.id === 'core') return -1;
+    if (b.id === 'core') return 1;
+    return (a.priority ?? 9) - (b.priority ?? 9);
+  });
+
+  for (const shardEntry of orderedShards) {
+    if (out.size >= want.size) break;
+    try {
+      const items = await ensureShard(shardEntry);
+      for (let i = 0; i < items.length; i++) {
+        const rec = items[i]!.rec;
+        if (want.has(rec.id) && !out.has(rec.id)) {
+          out.set(rec.id, recordToCatalogItem(rec));
+          if (out.size >= want.size) break;
+        }
+      }
+    } catch {
+      // Ignore individual shard failure and continue searching others
     }
   }
   return out;
