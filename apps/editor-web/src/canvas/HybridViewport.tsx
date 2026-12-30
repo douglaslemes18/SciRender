@@ -170,6 +170,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const dragTo = useEditorStore((s) => s.dragTo);
   const dragSelectionBy = useEditorStore((s) => s.dragSelectionBy);
   const resizeTo = useEditorStore((s) => s.resizeTo);
+  const scaleSelectionFromSnapshot = useEditorStore((s) => s.scaleSelectionFromSnapshot);
   const endDrag = useEditorStore((s) => s.endDrag);
   const insertNodeIntoConnector = useEditorStore((s) => s.insertNodeIntoConnector);
   const unlinkNodeConnectors = useEditorStore((s) => s.unlinkNodeConnectors);
@@ -303,6 +304,35 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         startY: number;
         startW: number;
         startH: number;
+      }
+    | {
+        kind: 'resize-selection';
+        corner: 'nw' | 'ne' | 'sw' | 'se';
+        anchorX: number;
+        anchorY: number;
+        startBoxW: number;
+        startBoxH: number;
+        starts: Record<
+          string,
+          {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            fontSizePt?: number;
+            cornerRadius?: number;
+            points?: Point2D[];
+            spacing?: number;
+            sx?: number;
+            sy?: number;
+            tx?: number;
+            ty?: number;
+            cps?: Point2D[];
+            freeSrc?: boolean;
+            freeTgt?: boolean;
+            scaleCtrl?: boolean;
+          }
+        >;
       }
     | { kind: 'drag-annotation'; annId: string; startClientX: number; startClientY: number; startX: number; startY: number }
     | { kind: 'drag-endpoint'; connId: string; end: 'source' | 'target' }
@@ -1503,6 +1533,17 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       setMarquee({ x1: act.startWorldX, y1: act.startWorldY, x2: wx, y2: wy });
       return;
     }
+    if (act.kind === 'resize-selection' && rect) {
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      const curW = Math.max(12, Math.abs(wx - act.anchorX));
+      const curH = Math.max(12, Math.abs(wy - act.anchorY));
+      const fx = act.startBoxW > 1 ? curW / act.startBoxW : 1;
+      const fy = act.startBoxH > 1 ? curH / act.startBoxH : 1;
+      const factor = Math.max(0.15, Math.min(6, Math.max(fx, fy)));
+      scaleSelectionFromSnapshot(act.starts, factor, act.anchorX, act.anchorY);
+      return;
+    }
     if (act.kind === 'drag-bezier' && rect) {
       const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
       const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
@@ -1515,6 +1556,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       act.kind === 'drag-endpoint' ||
       act.kind === 'drag-custom-anchor' ||
       act.kind === 'drag-guide' ||
+      act.kind === 'resize-selection' ||
       act.kind === 'draw-connector' ||
       act.kind === 'draw-brush'
     ) {
@@ -1831,6 +1873,9 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         }
       }
       setActiveGuideDrag(null);
+    }
+    if (act.kind === 'resize-selection') {
+      endDrag();
     }
     if (act.kind === 'drag-custom-anchor') {
       endDrag();
@@ -2560,6 +2605,163 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
             </div>
           );
         })}
+
+        {/* Combined multi-selection bounding box with 4 draggable corner resize handles */}
+        {selectedNodeIds.length > 1 && (() => {
+          const selSet = new Set(selectedNodeIds);
+          const scalableNodes = selectedNodeIds
+            .map((sid) => doc.nodes[sid])
+            .filter(
+              (sn): sn is SceneNode =>
+                Boolean(
+                  sn &&
+                    sn.visible &&
+                    !sn.locked &&
+                    !sn.sizeLocked &&
+                    sn.type !== 'connector' &&
+                    (!sn.parentId || !selSet.has(sn.parentId))
+                )
+            );
+          if (scalableNodes.length === 0) return null;
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const sn of scalableNodes) {
+            minX = Math.min(minX, sn.x);
+            minY = Math.min(minY, sn.y);
+            maxX = Math.max(maxX, sn.x + sn.width);
+            maxY = Math.max(maxY, sn.y + sn.height);
+          }
+          if (!Number.isFinite(minX)) return null;
+          const bw = Math.max(12, maxX - minX);
+          const bh = Math.max(12, maxY - minY);
+          const hs = (size.width < 768 ? 13 : 9) / camera.zoom;
+
+          const startMultiResize = (
+            e: React.PointerEvent<HTMLDivElement>,
+            corner: 'nw' | 'ne' | 'sw' | 'se'
+          ) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            const anchorX = corner.includes('w') ? maxX : minX;
+            const anchorY = corner.includes('n') ? maxY : minY;
+            const starts: Record<
+              string,
+              {
+                x: number;
+                y: number;
+                width: number;
+                height: number;
+                fontSizePt?: number;
+                cornerRadius?: number;
+                points?: Point2D[];
+                spacing?: number;
+                sx?: number;
+                sy?: number;
+                tx?: number;
+                ty?: number;
+                cps?: Point2D[];
+                freeSrc?: boolean;
+                freeTgt?: boolean;
+                scaleCtrl?: boolean;
+              }
+            > = {};
+            for (const sn of scalableNodes) {
+              starts[sn.id] = {
+                x: sn.x,
+                y: sn.y,
+                width: sn.width,
+                height: sn.height,
+                ...(sn.type === 'text' ? { fontSizePt: sn.fontSizePt } : {}),
+                ...(sn.type === 'shape' ? { cornerRadius: sn.cornerRadius } : {}),
+                ...(sn.type === 'pathBrush'
+                  ? { points: sn.points.map((p) => ({ ...p })), spacing: sn.spacing }
+                  : {})
+              };
+            }
+            for (const sid of selectedNodeIds) {
+              const cn = doc.nodes[sid];
+              if (!cn || cn.type !== 'connector' || !cn.visible || cn.locked) continue;
+              const freeSrc = !cn.sourceAnchor.nodeId;
+              const freeTgt = !cn.targetAnchor.nodeId;
+              const scaleCtrl =
+                (!cn.sourceAnchor.nodeId || selSet.has(cn.sourceAnchor.nodeId)) &&
+                (!cn.targetAnchor.nodeId || selSet.has(cn.targetAnchor.nodeId));
+              starts[cn.id] = {
+                x: cn.x,
+                y: cn.y,
+                width: cn.width,
+                height: cn.height,
+                freeSrc,
+                freeTgt,
+                scaleCtrl,
+                sx: cn.sourceAnchor.x,
+                sy: cn.sourceAnchor.y,
+                tx: cn.targetAnchor.x,
+                ty: cn.targetAnchor.y,
+                cps: cn.controlPoints.map((p) => ({ ...p }))
+              };
+            }
+            commandManager.beginTransaction('Redimensionar seleção');
+            interactionRef.current = {
+              kind: 'resize-selection',
+              corner,
+              anchorX,
+              anchorY,
+              startBoxW: bw,
+              startBoxH: bh,
+              starts
+            };
+            containerRef.current?.setPointerCapture(e.pointerId);
+          };
+
+          const corners: ReadonlyArray<{ corner: 'nw' | 'ne' | 'sw' | 'se'; cursor: string }> = [
+            { corner: 'nw', cursor: 'nwse-resize' },
+            { corner: 'ne', cursor: 'nesw-resize' },
+            { corner: 'sw', cursor: 'nesw-resize' },
+            { corner: 'se', cursor: 'nwse-resize' }
+          ];
+
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                left: minX,
+                top: minY,
+                width: bw,
+                height: bh,
+                border: `${1.6 / camera.zoom}px solid #0b6e66`,
+                borderRadius: 3 / camera.zoom,
+                boxShadow: `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.75)`,
+                pointerEvents: 'none'
+              }}
+            >
+              {corners.map(({ corner, cursor }) => (
+                <div
+                  key={`ms-${corner}`}
+                  role="button"
+                  aria-label={en ? 'Drag to expand or shrink selection' : 'Arraste para expandir ou diminuir a seleção'}
+                  title={en ? 'Drag corner to resize all selected items' : 'Arraste o canto para expandir ou diminuir todos os itens'}
+                  onPointerDown={(e) => startMultiResize(e, corner)}
+                  style={{
+                    position: 'absolute',
+                    width: hs,
+                    height: hs,
+                    background: '#ffffff',
+                    border: `${2 / camera.zoom}px solid #0b6e66`,
+                    borderRadius: 2 / camera.zoom,
+                    boxShadow: `0 1px ${4 / camera.zoom}px rgba(15,23,42,0.25)`,
+                    pointerEvents: 'auto',
+                    cursor,
+                    ...(corner.includes('n') ? { top: -hs / 2 } : { bottom: -hs / 2 }),
+                    ...(corner.includes('w') ? { left: -hs / 2 } : { right: -hs / 2 })
+                  }}
+                />
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Dedicated Custom Anchor Edit Mode (crosshair + add/drag/delete + replicate to all!) */}
         {editingAnchorsNodeId && (() => {

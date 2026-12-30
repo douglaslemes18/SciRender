@@ -481,6 +481,34 @@ interface EditorStore {
     dy: number
   ) => void;
   resizeTo: (nodeId: string, x: number, y: number, width: number, height: number) => void;
+  scaleSelectionFromSnapshot: (
+    starts: Readonly<
+      Record<
+        string,
+        {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+          fontSizePt?: number;
+          cornerRadius?: number;
+          points?: Point2D[];
+          spacing?: number;
+          sx?: number;
+          sy?: number;
+          tx?: number;
+          ty?: number;
+          cps?: Point2D[];
+          freeSrc?: boolean;
+          freeTgt?: boolean;
+          scaleCtrl?: boolean;
+        }
+      >
+    >,
+    factor: number,
+    anchorX: number,
+    anchorY: number
+  ) => void;
   endDrag: () => void;
   insertNodeIntoConnector: (connId: string, nodeId: string) => boolean;
   unlinkNodeConnectors: (nodeId: string) => 'reconnected' | 'detached' | 'none';
@@ -3934,6 +3962,56 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     endDrag: () => {
       const next = get().commandManager.commitTransaction();
       commitDoc(next, { snapGuides: [] });
+    },
+
+    scaleSelectionFromSnapshot: (starts, rawFactor, anchorX, anchorY) => {
+      const factor = Math.max(0.15, Math.min(6, rawFactor));
+      const next = get().commandManager.updateTransaction((draft) => {
+        const touched = new Set<string>();
+        for (const [id, st] of Object.entries(starts)) {
+          const n = draft.nodes[id];
+          if (!n || !n.visible || n.locked) continue;
+          if (n.type === 'connector') {
+            if (st.freeSrc && st.sx !== undefined && st.sy !== undefined) {
+              n.sourceAnchor.x = Math.round((anchorX + (st.sx - anchorX) * factor) * 10) / 10;
+              n.sourceAnchor.y = Math.round((anchorY + (st.sy - anchorY) * factor) * 10) / 10;
+            }
+            if (st.freeTgt && st.tx !== undefined && st.ty !== undefined) {
+              n.targetAnchor.x = Math.round((anchorX + (st.tx - anchorX) * factor) * 10) / 10;
+              n.targetAnchor.y = Math.round((anchorY + (st.ty - anchorY) * factor) * 10) / 10;
+            }
+            if (st.scaleCtrl && st.cps && st.cps.length > 0) {
+              n.controlPoints = st.cps.map((pt) => ({
+                x: Math.round((anchorX + (pt.x - anchorX) * factor) * 10) / 10,
+                y: Math.round((anchorY + (pt.y - anchorY) * factor) * 10) / 10
+              }));
+            }
+            recomputeConnectorBounds(n);
+            continue;
+          }
+          if (n.sizeLocked) continue;
+          n.x = Math.round((anchorX + (st.x - anchorX) * factor) * 10) / 10;
+          n.y = Math.round((anchorY + (st.y - anchorY) * factor) * 10) / 10;
+          n.width = Math.max(8, Math.round(st.width * factor * 10) / 10);
+          n.height = Math.max(8, Math.round(st.height * factor * 10) / 10);
+          if (n.type === 'text' && st.fontSizePt !== undefined) {
+            n.fontSizePt = Math.max(3, Math.min(200, Math.round(st.fontSizePt * factor * 10) / 10));
+          } else if (n.type === 'shape' && st.cornerRadius !== undefined) {
+            n.cornerRadius = Math.max(0, Math.round(st.cornerRadius * factor * 10) / 10);
+          } else if (n.type === 'pathBrush' && st.points) {
+            n.points = st.points.map((pt) => ({
+              x: Math.round((anchorX + (pt.x - anchorX) * factor) * 10) / 10,
+              y: Math.round((anchorY + (pt.y - anchorY) * factor) * 10) / 10
+            }));
+            if (st.spacing !== undefined) n.spacing = Math.max(2, Math.round(st.spacing * factor * 10) / 10);
+          }
+          touched.add(id);
+        }
+        if (touched.size > 0) {
+          syncAnchoredConnectors(draft, touched);
+        }
+      });
+      set({ doc: next, history: get().commandManager.getHistoryInfo() });
     },
 
     insertNodeIntoConnector: (connId, nodeId) => {
