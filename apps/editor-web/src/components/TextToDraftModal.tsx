@@ -816,10 +816,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     }
     setBatchItems(merged);
     setActiveView('review');
-    const toGenerate = merged.filter((it) => it.variants.length === 0 && it.decision !== 'box' && it.decision !== 'catalog');
-    if (toGenerate.length > 0) {
-      void runQueueForItems(toGenerate);
-    }
+    // Let the user choose the visual style (and edit any analogy/prompt) BEFORE starting generation!
   };
 
   const handleRegenerateOne = (entityId: string) => {
@@ -848,7 +845,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
 
   const handleChangeGlobalStyle = (style: SvgStyleId) => {
     setBatchStyle(style);
-    setBatchItems((prev) => prev.map((it) => (it.variants.length === 0 ? { ...it, style } : it)));
+    setBatchItems((prev) => prev.map((it) => (it.decision !== 'approved' ? { ...it, style } : it)));
   };
 
   if (!open) return null;

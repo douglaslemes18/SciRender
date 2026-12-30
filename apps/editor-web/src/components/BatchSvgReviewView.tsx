@@ -42,11 +42,11 @@ interface BatchSvgReviewViewProps {
   inserting: boolean;
 }
 
-const STYLE_LABELS: ReadonlyArray<{ id: SvgStyleId; pt: string; en: string }> = [
-  { id: 'flat', pt: 'Flat', en: 'Flat' },
-  { id: 'lineart', pt: 'Traço', en: 'Line' },
-  { id: 'isometric', pt: 'Isométrico', en: 'Iso' },
-  { id: 'schematic', pt: 'Esquemático', en: 'Schema' }
+const STYLE_LABELS: ReadonlyArray<{ id: SvgStyleId; pt: string; en: string; descPt: string; descEn: string }> = [
+  { id: 'flat', pt: 'Flat', en: 'Flat', descPt: 'BioRender suave', descEn: 'Soft BioRender' },
+  { id: 'lineart', pt: 'Traço', en: 'Line', descPt: 'Line art P&B', descEn: 'Crisp B&W lines' },
+  { id: 'isometric', pt: 'Isométrico', en: 'Iso', descPt: '2.5D camadas', descEn: '2.5D layered' },
+  { id: 'schematic', pt: 'Esquemático', en: 'Schema', descPt: 'Livro-texto', descEn: 'Textbook style' }
 ];
 
 const CHECKER_BG: React.CSSProperties = {
@@ -166,6 +166,61 @@ export function BatchSvgReviewView({
 
       {/* Scrollable body */}
       <div className="sf-modal-body sf-scroll min-h-0 flex-1 space-y-3 p-3.5 sm:p-5">
+        {/* Pre-generation style picker (asked BEFORE spending API calls!) */}
+        {!running && stats.missing > 0 && (
+          <div className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/45 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  {en
+                    ? 'Choose the visual style before generating'
+                    : 'Escolha o estilo visual antes de gerar'}
+                </div>
+                <div className="text-[10.5px] text-slate-600">
+                  {en
+                    ? 'You can also edit the analogy/description of any card below before or after generating.'
+                    : 'Você também pode editar a analogia ou descrição de qualquer item abaixo antes ou depois de gerar.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onGenerateMissing}
+                className="sf-focus inline-flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs hover:bg-[#085952]"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {en
+                    ? `Start generating (${stats.missing} SVGs · ~${etaForMissing}s)`
+                    : `Iniciar geração (${stats.missing} SVGs · ~${etaForMissing}s)`}
+                </span>
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label={en ? 'SVG visual style' : 'Estilo visual dos SVGs'}>
+              {STYLE_LABELS.map((s) => {
+                const active = globalStyle === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeGlobalStyle(s.id)}
+                    className={`sf-focus flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                        : 'border-slate-200 bg-white text-slate-800 hover:border-teal-400 hover:bg-teal-50/50'
+                    }`}
+                  >
+                    <span className="text-[11px] font-bold">{en ? s.en : s.pt}</span>
+                    <span className={`text-[9.5px] ${active ? 'text-teal-100' : 'text-slate-500'}`}>
+                      {en ? s.descEn : s.descPt}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Progress bar or quota banner */}
         {running ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs text-teal-950">
@@ -383,14 +438,22 @@ export function BatchSvgReviewView({
                   </div>
                 )}
 
-                {/* Editable prompt + style */}
+                {/* Editable analogy/prompt + style */}
                 <div className="space-y-1">
+                  <label className="block text-[9.5px] font-semibold text-slate-600">
+                    {en ? 'What to draw (edit analogy / idea):' : 'O que desenhar (mude a analogia/ideia):'}
+                  </label>
                   <textarea
                     rows={2}
                     value={item.prompt}
                     disabled={isBusy}
                     onChange={(e) =>
                       onUpdateItem(item.entityId, (prev) => ({ ...prev, prompt: e.target.value }))
+                    }
+                    placeholder={
+                      en
+                        ? 'e.g., drop of saliva, test tube, swab, molecule…'
+                        : 'Ex.: gota de saliva, tubo de ensaio, cotonete, molécula…'
                     }
                     aria-label={en ? `Visual prompt for ${item.label}` : `Descrição visual para ${item.label}`}
                     className="sf-focus w-full resize-none rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] leading-snug text-slate-800 focus:border-teal-600 focus:bg-white disabled:opacity-60"
