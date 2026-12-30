@@ -270,4 +270,25 @@ describe('Smart Connector Insertion', () => {
     expect(conns[1]!.sourceAnchor.nodeId).toBe('B');
     expect(conns[1]!.targetAnchor.nodeId).toBeNull();
   });
+
+  it('never creates duplicate arrows when splitting over a node already connected to one end', () => {
+    const doc = createEmptyDocument();
+    const a = makeBox('A', 20, 100);
+    const c = makeBox('C', 300, 100);
+    const m = makeBox('M', 160, 100);
+    const ac = makeConn('ac', a, c);
+    const am = makeConn('am', a, m); // A -> M already exists!
+    doc.nodes = { A: a, C: c, M: m, ac, am };
+    doc.nodeOrder = ['A', 'C', 'M', 'ac', 'am'];
+
+    // Auto-candidate skips `ac` because M already connects to A
+    const auto = findConnectorInsertionCandidate(doc, 'M', { x: m.x, y: m.y, width: m.width, height: m.height });
+    expect(auto.candidate).toBeNull();
+
+    // Even if forced via splitConnectorWithNode, A -> M is NOT duplicated!
+    expect(splitConnectorWithNode(doc, 'ac', 'M')).toBe(true);
+    const conns = doc.nodeOrder.map((id) => doc.nodes[id]).filter((n): n is ConnectorNode => n?.type === 'connector');
+    const pairs = conns.map((x) => `${x.sourceAnchor.nodeId}->${x.targetAnchor.nodeId}`).sort();
+    expect(pairs).toEqual(['A->M', 'M->C']);
+  });
 });

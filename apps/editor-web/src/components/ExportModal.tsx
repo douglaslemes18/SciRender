@@ -9,6 +9,8 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
+  Lock,
+  Unlock,
   X
 } from 'lucide-react';
 import {
@@ -48,6 +50,11 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
   const setStatus = useEditorStore((s) => s.setStatus);
 
   const [pngDpi, setPngDpi] = useState<150 | 300 | 600>(300);
+  const [pngSizePreset, setPngSizePreset] = useState<string>('page');
+  const [customPngWInput, setCustomPngWInput] = useState<string>('1920');
+  const [customPngHInput, setCustomPngHInput] = useState<string>('1080');
+  const [lockPngAspect, setLockPngAspect] = useState<boolean>(true);
+  const [lockedAspectRatio, setLockedAspectRatio] = useState<number | null>(null);
   const [tiffDpi, setTiffDpi] = useState<300 | 600>(600);
   const [epsColorMode, setEpsColorMode] = useState<'cmyk' | 'rgb'>('cmyk');
   const [transparent, setTransparent] = useState(false);
@@ -89,8 +96,85 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
     }
   }, [open, doc, svgAssets, transparent, includeAnnotations]);
   const selectedStyleMeta = CITATION_STYLES.find((s) => s.id === citationStyle);
-  const targetW = toExportPx(doc.document.width, doc.document.unit, pngDpi);
-  const targetH = toExportPx(doc.document.height, doc.document.unit, pngDpi);
+  const pageTargetW = toExportPx(doc.document.width, doc.document.unit, pngDpi);
+  const pageTargetH = toExportPx(doc.document.height, doc.document.unit, pngDpi);
+  const pageAspect = pageTargetH > 0 ? pageTargetW / pageTargetH : 1;
+  const usingCustomPng = pngSizePreset !== 'page';
+  const parsedCustomW = /^\d+$/.test(customPngWInput.trim()) ? Number(customPngWInput.trim()) : NaN;
+  const parsedCustomH = /^\d+$/.test(customPngHInput.trim()) ? Number(customPngHInput.trim()) : NaN;
+  const targetW = usingCustomPng ? parsedCustomW : pageTargetW;
+  const targetH = usingCustomPng ? parsedCustomH : pageTargetH;
+  const pngSizeError: string | null = usingCustomPng
+    ? !Number.isFinite(targetW) || !Number.isFinite(targetH)
+      ? en ? 'Enter width and height in pixels.' : 'Informe largura e altura em pixels.'
+      : targetW <= 16 || targetH <= 16
+      ? en ? 'Cannot generate 16×16 px or smaller.' : 'Não é possível gerar 16×16 px ou abaixo disso.'
+      : targetW > 12000 || targetH > 12000
+      ? en ? 'Maximum size is 12,000 px per side.' : 'O tamanho máximo é 12.000 px por lado.'
+      : null
+    : null;
+
+  const PNG_PRESETS: ReadonlyArray<{ id: string; label: string; w: number; h: number }> = [
+    { id: 'page', label: en ? 'Page size' : 'Página atual', w: pageTargetW, h: pageTargetH },
+    { id: 'sq', label: '1080×1080', w: 1080, h: 1080 },
+    { id: 'hd', label: '1920×1080', w: 1920, h: 1080 },
+    { id: 'reel', label: '1080×1920', w: 1080, h: 1920 },
+    { id: 'a4', label: 'A4 (300)', w: 2480, h: 3508 },
+    { id: 'custom', label: en ? 'Custom' : 'Personalizado', w: Number.isFinite(targetW) ? targetW : pageTargetW, h: Number.isFinite(targetH) ? targetH : pageTargetH }
+  ];
+
+  const selectPngPreset = (presetId: string) => {
+    setPngSizePreset(presetId);
+    const p = PNG_PRESETS.find((x) => x.id === presetId);
+    if (p && presetId !== 'page' && presetId !== 'custom') {
+      setCustomPngWInput(String(p.w));
+      setCustomPngHInput(String(p.h));
+      setLockedAspectRatio(p.h > 0 ? p.w / p.h : pageAspect);
+    } else if (presetId === 'custom') {
+      const wVal = Number.isFinite(targetW) && targetW > 0 ? targetW : pageTargetW;
+      const hVal = Number.isFinite(targetH) && targetH > 0 ? targetH : pageTargetH;
+      setCustomPngWInput(String(wVal));
+      setCustomPngHInput(String(hVal));
+      setLockedAspectRatio(hVal > 0 ? wVal / hVal : pageAspect);
+    } else {
+      setLockedAspectRatio(pageAspect);
+    }
+  };
+
+  const activeAspect =
+    lockedAspectRatio && lockedAspectRatio > 0
+      ? lockedAspectRatio
+      : Number.isFinite(targetH) && targetH > 0 && Number.isFinite(targetW) && targetW > 0
+      ? targetW / targetH
+      : pageAspect;
+
+  const handleCustomPngW = (raw: string) => {
+    const cleaned = raw.replace(/[^\d]/g, '').slice(0, 6);
+    if (!usingCustomPng) {
+      setLockedAspectRatio(pageAspect);
+      setCustomPngHInput(String(pageTargetH));
+    }
+    setPngSizePreset('custom');
+    setCustomPngWInput(cleaned);
+    const num = cleaned ? Number(cleaned) : NaN;
+    if (lockPngAspect && activeAspect > 0 && Number.isFinite(num) && num > 0) {
+      setCustomPngHInput(String(Math.round(num / activeAspect)));
+    }
+  };
+
+  const handleCustomPngH = (raw: string) => {
+    const cleaned = raw.replace(/[^\d]/g, '').slice(0, 6);
+    if (!usingCustomPng) {
+      setLockedAspectRatio(pageAspect);
+      setCustomPngWInput(String(pageTargetW));
+    }
+    setPngSizePreset('custom');
+    setCustomPngHInput(cleaned);
+    const num = cleaned ? Number(cleaned) : NaN;
+    if (lockPngAspect && activeAspect > 0 && Number.isFinite(num) && num > 0) {
+      setCustomPngWInput(String(Math.round(num * activeAspect)));
+    }
+  };
 
   if (!open) return null;
 
@@ -109,15 +193,20 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
   };
 
   const handlePng = async () => {
+    if (pngSizeError) return;
     setBusy(true);
     try {
       setStatus(en ? `Rendering PNG ${pngDpi} DPI via OffscreenCanvas…` : `Renderizando PNG ${pngDpi} DPI via OffscreenCanvas…`);
       const report = await exportScenePng(doc, svgAssets, pngDpi, {
         transparentBackground: transparent,
-        includeAnnotations
+        includeAnnotations,
+        ...(usingCustomPng ? { targetWidthPx: targetW, targetHeightPx: targetH } : {})
       });
-      downloadPngBlob(report.blob, `${doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig'}-${pngDpi}dpi.png`);
-      const summary = `PNG ${pngDpi} DPI: ${report.widthPx}×${report.heightPx} px | transparent=${transparent}`;
+      downloadPngBlob(
+        report.blob,
+        `${doc.document.title.toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'scifig'}-${usingCustomPng ? `${report.widthPx}x${report.heightPx}` : `${pngDpi}dpi`}.png`
+      );
+      const summary = `PNG ${usingCustomPng ? 'custom' : `${pngDpi} DPI`}: ${report.widthPx}×${report.heightPx} px | transparent=${transparent}`;
       onExportSummary(summary);
       setStatus(en ? `PNG ${pngDpi} DPI export completed.` : `Exportação PNG ${pngDpi} DPI concluída.`);
       onClose();
@@ -209,7 +298,8 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
     try {
       const report = await exportScenePng(doc, svgAssets, 300, {
         transparentBackground: transparent,
-        includeAnnotations
+        includeAnnotations,
+        ...(usingCustomPng ? { targetWidthPx: targetW, targetHeightPx: targetH } : {})
       });
       if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
         throw new Error('ClipboardItem unsupported');
@@ -384,9 +474,13 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                     <button
                       key={dpi}
                       type="button"
-                      onClick={() => setPngDpi(dpi)}
+                      onClick={() => {
+                        setPngDpi(dpi);
+                        if (pngSizePreset === 'custom') return;
+                        setPngSizePreset('page');
+                      }}
                       className={`sf-focus rounded-md px-2 py-0.5 font-medium transition-colors ${
-                        pngDpi === dpi ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        !usingCustomPng && pngDpi === dpi ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
                       {dpi} DPI
@@ -394,18 +488,116 @@ export function ExportModal({ open, onClose, onExportSummary }: ExportModalProps
                   ))}
                 </div>
               </div>
+
+              {/* PNG page size presets & custom resize */}
+              <div className="mt-2.5 space-y-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
+                <div className="flex flex-wrap gap-1">
+                  {PNG_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => selectPngPreset(p.id)}
+                      className={`sf-focus rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                        pngSizePreset === p.id
+                          ? 'border-teal-500 bg-teal-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-teal-300 hover:text-teal-900'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <label className="flex items-center gap-1 text-slate-600">
+                    <span>{en ? 'W' : 'L'}</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={usingCustomPng ? customPngWInput : String(pageTargetW)}
+                      onChange={(e) => handleCustomPngW(e.target.value)}
+                      aria-label={en ? 'PNG width in pixels' : 'Largura do PNG em pixels'}
+                      placeholder="1080"
+                      className={`sf-focus h-7 w-20 rounded-md border bg-white px-2 text-right font-medium text-slate-900 tabular-nums ${
+                        pngSizeError ? 'border-amber-400' : 'border-slate-200'
+                      }`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    aria-pressed={lockPngAspect}
+                    onClick={() => {
+                      setLockPngAspect((v) => {
+                        const next = !v;
+                        if (next && Number.isFinite(targetH) && targetH > 0 && Number.isFinite(targetW) && targetW > 0) {
+                          setLockedAspectRatio(targetW / targetH);
+                        }
+                        return next;
+                      });
+                    }}
+                    title={
+                      lockPngAspect
+                        ? en ? 'Aspect ratio locked' : 'Proporção travada'
+                        : en ? 'Aspect ratio unlocked' : 'Proporção livre'
+                    }
+                    className={`sf-focus flex h-7 w-7 items-center justify-center rounded-md border ${
+                      lockPngAspect
+                        ? 'border-teal-300 bg-teal-50 text-teal-800'
+                        : 'border-slate-200 bg-white text-slate-500'
+                    }`}
+                  >
+                    {lockPngAspect ? <Lock className="h-3 w-3" aria-hidden="true" /> : <Unlock className="h-3 w-3" aria-hidden="true" />}
+                  </button>
+                  <label className="flex items-center gap-1 text-slate-600">
+                    <span>{en ? 'H' : 'A'}</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={usingCustomPng ? customPngHInput : String(pageTargetH)}
+                      onChange={(e) => handleCustomPngH(e.target.value)}
+                      aria-label={en ? 'PNG height in pixels' : 'Altura do PNG em pixels'}
+                      placeholder="1080"
+                      className={`sf-focus h-7 w-20 rounded-md border bg-white px-2 text-right font-medium text-slate-900 tabular-nums ${
+                        pngSizeError ? 'border-amber-400' : 'border-slate-200'
+                      }`}
+                    />
+                  </label>
+                  <span className="text-[10px] text-slate-500">px</span>
+                  {usingCustomPng && !pngSizeError && (
+                    <span className="ml-auto text-[10px] text-teal-800">
+                      {en ? 'Fits proportionally (no distortion)' : 'Ajusta sem distorcer'}
+                    </span>
+                  )}
+                </div>
+                {pngSizeError && (
+                  <p role="alert" className="text-[10.5px] font-medium text-amber-800">
+                    {pngSizeError}
+                  </p>
+                )}
+              </div>
+
               <div className="mt-2.5 flex items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-500 tabular-nums">
-                  {t('export.realOutput')} <b>{targetW} × {targetH} px</b> (OffscreenCanvas)
+                  {pngSizeError ? (
+                    <span className="text-amber-800">{en ? 'Invalid size' : 'Tamanho inválido'}</span>
+                  ) : (
+                    <>
+                      {t('export.realOutput')} <b>{targetW} × {targetH} px</b> (OffscreenCanvas)
+                    </>
+                  )}
                 </span>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || Boolean(pngSizeError)}
                   onClick={() => void handlePng()}
                   className="sf-focus flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#085952] disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{busy ? t('export.generating') : `${t('export.downloadPng')} ${pngDpi}`}</span>
+                  <span>
+                    {busy
+                      ? t('export.generating')
+                      : `${t('export.downloadPng')} ${usingCustomPng && !pngSizeError ? `${targetW}×${targetH}` : pngDpi}`}
+                  </span>
                 </button>
               </div>
             </div>

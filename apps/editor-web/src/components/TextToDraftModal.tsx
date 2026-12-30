@@ -14,18 +14,30 @@ import {
   X
 } from 'lucide-react';
 import {
+  computeDraftLabelPlacement,
   DRAFT_SAMPLE_EN,
   DRAFT_SAMPLE_PT,
   parseScientificDraft,
   rankCatalogCandidates,
   type CatalogItem,
   type DraftEntity,
+  type DraftLabelPreference,
   type DraftRelation,
   type DraftRelationKind,
-  type ScientificDraftPlan
+  type ScientificDraftPlan,
+  type SvgStyleId
 } from '@scifig/editor-core';
 import { callSciRenderAi } from '../lib/ai-client.js';
 import { apiUrl } from '../lib/api.js';
+import {
+  buildDefaultSvgPrompt,
+  estimateBatchSeconds,
+  getSelectedVariant,
+  isUsingByokForSvg,
+  runBatchSvgQueue,
+  type BatchSvgItem
+} from '../lib/batch-svg-queue.js';
+import { BatchSvgReviewView } from './BatchSvgReviewView.js';
 import { ByokBadge } from './ByokBadge.js';
 import { useI18n } from '../lib/i18n.js';
 import {
@@ -35,8 +47,39 @@ import {
   SEMANTIC_MODEL_SIZE_LABEL
 } from '../lib/semantic-draft-client.js';
 import { searchStaticCatalog } from '../lib/static-catalog.js';
+import { processUploadedSvgFile, type ProcessedUserUpload } from '../lib/upload-sanitizer.js';
 import { useModalA11y } from '../lib/useModalA11y.js';
 import { useEditorStore } from '../store/editor-store.js';
+
+const LABEL_PREF_STORAGE_KEY = 'scirender.draftLabelPref';
+
+function loadLabelPref(): DraftLabelPreference {
+  try {
+    return window.localStorage.getItem(LABEL_PREF_STORAGE_KEY) === 'side' ? 'side' : 'above';
+  } catch {
+    return 'above';
+  }
+}
+
+function saveLabelPref(pref: DraftLabelPreference): void {
+  try {
+    window.localStorage.setItem(LABEL_PREF_STORAGE_KEY, pref);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function slugifyKeyword(raw: string): string {
+  return (
+    raw
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32) || 'scirender-icon'
+  );
+}
 
 interface TextToDraftModalProps {
   open: boolean;
@@ -60,34 +103,65 @@ function DraftSchematicPreview({
   showArrows,
   showVerbLabels = false,
   iconByEntId,
-  showSvgs
+  customSvgByEntId,
+  showSvgs,
+  labelPreference = 'above'
 }: {
   plan: ScientificDraftPlan;
   layout: DraftLayout;
   showArrows: boolean;
   showVerbLabels?: boolean;
   iconByEntId?: ReadonlyMap<string, CatalogItem | null>;
+  customSvgByEntId?: ReadonlyMap<string, string>;
   showSvgs?: boolean;
+  labelPreference?: DraftLabelPreference;
 }) {
   const n = plan.entities.length;
   if (n === 0) return null;
   const cols = layout === 'vertical' ? 1 : layout === 'horizontal' ? n : Math.min(n, Math.max(2, Math.ceil(n / 2)));
   const rows = Math.ceil(n / cols);
-  const cw = showVerbLabels ? 136 : 124;
-  const ch = showSvgs ? 80 : 72;
-  const w = cols * cw + 24;
-  const h = rows * ch + 30;
+  const cw = showVerbLabels ? 136 : layout === 'vertical' && labelPreference === 'side' ? 196 : 132;
+  const ch = showSvgs ? 92 : 80;
+  const padX = labelPreference === 'side' ? 38 : 16;
+  const padTop = 26;
+  const w = cols * cw + padX * 2;
+  const h = rows * ch + padTop + 22;
 
   const pos = new Map<string, { cx: number; cy: number; row: number; col: number }>();
   plan.entities.forEach((ent, i) => {
     const r = Math.floor(i / cols);
     const c = i % cols;
     const colEff = layout === 'snake' && r % 2 === 1 ? cols - 1 - c : c;
-    pos.set(ent.id, { cx: 12 + colEff * cw + cw / 2, cy: 18 + r * ch + ch / 2, row: r, col: colEff });
+    pos.set(ent.id, { cx: padX + colEff * cw + cw / 2, cy: padTop + r * ch + ch / 2, row: r, col: colEff });
   });
 
-  const boxHalfW = 48;
-  const boxHalfH = showSvgs ? 26 : 15;
+  const occupiedByEnt = new Map<string, Set<'top' | 'bottom' | 'left' | 'right'>>();
+  if (showArrows) {
+    for (const rel of plan.relations) {
+      const a = pos.get(rel.fromId);
+      const b = pos.get(rel.toId);
+      if (!a || !b) continue;
+      const sameRow = a.row === b.row;
+      const nonAdj = sameRow && Math.abs(a.col - b.col) > 1;
+      const srcSide: 'top' | 'bottom' | 'left' | 'right' = nonAdj
+        ? 'top'
+        : sameRow
+        ? b.col >= a.col ? 'right' : 'left'
+        : b.row > a.row ? 'bottom' : 'top';
+      const tgtSide: 'top' | 'bottom' | 'left' | 'right' = nonAdj
+        ? 'top'
+        : sameRow
+        ? b.col >= a.col ? 'left' : 'right'
+        : b.row > a.row ? 'top' : 'bottom';
+      if (!occupiedByEnt.has(rel.fromId)) occupiedByEnt.set(rel.fromId, new Set());
+      if (!occupiedByEnt.has(rel.toId)) occupiedByEnt.set(rel.toId, new Set());
+      occupiedByEnt.get(rel.fromId)!.add(srcSide);
+      occupiedByEnt.get(rel.toId)!.add(tgtSide);
+    }
+  }
+
+  const boxHalfW = 46;
+  const boxHalfH = showSvgs ? 24 : 15;
 
   return (
     <svg
@@ -192,6 +266,7 @@ function DraftSchematicPreview({
       {plan.entities.map((ent, idx) => {
         const p = pos.get(ent.id)!;
         const hit = iconByEntId?.get(ent.id) ?? null;
+        const customSvg = customSvgByEntId?.get(ent.id) ?? null;
         const fill =
           ent.categoryHint === 'instrument' ? '#e0f2fe'
             : ent.categoryHint === 'molecule' ? '#fef3c7'
@@ -208,7 +283,25 @@ function DraftSchematicPreview({
         const displayLbl = `${idx + 1}. ${shortLbl}`;
         const clippedLbl = displayLbl.length > 19 ? `${displayLbl.slice(0, 18)}…` : displayLbl;
 
-        if (showSvgs && hit) {
+        if (showSvgs && (hit || customSvg)) {
+          const occupied = occupiedByEnt.get(ent.id) ?? new Set();
+          const place = computeDraftLabelPlacement(
+            { x: p.cx - boxHalfW, y: p.cy - boxHalfH, w: boxHalfW * 2, h: boxHalfH * 2 },
+            occupied,
+            labelPreference,
+            { labelWidth: 84, labelHeight: 14, gap: 4, sideGap: 5, preferredSideHint: cols > 1 && p.col === 0 ? 'left' : 'right' }
+          );
+          const lblX =
+            place.side === 'right' ? place.x : place.side === 'left' ? place.x + place.width : p.cx;
+          const lblY =
+            place.side === 'above' ? p.cy - boxHalfH - 5
+              : place.side === 'below' ? p.cy + boxHalfH + 10
+              : p.cy + 3;
+          const anchor =
+            place.side === 'right' ? 'start' : place.side === 'left' ? 'end' : 'middle';
+          const imgHref = customSvg
+            ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(customSvg)}`
+            : apiUrl(hit!.thumbnailUrl);
           return (
             <g key={ent.id}>
               <rect
@@ -217,19 +310,27 @@ function DraftSchematicPreview({
                 width={boxHalfW * 2}
                 height={boxHalfH * 2}
                 rx={7}
-                fill="#f8fafc"
-                stroke="#cbd5e1"
+                fill={customSvg ? '#f0fdfa' : '#f8fafc'}
+                stroke={customSvg ? '#0d9488' : '#cbd5e1'}
                 strokeWidth="1"
               />
               <image
-                href={apiUrl(hit.thumbnailUrl)}
+                href={imgHref}
                 x={p.cx - 18}
-                y={p.cy - 22}
+                y={p.cy - 18}
                 width={36}
-                height={32}
+                height={36}
                 preserveAspectRatio="xMidYMid meet"
               />
-              <text x={p.cx} y={p.cy + 20} fontSize="7.4" fontWeight="600" fill="#0f172a" textAnchor="middle">
+              <text
+                x={lblX}
+                y={lblY}
+                fontSize="7.2"
+                fontWeight="600"
+                fill="#0f172a"
+                textAnchor={anchor}
+                style={{ paintOrder: 'stroke', stroke: '#ffffff', strokeWidth: 2.5 }}
+              >
                 {clippedLbl}
               </text>
             </g>
@@ -273,6 +374,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
 
   const hasExistingNodes = useEditorStore((s) => s.doc.nodeOrder.some((id) => s.doc.nodes[id]?.visible));
   const insertDraftFromText = useEditorStore((s) => s.insertDraftFromText);
+  const saveGeneratedSvgsToLibrary = useEditorStore((s) => s.saveGeneratedSvgsToLibrary);
   const setStatus = useEditorStore((s) => s.setStatus);
 
   const [text, setText] = useState<string>(en ? DRAFT_SAMPLE_EN : DRAFT_SAMPLE_PT);
@@ -281,8 +383,27 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
   // By default only SVG icons are active; "Both" is off unless user explicitly toggles both cards/button
   const [insertMode, setInsertMode] = useState<InsertMode>('iconsOnly');
   const [autoArrowsForIcons, setAutoArrowsForIcons] = useState<boolean>(true);
+  const [keywordMode, setKeywordMode] = useState<boolean>(false);
+  const [labelPreference, setLabelPreference] = useState<DraftLabelPreference>(() => loadLabelPref());
   const [building, setBuilding] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Batch AI SVG generation & dedicated review view (inside this modal)
+  const [activeView, setActiveView] = useState<'draft' | 'review'>('draft');
+  const [batchStyle, setBatchStyle] = useState<SvgStyleId>('flat');
+  const [batchItems, setBatchItems] = useState<BatchSvgItem[]>([]);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; label: string }>({
+    done: 0,
+    total: 0,
+    label: ''
+  });
+  const batchAbortRef = useRef<AbortController | null>(null);
+
+  const changeLabelPreference = (pref: DraftLabelPreference) => {
+    setLabelPreference(pref);
+    saveLabelPref(pref);
+  };
 
   // Live catalog SVG candidates & per-entity user selection
   const [candidatesByEnt, setCandidatesByEnt] = useState<Record<string, CatalogItem[]>>({});
@@ -324,12 +445,20 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     if (open) {
       setErrorMsg(null);
       setPlacement(hasExistingNodes ? 'below' : 'replace');
+    } else {
+      batchAbortRef.current?.abort();
     }
   }, [open, hasExistingNodes]);
 
+  useEffect(() => {
+    return () => {
+      batchAbortRef.current?.abort();
+    };
+  }, []);
+
   const basePlan = useMemo(
-    () => parseScientificDraft(text, en ? 'en' : 'pt-BR'),
-    [text, en]
+    () => parseScientificDraft(text, en ? 'en' : 'pt-BR', { keywordMode }),
+    [text, en, keywordMode]
   );
 
   // Run optional semantic AI enhancement when enabled by user
@@ -382,7 +511,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
       const aiRes = await callSciRenderAi({
         mode: 'text',
         text: trimmed.slice(0, 4000),
-        en
+        en,
+        keywordMode
       });
       if (!aiRes.ok || !Array.isArray(aiRes.nodes) || aiRes.nodes.length === 0) {
         throw new Error(aiRes.error || `HTTP ${aiRes.status}`);
@@ -392,7 +522,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
         key: `gem_${idx}`,
         label: n.label,
         searchQuery: n.search || n.label,
-        categoryHint: n.categoryHint ?? 'general'
+        categoryHint: n.categoryHint ?? 'general',
+        ...(n.svgPrompt ? { svgPrompt: n.svgPrompt } : {})
       }));
       const relations: DraftRelation[] = (aiRes.edges ?? []).map((e) => ({
         fromId: `gem_${e.from}`,
@@ -579,7 +710,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
           id: `seq_${i}`,
           fromId: e.id,
           toId: previewPlan.entities[i + 1]!.id,
-          kind: 'activate' as const,
+          kind: 'process' as const,
           verb: '',
           label: ''
         }))
@@ -587,6 +718,22 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     }
     return previewPlan;
   }, [previewPlan, insertMode, autoArrowsForIcons]);
+
+  const approvedSvgByEntId = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const it of batchItems) {
+      if (it.decision !== 'approved') continue;
+      const v = getSelectedVariant(it);
+      if (v?.svg) m.set(it.entityId, v.svg);
+    }
+    return m;
+  }, [batchItems]);
+
+  const batchByEntId = useMemo(() => {
+    const m = new Map<string, BatchSvgItem>();
+    for (const it of batchItems) m.set(it.entityId, it);
+    return m;
+  }, [batchItems]);
 
   const chosenIconMap = useMemo(() => {
     const m = new Map<string, CatalogItem | null>();
@@ -602,6 +749,108 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     return m;
   }, [plan.entities, candidatesByEnt, selectedIconByEnt]);
 
+  const missingEntities = useMemo(() => {
+    return previewPlan.entities.filter((ent) => {
+      const cat = chosenIconMap.get(ent.id) ?? null;
+      const batchItem = batchByEntId.get(ent.id);
+      if (batchItem?.decision === 'approved' && getSelectedVariant(batchItem)) return false;
+      return cat === null;
+    });
+  }, [previewPlan.entities, chosenIconMap, batchByEntId]);
+
+  const usingByokForSvg = isUsingByokForSvg();
+
+  const updateBatchItem = (entityId: string, patch: (prev: BatchSvgItem) => BatchSvgItem) => {
+    setBatchItems((prev) => prev.map((it) => (it.entityId === entityId ? patch(it) : it)));
+  };
+
+  const runQueueForItems = async (targetItems: BatchSvgItem[]) => {
+    if (targetItems.length === 0 || batchRunning) return;
+    batchAbortRef.current?.abort();
+    const ac = new AbortController();
+    batchAbortRef.current = ac;
+    setBatchRunning(true);
+    setBatchProgress({ done: 0, total: targetItems.length, label: targetItems[0]?.label ?? '' });
+    try {
+      await runBatchSvgQueue({
+        items: targetItems,
+        en,
+        signal: ac.signal,
+        usingByok: isUsingByokForSvg(),
+        callbacks: {
+          onItemUpdate: updateBatchItem,
+          onProgress: (done, total, label) => setBatchProgress({ done, total, label })
+        }
+      });
+    } finally {
+      if (batchAbortRef.current === ac) batchAbortRef.current = null;
+      setBatchRunning(false);
+    }
+  };
+
+  const openAndStartBatchForMissing = () => {
+    const existingById = new Map(batchItems.map((it) => [it.entityId, it]));
+    const merged: BatchSvgItem[] = [];
+    for (const ent of missingEntities) {
+      const prev = existingById.get(ent.id);
+      if (prev) merged.push(prev);
+      else {
+        merged.push({
+          entityId: ent.id,
+          label: ent.label,
+          prompt: buildDefaultSvgPrompt(ent.label, ent.searchQuery, ent.svgPrompt),
+          style: batchStyle,
+          status: 'idle',
+          decision: 'pending',
+          variants: [],
+          selectedVariantId: null
+        });
+      }
+    }
+    // Keep any previously approved items for entities still in the draft
+    const mergedIds = new Set(merged.map((m) => m.entityId));
+    for (const prev of batchItems) {
+      if (!mergedIds.has(prev.entityId) && previewPlan.entities.some((e) => e.id === prev.entityId)) {
+        merged.push(prev);
+      }
+    }
+    setBatchItems(merged);
+    setActiveView('review');
+    const toGenerate = merged.filter((it) => it.variants.length === 0 && it.decision !== 'box' && it.decision !== 'catalog');
+    if (toGenerate.length > 0) {
+      void runQueueForItems(toGenerate);
+    }
+  };
+
+  const handleRegenerateOne = (entityId: string) => {
+    const item = batchItems.find((it) => it.entityId === entityId);
+    if (!item || batchRunning) return;
+    void runQueueForItems([item]);
+  };
+
+  const handleGenerateMissingInReview = () => {
+    if (batchRunning) return;
+    const toGen = batchItems.filter(
+      (it) => it.variants.length === 0 && it.decision !== 'box' && it.decision !== 'catalog'
+    );
+    if (toGen.length > 0) void runQueueForItems(toGen);
+  };
+
+  const handleApproveAllReady = () => {
+    setBatchItems((prev) =>
+      prev.map((it) =>
+        it.variants.length > 0 && it.decision !== 'box' && it.decision !== 'catalog'
+          ? { ...it, decision: 'approved' }
+          : it
+      )
+    );
+  };
+
+  const handleChangeGlobalStyle = (style: SvgStyleId) => {
+    setBatchStyle(style);
+    setBatchItems((prev) => prev.map((it) => (it.variants.length === 0 ? { ...it, style } : it)));
+  };
+
   if (!open) return null;
 
   const useIcons = insertMode !== 'schematicOnly';
@@ -613,18 +862,52 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
     setBuilding(true);
     setErrorMsg(null);
     try {
+      // Process ONLY approved batch SVGs and save them permanently to My Uploads
+      const customSvgByEntId = new Map<string, ProcessedUserUpload>();
+      const approvedUploads: ProcessedUserUpload[] = [];
+      for (const it of batchItems) {
+        if (it.decision !== 'approved') continue;
+        const v = getSelectedVariant(it);
+        if (!v?.svg) continue;
+        try {
+          const file = new File([v.svg], `${slugifyKeyword(it.label)}.svg`, { type: 'image/svg+xml' });
+          const processed = await processUploadedSvgFile(file);
+          const labeled: ProcessedUserUpload = { ...processed, title: it.label };
+          customSvgByEntId.set(it.entityId, labeled);
+          approvedUploads.push(labeled);
+        } catch {
+          // Skip invalid SVG safely (falls back to catalog/box)
+        }
+      }
+      if (approvedUploads.length > 0) {
+        saveGeneratedSvgsToLibrary(approvedUploads);
+      }
+
+      // Respect "catalog" / "box" overrides chosen inside Review
+      const effectiveIconMap = new Map(chosenIconMap);
+      for (const it of batchItems) {
+        if (it.decision === 'box') effectiveIconMap.set(it.entityId, null);
+        else if (it.decision === 'catalog' && !effectiveIconMap.get(it.entityId)) {
+          const firstCand = (candidatesByEnt[it.entityId] ?? [])[0];
+          if (firstCand) effectiveIconMap.set(it.entityId, firstCand);
+        }
+      }
+
       if (insertMode === 'both') {
-        await insertDraftFromText(effectivePlan, chosenIconMap, {
+        await insertDraftFromText(effectivePlan, effectiveIconMap, {
           layout,
           placement,
           includeArrows: false,
-          useIcons: true
+          useIcons: true,
+          labelPreference,
+          customSvgByEntId
         });
-        await insertDraftFromText(effectivePlan, chosenIconMap, {
+        await insertDraftFromText(effectivePlan, effectiveIconMap, {
           layout,
           placement: 'below',
           includeArrows: true,
-          useIcons: false
+          useIcons: false,
+          labelPreference
         });
         setStatus(
           en
@@ -632,16 +915,18 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
             : `Inserido(s) ${effectivePlan.entities.length} ícone(s) SVG + esquema (${effectivePlan.entities.length} caixas, ${effectivePlan.relations.length} setas).`
         );
       } else {
-        await insertDraftFromText(effectivePlan, chosenIconMap, {
+        await insertDraftFromText(effectivePlan, effectiveIconMap, {
           layout,
           placement,
           includeArrows,
-          useIcons
+          useIcons,
+          labelPreference,
+          customSvgByEntId
         });
         setStatus(
           en
-            ? `Inserted ${effectivePlan.entities.length} element(s)${includeArrows && effectivePlan.relations.length > 0 ? ` and ${effectivePlan.relations.length} arrow(s)` : ''}.`
-            : `Inserido(s) ${effectivePlan.entities.length} elemento(s)${includeArrows && effectivePlan.relations.length > 0 ? ` e ${effectivePlan.relations.length} seta(s)` : ''}.`
+            ? `Inserted ${effectivePlan.entities.length} element(s)${approvedUploads.length > 0 ? ` (${approvedUploads.length} new AI SVG(s) saved to My Uploads)` : ''}${includeArrows && effectivePlan.relations.length > 0 ? ` and ${effectivePlan.relations.length} arrow(s)` : ''}.`
+            : `Inserido(s) ${effectivePlan.entities.length} elemento(s)${approvedUploads.length > 0 ? ` (${approvedUploads.length} SVG(s) IA salvo(s) em Meus Uploads)` : ''}${includeArrows && effectivePlan.relations.length > 0 ? ` e ${effectivePlan.relations.length} seta(s)` : ''}.`
         );
       }
       onClose();
@@ -745,7 +1030,30 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
           </div>
         </div>
 
-        {/* Body */}
+        {/* Body: Review step vs Draft step */}
+        {activeView === 'review' ? (
+          <BatchSvgReviewView
+            en={en}
+            items={batchItems}
+            catalogCandidatesByEnt={candidatesByEnt}
+            running={batchRunning}
+            usingByok={usingByokForSvg}
+            progressLabel={batchProgress.label}
+            progressDone={batchProgress.done}
+            progressTotal={batchProgress.total}
+            globalStyle={batchStyle}
+            onChangeGlobalStyle={handleChangeGlobalStyle}
+            onUpdateItem={updateBatchItem}
+            onRegenerateOne={handleRegenerateOne}
+            onGenerateMissing={handleGenerateMissingInReview}
+            onCancelQueue={() => batchAbortRef.current?.abort()}
+            onApproveAllReady={handleApproveAllReady}
+            onBack={() => setActiveView('draft')}
+            onInsertDiagram={() => void handleGenerate()}
+            inserting={building}
+          />
+        ) : (
+        <>
         <div className="sf-modal-body sf-scroll space-y-3 p-3.5 sm:p-5">
           {errorMsg && (
             <div
@@ -923,8 +1231,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
             className="sf-focus w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white"
           />
 
-          {/* Controls: What to insert + Layout + Placement */}
-          <div className="grid gap-2 sm:grid-cols-3">
+          {/* Controls: What to insert + Layout + Placement + Label position */}
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                 {en ? 'What to insert' : 'O que inserir'}
@@ -1007,6 +1315,103 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                 ))}
               </div>
             </div>
+
+            <div className="space-y-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                {en ? 'Label w/ vertical arrow' : 'Rótulo (seta abaixo)'}
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px]" role="group" aria-label={en ? 'Label placement when bottom has an arrow' : 'Posição do rótulo quando houver seta saindo por baixo'}>
+                {(
+                  [
+                    { id: 'above', label: en ? 'Above' : 'Acima' },
+                    { id: 'side', label: en ? 'Side' : 'Ao lado' }
+                  ] as const
+                ).map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={labelPreference === id}
+                    onClick={() => changeLabelPreference(id)}
+                    title={
+                      id === 'above'
+                        ? en ? 'Default: place label above the node when an arrow leaves the bottom' : 'Padrão: coloca o texto acima do bloco quando houver seta saindo por baixo'
+                        : en ? 'Place label on the free outer side when an arrow leaves the bottom' : 'Coloca o texto na lateral livre quando houver seta saindo por baixo'
+                    }
+                    className={`sf-focus rounded-md py-1 font-semibold ${
+                      labelPreference === id ? 'bg-white text-teal-800 shadow-xs ring-1 ring-teal-200' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Keyword extraction mode + Batch missing SVG trigger */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                {en ? 'Extraction:' : 'Filtro:'}
+              </span>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[10px]" role="group" aria-label={en ? 'Keyword granularity' : 'Granularidade das palavras-chave'}>
+                <button
+                  type="button"
+                  aria-pressed={!keywordMode}
+                  onClick={() => {
+                    setKeywordMode(false);
+                    setCloudPlan(null);
+                  }}
+                  className={`sf-focus rounded-md px-2 py-0.5 font-semibold ${
+                    !keywordMode ? 'bg-teal-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {en ? 'Detailed' : 'Detalhado'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={keywordMode}
+                  onClick={() => {
+                    setKeywordMode(true);
+                    setCloudPlan(null);
+                  }}
+                  className={`sf-focus rounded-md px-2 py-0.5 font-semibold ${
+                    keywordMode ? 'bg-teal-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {en ? 'Keywords (1 word)' : 'Palavras-chave (1 palavra)'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {batchItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('review')}
+                  className="sf-focus inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-teal-900 hover:bg-teal-50"
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  {en
+                    ? `Review SVGs (${approvedSvgByEntId.size}/${batchItems.length})`
+                    : `Revisar SVGs (${approvedSvgByEntId.size}/${batchItems.length})`}
+                </button>
+              )}
+              {missingEntities.length > 0 && (
+                <button
+                  type="button"
+                  onClick={openAndStartBatchForMissing}
+                  className="sf-focus inline-flex items-center gap-1.5 rounded-lg bg-[#0b6e66] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#085952]"
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {en
+                      ? `Generate ${missingEntities.length} missing SVGs (~${estimateBatchSeconds(missingEntities.length, usingByokForSvg)}s)`
+                      : `Criar ${missingEntities.length} SVGs faltantes (~${estimateBatchSeconds(missingEntities.length, usingByokForSvg)}s)`}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Mandatory DUAL PREVIEW: (1) Real SVG icons + (2) Schematic flow */}
@@ -1066,7 +1471,9 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                     layout={layout}
                     showArrows={includeArrows}
                     iconByEntId={chosenIconMap}
+                    customSvgByEntId={approvedSvgByEntId}
                     showSvgs
+                    labelPreference={labelPreference}
                   />
                 </button>
 
@@ -1095,6 +1502,7 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
                     layout={layout}
                     showArrows
                     showVerbLabels
+                    labelPreference={labelPreference}
                   />
                 </button>
               </div>
@@ -1260,6 +1668,8 @@ export function TextToDraftModal({ open, onClose }: TextToDraftModalProps) {
             <span className="truncate">{building ? (en ? 'Inserting…' : 'Inserindo…') : insertButtonLabel}</span>
           </button>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

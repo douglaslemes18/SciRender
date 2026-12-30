@@ -63,6 +63,14 @@ export const ViewBoxSchema = z.object({
 });
 export type ViewBox = z.infer<typeof ViewBoxSchema>;
 
+export const CustomAnchorPointSchema = z.object({
+  id: z.string().min(1).max(64),
+  relX: z.number().finite(),
+  relY: z.number().finite(),
+  label: z.string().max(48).optional()
+});
+export type CustomAnchorPoint = z.infer<typeof CustomAnchorPointSchema>;
+
 export const BaseNodeSchema = z.object({
   id: z.string().min(1),
   name: z.string().optional(),
@@ -79,7 +87,9 @@ export const BaseNodeSchema = z.object({
   visible: z.boolean().default(true),
   locked: z.boolean().default(false),
   sizeLocked: z.boolean().optional(),
-  opacity: z.number().finite().min(0).max(1).default(1)
+  opacity: z.number().finite().min(0).max(1).default(1),
+  /** Optional user-defined fixed connection points in normalized 0..1 node space. */
+  customAnchors: z.array(CustomAnchorPointSchema).optional()
 });
 export type BaseNode = z.infer<typeof BaseNodeSchema>;
 
@@ -140,6 +150,7 @@ export const AnchorSideSchema = z.enum(['top', 'right', 'bottom', 'left', 'cente
 export const ConnectorAnchorSchema = z.object({
   nodeId: z.string().nullable(),
   side: AnchorSideSchema.default('center'),
+  anchorId: z.string().optional(),
   relX: z.number().finite().default(0.5),
   relY: z.number().finite().default(0.5),
   x: z.number().finite().default(0),

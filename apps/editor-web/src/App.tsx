@@ -276,6 +276,11 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
   const [textDraftOpen, setTextDraftOpen] = useState(false);
   const [svgStudioOpen, setSvgStudioOpen] = useState(false);
   const [svgStudioTab, setSvgStudioTab] = useState<'generate' | 'vectorize'>('generate');
+  const [svgStudioPrefill, setSvgStudioPrefill] = useState<{
+    prompt?: string;
+    refDataUrl?: string | null;
+    refFileName?: string | null;
+  }>({});
   const [svgReplaceNodeId, setSvgReplaceNodeId] = useState<string | null>(null);
   const [replaceItemNodeId, setReplaceItemNodeId] = useState<string | null>(null);
   const [byokOpen, setByokOpen] = useState(false);
@@ -513,9 +518,20 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     const onOpenPolish = () => setPolishOpen(true);
     const onOpenTextDraft = () => setTextDraftOpen(true);
     const onOpenSvgStudio = (e: Event) => {
-      const ce = e as CustomEvent<{ replaceNodeId?: string; initialTab?: 'generate' | 'vectorize' } | undefined>;
+      const ce = e as CustomEvent<{
+        replaceNodeId?: string;
+        initialTab?: 'generate' | 'vectorize';
+        initialPrompt?: string;
+        initialRefDataUrl?: string | null;
+        initialRefFileName?: string | null;
+      } | undefined>;
       setSvgReplaceNodeId(ce.detail?.replaceNodeId ?? null);
       setSvgStudioTab(ce.detail?.initialTab ?? 'generate');
+      setSvgStudioPrefill({
+        prompt: ce.detail?.initialPrompt,
+        refDataUrl: ce.detail?.initialRefDataUrl ?? null,
+        refFileName: ce.detail?.initialRefFileName ?? null
+      });
       setSvgStudioOpen(true);
     };
     const onOpenReplaceItem = (e: Event) => {
@@ -1784,9 +1800,13 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
             open={svgStudioOpen}
             initialTab={svgStudioTab}
             replaceNodeId={svgReplaceNodeId}
+            initialPrompt={svgStudioPrefill.prompt}
+            initialRefDataUrl={svgStudioPrefill.refDataUrl}
+            initialRefFileName={svgStudioPrefill.refFileName}
             onClose={() => {
               setSvgStudioOpen(false);
               setSvgReplaceNodeId(null);
+              setSvgStudioPrefill({});
             }}
           />
         )}

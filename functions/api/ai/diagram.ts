@@ -156,7 +156,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     });
   }
 
-  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown; style?: unknown };
+  let body: { mimeType?: unknown; dataBase64?: unknown; mode?: unknown; text?: unknown; style?: unknown; keywordMode?: unknown };
   try {
     const raw = await request.text();
     if (raw.length > AI_LIMITS.maxBase64Len + 8192) {
@@ -248,7 +248,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     }
   }
 
-  const promptText = buildAiPrompt(mode, { text: textInput, style: styleKey, hasRefImage: hasImg });
+  const keywordMode = mode === 'text' && body.keywordMode === true;
+  const promptText = buildAiPrompt(mode, { text: textInput, style: styleKey, hasRefImage: hasImg, keywordMode });
 
   // 5. Mode-aware failover order:
   //    - `text` mode: Groq first (fast & equal quality), then Gemini, then Cloudflare Workers AI
@@ -396,7 +397,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
 
       if (!rawOut) continue;
 
-      const parsed = parseAndValidateAiJson(mode, rawOut);
+      const parsed = parseAndValidateAiJson(mode, rawOut, { keywordMode });
       if (parsed.ok) {
         return new Response(
           JSON.stringify({

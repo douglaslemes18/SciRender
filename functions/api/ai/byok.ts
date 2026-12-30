@@ -152,6 +152,7 @@ export async function onRequestPost(context: { request: Request }): Promise<Resp
     mimeType?: unknown;
     dataBase64?: unknown;
     ping?: unknown;
+    keywordMode?: unknown;
   };
   try {
     const raw = await request.text();
@@ -218,12 +219,14 @@ export async function onRequestPost(context: { request: Request }): Promise<Resp
   }
 
   const textInput = typeof body.text === 'string' ? body.text.slice(0, AI_LIMITS.maxTextLen) : '';
+  const keywordMode = mode === 'text' && body.keywordMode === true;
   const prompt = isPing
     ? 'Reply with exact JSON: {"ok":true}'
     : buildAiPrompt(mode, {
         text: textInput,
         style: typeof body.style === 'string' ? body.style : 'flat',
-        hasRefImage: hasImg
+        hasRefImage: hasImg,
+        keywordMode
       });
 
   const timeoutMs = mode === 'svg' ? 20_000 : 15_000;
@@ -320,7 +323,7 @@ export async function onRequestPost(context: { request: Request }): Promise<Resp
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
     }
 
-    const parsed = parseAndValidateAiJson(mode, rawOut);
+    const parsed = parseAndValidateAiJson(mode, rawOut, { keywordMode });
     if (!parsed.ok) {
       return new Response(
         JSON.stringify({ ok: false, code: parsed.code, error: redactSecret(parsed.error, userApiKey) }),

@@ -11,6 +11,7 @@ import {
   Group,
   Lock,
   Maximize2,
+  PlusCircle,
   RefreshCw,
   Trash2,
   Type,
@@ -54,6 +55,8 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
   const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
   const toggleNodeLock = useEditorStore((s) => s.toggleNodeLock);
   const toggleNodeSizeLock = useEditorStore((s) => s.toggleNodeSizeLock);
+  const setEditingAnchorsNodeId = useEditorStore((s) => s.setEditingAnchorsNodeId);
+  const replicateCustomAnchors = useEditorStore((s) => s.replicateCustomAnchors);
   const updateNode = useEditorStore((s) => s.updateNode);
   const flipConnectorDirection = useEditorStore((s) => s.flipConnectorDirection);
   const selectAll = useEditorStore((s) => s.selectAll);
@@ -131,13 +134,17 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
           <div className="my-1 h-px bg-slate-100" />
           {selectedNodeIds.length > 1 &&
             item(en ? 'Group selection' : 'Agrupar seleção', Group, groupSelected, { shortcut: formatShortcutLabel(shortcuts.group) })}
-          {node.type === 'icon' && (
+          {(node.type === 'icon' || node.type === 'shape') && (
             <>
-              {item(en ? 'Replace icon (keep arrows)' : 'Substituir ícone (manter setas)', RefreshCw, () => {
-                window.dispatchEvent(
-                  new CustomEvent('scirender:open-replace-item', { detail: { nodeId: node.id } })
-                );
-              })}
+              {item(
+                en ? 'Replace item (keep arrows)' : 'Substituir item (manter setas)',
+                RefreshCw,
+                () => {
+                  window.dispatchEvent(
+                    new CustomEvent('scirender:open-replace-item', { detail: { nodeId: node.id } })
+                  );
+                }
+              )}
               {item(en ? 'Generate new SVG here (AI)' : 'Gerar SVG novo no lugar (IA)', Wand2, () => {
                 window.dispatchEvent(
                   new CustomEvent('scirender:open-svg-studio', {
@@ -145,6 +152,15 @@ export function CanvasContextMenu({ menu, onClose }: CanvasContextMenuProps) {
                   })
                 );
               })}
+              {item(en ? 'Edit arrow points' : 'Editar pontos de seta', PlusCircle, () => {
+                setEditingAnchorsNodeId(node.id);
+              })}
+              {(node.customAnchors?.length ?? 0) > 0 &&
+                item(
+                  en ? 'Apply points to all items' : 'Aplicar pontos p/ todos',
+                  CopyPlus,
+                  () => replicateCustomAnchors(node.id, 'all')
+                )}
               <div className="my-1 h-px bg-slate-100" />
             </>
           )}

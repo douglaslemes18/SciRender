@@ -4,6 +4,9 @@
  */
 
 export type DraftRelationKind = 'activate' | 'inhibit' | 'convert' | 'process';
+export type DraftLabelSide = 'below' | 'above' | 'left' | 'right';
+/** User preference when a node's bottom edge has a connected arrow (e.g., Preparo → Separação). */
+export type DraftLabelPreference = 'above' | 'side';
 
 export interface DraftEntity {
   id: string;
@@ -11,6 +14,17 @@ export interface DraftEntity {
   label: string;
   searchQuery: string;
   categoryHint: 'instrument' | 'cell' | 'molecule' | 'assay' | 'organism' | 'general';
+  /** Concrete visual icon prompt (English) for AI batch SVG generation when catalog has no match. */
+  svgPrompt?: string;
+}
+
+export interface DraftLabelPlacement {
+  side: DraftLabelSide;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  textAlign: 'left' | 'center' | 'right';
 }
 
 export interface DraftRelation {
@@ -111,12 +125,161 @@ export const DRAFT_SAMPLE_EN =
   'The ligand binds and activates the RTK receptor on the cell membrane, triggering the MAPK kinase cascade. The drug inhibitor blocks the kinase pathway, reducing mRNA transcription inside the nucleus.';
 
 /**
+ * Parses an explicit arrow chain such as `Matriz → Distorção → Preparo → Separação → Compensação → Exatidão`
+ * (supports `→`, `->`, `=>`, `➜`, `›`, `>`). Returns null if the text does not look like an arrow chain.
+ */
+export function parseKeywordArrowChain(
+  text: string,
+  opts?: { keywordMode?: boolean; maxNodes?: number }
+): ScientificDraftPlan | null {
+  const arrowRe = /\s*(?:→|=>|->|➜|›|>)\s*/;
+  if (!arrowRe.test(text)) return null;
+  const maxNodes = opts?.maxNodes ?? 10;
+  const rawParts = text
+    .split(arrowRe)
+    .map((p) =>
+      p
+        .replace(/^\d+[.)\s-]+/, '')
+        .replace(/[.;!?]+$/, '')
+        .trim()
+    )
+    .filter((p) => p.length >= 1);
+
+  if (rawParts.length < 2) return null;
+
+  const entities: DraftEntity[] = [];
+  const usedKeys = new Set<string>();
+  for (let i = 0; i < rawParts.length && entities.length < maxNodes; i++) {
+    const raw = rawParts[i]!;
+    const label = opts?.keywordMode
+      ? (raw.split(/[\s,;/]+/)[0] ?? raw).replace(/^[^A-Za-zÀ-ÖØ-öø-ÿ0-9]+|[^A-Za-zÀ-ÖØ-öø-ÿ0-9+-]+$/g, '').slice(0, 24) || raw.slice(0, 24)
+      : raw.slice(0, 48);
+    const dictHit = SCIENTIFIC_DICT.find((d) => d.patterns.test(raw));
+    let key = label
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || `step_${i}`;
+    if (usedKeys.has(key)) key = `${key}_${i}`;
+    usedKeys.add(key);
+
+    entities.push({
+      id: `chain_${i}_${key}`,
+      key,
+      label,
+      searchQuery: dictHit ? dictHit.searchQuery : label,
+      categoryHint: dictHit ? dictHit.categoryHint : 'general'
+    });
+  }
+
+  if (entities.length < 2) return null;
+  const relations: DraftRelation[] = entities.slice(0, -1).map((e, i) => ({
+    fromId: e.id,
+    toId: entities[i + 1]!.id,
+    kind: 'process',
+    verb: ''
+  }));
+  return { entities, relations };
+}
+
+/**
+ * Computes a collision-free label placement for a draft node given which sides of the node
+ * have anchored arrows entering or leaving it.
+ *
+ * Default rule:
+ * - If `bottom` is free -> place below (centered).
+ * - If `bottom` is occupied (e.g., `Preparo` going down to `Separação`):
+ *     • `preference === 'above'`: place above when `top` is free; otherwise fall back to free horizontal side.
+ *     • `preference === 'side'`: place to the free horizontal side (respecting `preferredSideHint` so outer
+ *       edge nodes put labels outside the flow), otherwise above when `top` is free.
+ */
+export function computeDraftLabelPlacement(
+  box: { x: number; y: number; w: number; h: number },
+  occupiedSides: ReadonlySet<'top' | 'bottom' | 'left' | 'right'>,
+  preference: DraftLabelPreference = 'above',
+  opts?: {
+    labelWidth?: number;
+    labelHeight?: number;
+    gap?: number;
+    sideGap?: number;
+    preferredSideHint?: 'left' | 'right';
+  }
+): DraftLabelPlacement {
+  const lblW = opts?.labelWidth ?? Math.max(98, box.w + 14);
+  const lblH = opts?.labelHeight ?? 24;
+  const gap = opts?.gap ?? 8;
+  const sideGap = opts?.sideGap ?? 10;
+  const cx = box.x + box.w / 2;
+
+  const makeBelow = (extraGap = 0): DraftLabelPlacement => ({
+    side: 'below',
+    x: Math.round(cx - lblW / 2),
+    y: Math.round(box.y + box.h + gap + extraGap),
+    width: lblW,
+    height: lblH,
+    textAlign: 'center'
+  });
+
+  const makeAbove = (): DraftLabelPlacement => ({
+    side: 'above',
+    x: Math.round(cx - lblW / 2),
+    y: Math.round(box.y - lblH - gap),
+    width: lblW,
+    height: lblH,
+    textAlign: 'center'
+  });
+
+  const makeSide = (side: 'left' | 'right'): DraftLabelPlacement => ({
+    side,
+    x: Math.round(side === 'right' ? box.x + box.w + sideGap : box.x - lblW - sideGap),
+    y: Math.round(box.y + (box.h - lblH) / 2),
+    width: lblW,
+    height: lblH,
+    textAlign: side === 'right' ? 'left' : 'right'
+  });
+
+  if (!occupiedSides.has('bottom')) return makeBelow();
+
+  const trySide = (): DraftLabelPlacement | null => {
+    const first: 'left' | 'right' = opts?.preferredSideHint === 'left' ? 'left' : 'right';
+    const second: 'left' | 'right' = first === 'right' ? 'left' : 'right';
+    if (!occupiedSides.has(first)) return makeSide(first);
+    if (!occupiedSides.has(second)) return makeSide(second);
+    return null;
+  };
+
+  if (preference === 'side') {
+    const sidePos = trySide();
+    if (sidePos) return sidePos;
+    if (!occupiedSides.has('top')) return makeAbove();
+    return makeSide(opts?.preferredSideHint === 'left' ? 'left' : 'right');
+  }
+
+  // Default: 'above'
+  if (!occupiedSides.has('top')) return makeAbove();
+  const sidePos = trySide();
+  if (sidePos) return sidePos;
+  return makeSide(opts?.preferredSideHint === 'left' ? 'left' : 'right');
+}
+
+/**
  * Extracts structured entities & directed relations from a PT or EN Methods/Abstract snippet.
  */
-export function parseScientificDraft(text: string, locale: 'pt-BR' | 'en' = 'pt-BR'): ScientificDraftPlan {
+export function parseScientificDraft(
+  text: string,
+  locale: 'pt-BR' | 'en' = 'pt-BR',
+  opts?: { keywordMode?: boolean }
+): ScientificDraftPlan {
   const en = locale === 'en';
   const cleaned = text.trim();
   if (!cleaned) return { entities: [], relations: [] };
+
+  // In keyword mode, preserve explicit arrow chains verbatim (even abstract concepts)
+  if (opts?.keywordMode) {
+    const chain = parseKeywordArrowChain(cleaned, { keywordMode: true });
+    if (chain) return chain;
+  }
 
   // Split into ordered clauses/sentences
   const clauses = cleaned
@@ -231,6 +394,13 @@ export function parseScientificDraft(text: string, locale: 'pt-BR' | 'en' = 'pt-
   const keptEntities = orderedIds.slice(0, 8).map((id) => [...entityMap.values()].find((e) => e.id === id)!).filter(Boolean);
   const keptIds = new Set(keptEntities.map((e) => e.id));
   const keptRelations = relations.filter((r) => keptIds.has(r.fromId) && keptIds.has(r.toId));
+
+  // If dictionary found nothing (or only 1 term) on an explicit arrow chain like "Matriz → Distorção → ...",
+  // fall back to parsing the arrow chain directly so abstract diagrams always work even offline.
+  if (keptEntities.length < 2) {
+    const fallbackChain = parseKeywordArrowChain(cleaned, { keywordMode: Boolean(opts?.keywordMode) });
+    if (fallbackChain) return fallbackChain;
+  }
 
   return {
     entities: keptEntities,

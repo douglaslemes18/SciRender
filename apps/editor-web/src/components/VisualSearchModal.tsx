@@ -12,6 +12,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Wand2,
   X
 } from 'lucide-react';
 import type { CatalogItem } from '@scifig/editor-core';
@@ -212,6 +213,27 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
       wiki: includeWikimedia,
       forceClip: Boolean(clipDevice)
     });
+  };
+
+  const openSvgStudioFromSearch = (tab: 'generate' | 'vectorize') => {
+    const cleanFile = fileName
+      .replace(/\.[^.]+$/, '')
+      .replace(/^\d+[-_\s]*/, '')
+      .replace(/[-_]+/g, ' ')
+      .trim();
+    const detectedTop = output?.detectedConcepts?.[0]?.concept.labelPt ?? '';
+    const promptText = (customQuery.trim() || detectedTop || cleanFile).slice(0, 300);
+    onClose();
+    window.dispatchEvent(
+      new CustomEvent('scirender:open-svg-studio', {
+        detail: {
+          initialTab: tab,
+          initialPrompt: promptText,
+          initialRefDataUrl: imageDataUrl,
+          initialRefFileName: fileName || 'referencia.png'
+        }
+      })
+    );
   };
 
   const handleCloudIdentify = async () => {
@@ -590,148 +612,6 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
               )}
 
-              {/* Card 1: 100% Local AI Engine (SigLIP + Database) */}
-              <div className={`space-y-2 rounded-xl border border-emerald-200/90 bg-emerald-50/40 p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <Cpu className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                    {en ? 'Local AI (SigLIP)' : 'IA Local (SigLIP)'}
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-800">
-                    {clipDevice ? (
-                      <>
-                        <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
-                        LOCAL · {clipDevice}
-                      </>
-                    ) : (
-                      'LOCAL'
-                    )}
-                  </span>
-                </div>
-                <p className="text-[10px] leading-snug text-slate-600">
-                  {en
-                    ? 'Runs inside your browser (~89 MB cached once). Your photo never leaves your device.'
-                    : 'Roda no seu navegador (~89 MB em cache único). Sua foto não sai do dispositivo.'}
-                </p>
-
-                {!clipDevice && (
-                  <button
-                    type="button"
-                    disabled={clipLoading}
-                    onClick={() => void handleEnableClip()}
-                    className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
-                  >
-                    {clipLoading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>
-                      {clipLoading
-                        ? en ? 'Loading SigLIP model…' : 'Carregando modelo SigLIP…'
-                        : en ? 'Enable Local AI (SigLIP)' : 'Ativar IA Local (SigLIP)'}
-                    </span>
-                  </button>
-                )}
-
-                {clipLoading && clipProgress && (
-                  <div className="space-y-1">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className="h-full bg-emerald-600 transition-[width] duration-200"
-                        style={{ width: `${Math.max(5, clipProgress.pct)}%` }}
-                      />
-                    </div>
-                    <div className="truncate text-[9px] text-slate-500">{clipProgress.label}</div>
-                  </div>
-                )}
-
-                {clipError && (
-                  <div className="rounded bg-amber-50 px-2 py-1 text-[9.5px] leading-snug text-amber-900 ring-1 ring-amber-200">
-                    {clipError}
-                  </div>
-                )}
-              </div>
-
-              {/* Card 2: Online Cloud AI Engine (0 MB download) */}
-              <div className={`space-y-2 rounded-xl border border-sky-200/90 bg-sky-50/40 p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <Sparkles className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                    {visualConn
-                      ? en ? `Online AI (${cloudProviderName})` : `IA Online (${cloudProviderName})`
-                      : en ? 'Online AI (Cloud)' : 'IA Online (Nuvem)'}
-                  </span>
-                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[9px] font-bold uppercase text-sky-800">
-                    ONLINE · 0 MB
-                  </span>
-                </div>
-                <p className="text-[10px] leading-snug text-slate-600">
-                  {en
-                    ? 'Sends the photo to the online AI (free site pool or your BYOK key). Faster and more accurate, zero model download.'
-                    : 'Envia a foto para a IA online (gratuita do site ou sua chave BYOK). Mais precisa e sem baixar modelo.'}
-                </p>
-
-                <button
-                  type="button"
-                  disabled={!imageDataUrl || cloudLoading}
-                  onClick={() => void handleCloudIdentify()}
-                  className="sf-focus flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0b6e66] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#085952] disabled:opacity-45"
-                >
-                  {cloudLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>
-                    {cloudLoading
-                      ? en
-                        ? visualConn ? `Identifying with ${cloudProviderName}…` : 'Identifying online…'
-                        : visualConn ? `Identificando com ${cloudProviderName}…` : 'Identificando online…'
-                      : visualConn
-                      ? en ? `Identify with ${cloudProviderName} (0 MB)` : `Identificar com ${cloudProviderName} (0 MB)`
-                      : en ? 'Identify with Online AI (0 MB)' : 'Identificar com IA Online (0 MB)'}
-                  </span>
-                </button>
-
-                {cloudError && (
-                  <div className="rounded bg-red-50 px-2 py-1 text-[9.5px] leading-snug text-red-900 ring-1 ring-red-200">
-                    {cloudError}
-                  </div>
-                )}
-
-                {cloudMatches.length > 0 && (
-                  <div className="space-y-1 rounded-lg bg-teal-50/70 p-2 ring-1 ring-teal-200">
-                    <div className="text-[9px] font-semibold uppercase tracking-wide text-teal-800">
-                      {en ? 'Online AI detected' : 'Detectado pela IA online'}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {cloudMatches.map((m, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => {
-                            const q = m.search || m.label;
-                            setCustomQuery(q);
-                            if (imageDataUrl) {
-                              void executeSearch(imageDataUrl, fileName, {
-                                override: q,
-                                wiki: includeWikimedia,
-                                cloudOverride: true,
-                                cloudLabel: m.label
-                              });
-                            }
-                          }}
-                          className="sf-focus rounded-full border border-teal-300 bg-white px-2 py-0.5 text-[9.5px] font-semibold text-teal-900 hover:bg-teal-100"
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
               {/* Local Vector Index Controls (hidden on mobile after search so results show immediately) */}
               <div className={`space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-[11px] ${output ? 'hidden lg:block' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
@@ -979,6 +859,65 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                 </div>
               )}
 
+              {/* Inline status / progress / errors for whichever engine is active */}
+              {clipLoading && clipProgress && (
+                <div className="space-y-1 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-[11px]">
+                  <div className="flex items-center gap-2 font-semibold text-emerald-900">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" aria-hidden="true" />
+                    <span className="truncate">{clipProgress.label || (en ? 'Loading SigLIP model…' : 'Carregando modelo SigLIP…')}</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-emerald-100">
+                    <div
+                      className="h-full bg-emerald-600 transition-[width] duration-200"
+                      style={{ width: `${Math.max(5, clipProgress.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {clipError && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  {clipError}
+                </div>
+              )}
+
+              {cloudError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-900">
+                  {cloudError}
+                </div>
+              )}
+
+              {cloudMatches.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-teal-200 bg-teal-50/60 px-3 py-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-teal-800">
+                    {en ? 'Online AI detected' : 'Detectado pela IA online'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {cloudMatches.map((m, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          const q = m.search || m.label;
+                          setCustomQuery(q);
+                          if (imageDataUrl) {
+                            void executeSearch(imageDataUrl, fileName, {
+                              override: q,
+                              wiki: includeWikimedia,
+                              cloudOverride: true,
+                              cloudLabel: m.label
+                            });
+                          }
+                        }}
+                        className="sf-focus rounded-full border border-teal-300 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-teal-900 hover:bg-teal-100"
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Results Grid */}
               {insertedToast && (
                 <div role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-[11px] font-medium text-teal-900">
@@ -1010,6 +949,19 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                       {f.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => openSvgStudioFromSearch('generate')}
+                    title={
+                      en
+                        ? 'Did not find the exact SVG? Generate one with AI using this image as reference'
+                        : 'Não encontrou o SVG ideal? Gerar um novo com IA usando esta imagem como referência'
+                    }
+                    className="sf-focus ml-auto inline-flex items-center gap-1 rounded-full border border-teal-300 bg-teal-50 px-2.5 py-0.5 font-semibold text-teal-900 transition-colors hover:bg-teal-100"
+                  >
+                    <Wand2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{en ? 'Generate SVG (AI)' : 'Não achou? Gerar SVG (IA)'}</span>
+                  </button>
                 </div>
               )}
 
@@ -1185,8 +1137,30 @@ export function VisualSearchModal({ open, onClose }: VisualSearchModalProps) {
                   })}
                 </div>
               ) : (
-                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-                  {en ? 'No matching items found. Try refining the term above.' : 'Nenhum resultado encontrado. Tente refinar o termo acima.'}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2">
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {en ? 'No matching items found.' : 'Nenhum resultado encontrado.'}
+                  </span>
+                  {imageDataUrl && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openSvgStudioFromSearch('vectorize')}
+                        className="sf-focus inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-900"
+                      >
+                        <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{en ? 'Vectorize (0 MB)' : 'Vetorizar (0 MB)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openSvgStudioFromSearch('generate')}
+                        className="sf-focus inline-flex items-center gap-1 rounded-lg bg-[#0b6e66] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#085952]"
+                      >
+                        <Wand2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{en ? 'Generate SVG (AI)' : 'Gerar SVG (IA)'}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

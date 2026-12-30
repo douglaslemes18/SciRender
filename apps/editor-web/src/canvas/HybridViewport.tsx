@@ -7,12 +7,14 @@ import {
   Minus,
   Plus,
   Ruler,
+  Settings,
   SlidersHorizontal,
   Unlink2,
   X
 } from 'lucide-react';
 import {
   buildPathBrushPrimitives,
+  computeAnchorSnapGuides,
   computeConnectorGeometry,
   computeSmartSnap,
   countNodeAnchoredConnectors,
@@ -22,6 +24,7 @@ import {
   findConnectorInsertionCandidate,
   findNearestAnchorPort,
   fromCssPx,
+  getNodeAnchorPoint,
   getNodePorts,
   getVisibleWorldRect,
   hitTestConnector,
@@ -33,6 +36,7 @@ import {
   textBaselineOffsetPx,
   toCssPx,
   type AnchorPort,
+  type AnchorSnapGuide,
   type ConnectorAnchor,
   type ConnectorInsertionCandidate,
   type ConnectorNode,
@@ -53,6 +57,7 @@ import {
   type CustomFontRecord
 } from '../lib/fonts.js';
 import { useI18n } from '../lib/i18n.js';
+import { RulerGuidesPopover } from '../components/RulerGuidesPopover.js';
 import { useEditorStore } from '../store/editor-store.js';
 
 function percentile(sorted: number[], p: number): number {
@@ -133,6 +138,16 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const enableCache = useEditorStore((s) => s.enableCache);
   const enableCulling = useEditorStore((s) => s.enableCulling);
   const showRulers = useEditorStore((s) => s.showRulers);
+  const rulerUnit = useEditorStore((s) => s.rulerUnit);
+  const userGuides = useEditorStore((s) => s.userGuides);
+  const userGuidesHistory = useEditorStore((s) => s.userGuidesHistory);
+  const setRulerUnit = useEditorStore((s) => s.setRulerUnit);
+  const addUserGuide = useEditorStore((s) => s.addUserGuide);
+  const setUserGuides = useEditorStore((s) => s.setUserGuides);
+  const moveUserGuide = useEditorStore((s) => s.moveUserGuide);
+  const removeUserGuide = useEditorStore((s) => s.removeUserGuide);
+  const clearUserGuides = useEditorStore((s) => s.clearUserGuides);
+  const undoUserGuides = useEditorStore((s) => s.undoUserGuides);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
   const connectorInsertMode = useEditorStore((s) => s.connectorInsertMode);
   const snapGuides = useEditorStore((s) => s.snapGuides);
@@ -178,6 +193,12 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const createConnectorBetween = useEditorStore((s) => s.createConnectorBetween);
   const attachConnectorEndpoint = useEditorStore((s) => s.attachConnectorEndpoint);
   const addPathBrush = useEditorStore((s) => s.addPathBrush);
+  const editingAnchorsNodeId = useEditorStore((s) => s.editingAnchorsNodeId);
+  const setEditingAnchorsNodeId = useEditorStore((s) => s.setEditingAnchorsNodeId);
+  const addCustomAnchor = useEditorStore((s) => s.addCustomAnchor);
+  const moveCustomAnchor = useEditorStore((s) => s.moveCustomAnchor);
+  const removeCustomAnchor = useEditorStore((s) => s.removeCustomAnchor);
+  const replicateCustomAnchors = useEditorStore((s) => s.replicateCustomAnchors);
   const commandManager = useEditorStore((s) => s.commandManager);
 
   const [size, setSize] = useState({ width: 800, height: 600 });
@@ -188,6 +209,8 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const [draftConnector, setDraftConnector] = useState<{ source: ConnectorAnchor; curX: number; curY: number } | null>(null);
   const [draftBrushPts, setDraftBrushPts] = useState<Point2D[] | null>(null);
   const [draggingEndpoint, setDraggingEndpoint] = useState<{ connId: string; end: 'source' | 'target' } | null>(null);
+  const [anchorSnapGuides, setAnchorSnapGuides] = useState<AnchorSnapGuide[]>([]);
+  const [anchorHoverPt, setAnchorHoverPt] = useState<{ x: number; y: number; relX: number; relY: number } | null>(null);
   const [insertionPreview, setInsertionPreview] = useState<{
     candidate: ConnectorInsertionCandidate | null;
     ambiguous: boolean;
@@ -200,6 +223,10 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingTextVal, setEditingTextVal] = useState('');
+  const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number } | null>(null);
+  const [guidesMenuOpen, setGuidesMenuOpen] = useState(false);
+  const guidesBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [activeGuideDrag, setActiveGuideDrag] = useState<{ id: string; axis: 'x' | 'y'; position: number } | null>(null);
   const [customFonts, setCustomFonts] = useState<CustomFontRecord[]>([]);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -279,6 +306,8 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       }
     | { kind: 'drag-annotation'; annId: string; startClientX: number; startClientY: number; startX: number; startY: number }
     | { kind: 'drag-endpoint'; connId: string; end: 'source' | 'target' }
+    | { kind: 'drag-custom-anchor'; nodeId: string; anchorId: string }
+    | { kind: 'drag-guide'; guideId: string; axis: 'x' | 'y'; spawnedFromRuler?: boolean; startClientX?: number; startClientY?: number }
     | { kind: 'draw-connector'; source: ConnectorAnchor }
     | { kind: 'draw-brush'; points: Point2D[] }
     | null
@@ -866,7 +895,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   const fitToView = useCallback(() => {
     const boardW = toCssPx(doc.document.width, doc.document.unit);
     const boardH = toCssPx(doc.document.height, doc.document.unit);
-    const rulerPad = showRulers ? 22 : 0;
+    const rulerPad = showRulers ? 24 : 0;
     const padX = size.width < 520 ? 20 : 48;
     const padY = size.width < 520 ? 48 : 52;
     const availW = Math.max(80, size.width - rulerPad - padX * 2);
@@ -1223,6 +1252,72 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     }
     const act = interactionRef.current;
 
+    if (rect && showRulers) {
+      const cwx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const cwy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      setCursorWorld({ x: cwx, y: cwy });
+    }
+
+    if (act?.kind === 'drag-guide' && rect) {
+      const pos =
+        act.axis === 'x'
+          ? (e.clientX - rect.left - camera.x) / camera.zoom
+          : (e.clientY - rect.top - camera.y) / camera.zoom;
+      moveUserGuide(act.guideId, pos);
+      setActiveGuideDrag({ id: act.guideId, axis: act.axis, position: pos });
+      return;
+    }
+
+    if (act?.kind === 'drag-custom-anchor' && rect) {
+      const targetNode = doc.nodes[act.nodeId];
+      if (!targetNode) return;
+      const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+      const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+      const snapped = computeAnchorSnapGuides(targetNode, wx, wy, doc, {
+        thresholdPx: 7 / camera.zoom,
+        disableSnap: e.altKey,
+        ignoreAnchorId: act.anchorId
+      });
+      let finalX = snapped.x;
+      let finalY = snapped.y;
+      const guides = [...snapped.guides];
+      if (!e.altKey && userGuides.length > 0) {
+        const tol = 7 / camera.zoom;
+        for (const ug of userGuides) {
+          if (ug.axis === 'x' && Math.abs(wx - ug.position) <= tol && !guides.some((g) => g.axis === 'x')) {
+            finalX = ug.position;
+            guides.push({ axis: 'x', kind: 'other-anchor', position: ug.position, start: Math.min(finalY, 0), end: Math.max(finalY, boardH) });
+          } else if (ug.axis === 'y' && Math.abs(wy - ug.position) <= tol && !guides.some((g) => g.axis === 'y')) {
+            finalY = ug.position;
+            guides.push({ axis: 'y', kind: 'other-anchor', position: ug.position, start: Math.min(finalX, 0), end: Math.max(finalX, boardW) });
+          }
+        }
+      }
+      const finalRel = finalX !== snapped.x || finalY !== snapped.y
+        ? computeAnchorSnapGuides(targetNode, finalX, finalY, doc, { disableSnap: true })
+        : snapped;
+      setAnchorSnapGuides(guides);
+      setAnchorHoverPt({ x: finalRel.x, y: finalRel.y, relX: finalRel.relX, relY: finalRel.relY });
+      moveCustomAnchor(act.nodeId, act.anchorId, finalRel.relX, finalRel.relY, false);
+      return;
+    }
+
+    // Live alignment guides while hovering to add a new custom anchor point
+    if (!act && editingAnchorsNodeId && rect) {
+      const editNode = doc.nodes[editingAnchorsNodeId];
+      if (editNode && editNode.type !== 'connector') {
+        const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+        const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+        const snapped = computeAnchorSnapGuides(editNode, wx, wy, doc, {
+          thresholdPx: 7 / camera.zoom,
+          disableSnap: e.altKey
+        });
+        setAnchorSnapGuides(snapped.guides);
+        setAnchorHoverPt({ x: snapped.x, y: snapped.y, relX: snapped.relX, relY: snapped.relY });
+        return;
+      }
+    }
+
     // Show magnetic anchor ports while hovering with the connector tool
     if (!act && tool === 'connector' && rect) {
       const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
@@ -1376,7 +1471,15 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       }
 
       const anchor: ConnectorAnchor = port
-        ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
+        ? {
+            nodeId: port.nodeId,
+            side: port.side,
+            ...(port.isCustomPoint ? { anchorId: port.id } : {}),
+            relX: port.relX,
+            relY: port.relY,
+            x: port.x,
+            y: port.y
+          }
         : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(wx * 10) / 10, y: Math.round(wy * 10) / 10 };
       attachConnectorEndpoint(act.connId, act.end, anchor, false);
       return;
@@ -1406,7 +1509,15 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       setConnectorControlPoint(act.connId, { x: wx, y: wy }, false);
       return;
     }
-    if (act.kind === 'marquee' || act.kind === 'drag-bezier' || act.kind === 'drag-endpoint' || act.kind === 'draw-connector' || act.kind === 'draw-brush') {
+    if (
+      act.kind === 'marquee' ||
+      act.kind === 'drag-bezier' ||
+      act.kind === 'drag-endpoint' ||
+      act.kind === 'drag-custom-anchor' ||
+      act.kind === 'drag-guide' ||
+      act.kind === 'draw-connector' ||
+      act.kind === 'draw-brush'
+    ) {
       return;
     }
 
@@ -1549,10 +1660,41 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
           .map((id) => doc.nodes[id])
           .filter((n): n is SceneNode => Boolean(n && n.visible))
           .map((n) => ({ x: n.x, y: n.y, width: n.width, height: n.height }));
-        const snap = computeSmartSnap({ x: nextX, y: nextY, width: moving.width, height: moving.height }, targets, boardW, boardH, 6 / camera.zoom);
+        const tol = 6 / camera.zoom;
+        const snap = computeSmartSnap({ x: nextX, y: nextY, width: moving.width, height: moving.height }, targets, boardW, boardH, tol);
         nextX += snap.dx;
         nextY += snap.dy;
-        setSnapGuides(snap.guides);
+        const guides = [...snap.guides];
+
+        // Snap edges and center against manual ruler guides
+        if (userGuides.length > 0) {
+          for (const ug of userGuides) {
+            if (ug.axis === 'x') {
+              const candXs = [nextX, nextX + moving.width / 2, nextX + moving.width];
+              let bestDx: number | null = null;
+              for (const cx of candXs) {
+                const d = ug.position - cx;
+                if (Math.abs(d) <= tol && (bestDx === null || Math.abs(d) < Math.abs(bestDx))) bestDx = d;
+              }
+              if (bestDx !== null) {
+                nextX += bestDx;
+                guides.push({ axis: 'x', position: ug.position, start: Math.min(nextY, 0), end: Math.max(nextY + moving.height, boardH) });
+              }
+            } else {
+              const candYs = [nextY, nextY + moving.height / 2, nextY + moving.height];
+              let bestDy: number | null = null;
+              for (const cy of candYs) {
+                const d = ug.position - cy;
+                if (Math.abs(d) <= tol && (bestDy === null || Math.abs(d) < Math.abs(bestDy))) bestDy = d;
+              }
+              if (bestDy !== null) {
+                nextY += bestDy;
+                guides.push({ axis: 'y', position: ug.position, start: Math.min(nextX, 0), end: Math.max(nextX + moving.width, boardW) });
+              }
+            }
+          }
+        }
+        setSnapGuides(guides);
       } else {
         setSnapGuides([]);
       }
@@ -1668,6 +1810,33 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         endDrag();
       }
     }
+    if (act.kind === 'drag-guide') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const moved =
+        act.startClientX !== undefined && act.startClientY !== undefined
+          ? Math.hypot(e.clientX - act.startClientX, e.clientY - act.startClientY)
+          : 999;
+      // Drop back onto the ruler strip (<= 24px) to remove the guide cleanly.
+      // If it was a simple click on the ruler (no drag), open the Ruler & Guides popover so clicking always responds!
+      if (rect) {
+        const droppedOnRuler =
+          act.axis === 'x'
+            ? e.clientX - rect.left <= 24
+            : e.clientY - rect.top <= 24;
+        if (droppedOnRuler) {
+          removeUserGuide(act.guideId);
+          if (act.spawnedFromRuler && moved < 6) {
+            setGuidesMenuOpen(true);
+          }
+        }
+      }
+      setActiveGuideDrag(null);
+    }
+    if (act.kind === 'drag-custom-anchor') {
+      endDrag();
+      setAnchorSnapGuides([]);
+      setAnchorHoverPt(null);
+    }
     if (act.kind === 'drag-endpoint') {
       setEndpointHud(null);
       setResizeHud(null);
@@ -1682,7 +1851,15 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
         const port = findNearestAnchorPort(wx, wy, doc, new Set(), 22 / camera.zoom);
         const target: ConnectorAnchor = port
-          ? { nodeId: port.nodeId, side: port.side, relX: port.relX, relY: port.relY, x: port.x, y: port.y }
+          ? {
+              nodeId: port.nodeId,
+              side: port.side,
+              ...(port.isCustomPoint ? { anchorId: port.id } : {}),
+              relX: port.relX,
+              relY: port.relY,
+              x: port.x,
+              y: port.y
+            }
           : { nodeId: null, side: 'custom', relX: 0.5, relY: 0.5, x: Math.round(wx * 10) / 10, y: Math.round(wy * 10) / 10 };
         if (Math.hypot(target.x - act.source.x, target.y - act.source.y) > 8) {
           createConnectorBetween(act.source, target, 'straight');
@@ -1729,13 +1906,73 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
     return () => el.removeEventListener('wheel', handleWheel);
   }, []);
 
-  // Generate ruler ticks in document physical unit (mm/cm)
-  const unit = doc.document.unit === 'px' ? 'px' : 'mm';
-  const tickStepUnit = unit === 'px' ? 100 : camera.zoom > 1.8 ? 10 : 20;
+  // Generate adaptive ruler ticks in document physical unit (mm/cm/px)
+  const unit: 'mm' | 'cm' | 'px' =
+    rulerUnit === 'auto'
+      ? doc.document.unit === 'px'
+        ? 'px'
+        : doc.document.unit === 'cm'
+        ? 'cm'
+        : 'mm'
+      : rulerUnit;
+  const pxPerUnit = toCssPx(1, unit) * camera.zoom;
+  const desiredMinLabelPx = 56;
+  const candidates =
+    unit === 'px'
+      ? [10, 20, 50, 100, 200, 250, 500, 1000]
+      : unit === 'cm'
+      ? [0.5, 1, 2, 5, 10, 20, 50]
+      : [5, 10, 20, 50, 100, 200, 500];
+  const tickStepUnit =
+    candidates.find((c) => c * pxPerUnit >= desiredMinLabelPx) ?? candidates[candidates.length - 1]!;
   const boardW = toCssPx(doc.document.width, doc.document.unit);
   const boardH = toCssPx(doc.document.height, doc.document.unit);
-  const totalUnitX = fromCssPx(boardW, unit);
-  const totalUnitY = fromCssPx(boardH, unit);
+
+  // Visible world range on rulers so ticks always fill the entire screen smoothly (even negative pan / past page edge)
+  const visStartUnitX = Math.floor(fromCssPx(-camera.x / camera.zoom, unit) / tickStepUnit) * tickStepUnit;
+  const visEndUnitX = Math.ceil(fromCssPx((size.width - camera.x) / camera.zoom, unit) / tickStepUnit) * tickStepUnit;
+  const visStartUnitY = Math.floor(fromCssPx(-camera.y / camera.zoom, unit) / tickStepUnit) * tickStepUnit;
+  const visEndUnitY = Math.ceil(fromCssPx((size.height - camera.y) / camera.zoom, unit) / tickStepUnit) * tickStepUnit;
+  const rulerTicksX: number[] = [];
+  for (let v = visStartUnitX; v <= visEndUnitX && rulerTicksX.length < 80; v = Math.round((v + tickStepUnit) * 100) / 100) {
+    rulerTicksX.push(v);
+  }
+  const rulerTicksY: number[] = [];
+  for (let v = visStartUnitY; v <= visEndUnitY && rulerTicksY.length < 80; v = Math.round((v + tickStepUnit) * 100) / 100) {
+    rulerTicksY.push(v);
+  }
+
+  // Selection span highlight on both rulers (Figma-style teal range band)
+  const selSpan = (() => {
+    if (selectedNodeIds.length === 0) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const sid of selectedNodeIds) {
+      const sn = doc.nodes[sid];
+      if (!sn) continue;
+      if (sn.type === 'connector') {
+        minX = Math.min(minX, sn.sourceAnchor.x, sn.targetAnchor.x);
+        maxX = Math.max(maxX, sn.sourceAnchor.x, sn.targetAnchor.x);
+        minY = Math.min(minY, sn.sourceAnchor.y, sn.targetAnchor.y);
+        maxY = Math.max(maxY, sn.sourceAnchor.y, sn.targetAnchor.y);
+      } else {
+        minX = Math.min(minX, sn.x);
+        maxX = Math.max(maxX, sn.x + sn.width);
+        minY = Math.min(minY, sn.y);
+        maxY = Math.max(maxY, sn.y + sn.height);
+      }
+    }
+    if (!Number.isFinite(minX)) return null;
+    return { minX, maxX, minY, maxY };
+  })();
+
+  const fmtUnitVal = (worldPx: number) => {
+    const val = fromCssPx(worldPx, unit);
+    const rounded = unit === 'cm' ? val.toFixed(2) : unit === 'mm' ? val.toFixed(1) : Math.round(val).toString();
+    return `${rounded} ${unit}`;
+  };
 
   const cursorClass =
     spacePressed || tool === 'pan'
@@ -1768,7 +2005,27 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
   };
 
   const activeCvdSpec = CVD_MODES.find((m) => m.id === cvdMode);
-  const showAnchorPorts = tool === 'connector' || draggingEndpoint !== null;
+  const showAnchorPorts = tool === 'connector' || draggingEndpoint !== null || draftConnector !== null;
+
+  // Exit custom-anchor edit mode automatically when Escape is pressed or target node disappears
+  useEffect(() => {
+    if (!editingAnchorsNodeId) return;
+    if (!doc.nodes[editingAnchorsNodeId]) {
+      setEditingAnchorsNodeId(null);
+      setAnchorSnapGuides([]);
+      setAnchorHoverPt(null);
+      return;
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' || ev.key === 'Enter') {
+        setEditingAnchorsNodeId(null);
+        setAnchorSnapGuides([]);
+        setAnchorHoverPt(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingAnchorsNodeId, doc.nodes, setEditingAnchorsNodeId]);
 
   return (
     <div
@@ -1777,12 +2034,16 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerLeave={() => {
+        if (!interactionRef.current) setCursorWorld(null);
+      }}
       onPointerCancel={(e) => {
         if (e.pointerType === 'touch') {
           activeTouchesRef.current.delete(e.pointerId);
           if (activeTouchesRef.current.size < 2) pinchRef.current = null;
         }
         const act = interactionRef.current;
+        setActiveGuideDrag(null);
         if (
           act &&
           (act.kind === 'drag-node' ||
@@ -2155,7 +2416,7 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
                 <div
                   style={{
                     position: 'absolute',
-                    top: -21 / camera.zoom,
+                    top: (editingAnchorsNodeId === n.id ? -38 : -29) / camera.zoom,
                     left: 0,
                     fontSize: 10 / camera.zoom,
                     background: n.sizeLocked ? '#b45309' : '#0b6e66',
@@ -2169,9 +2430,330 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
                   {n.sizeLocked ? `🔒 ${n.name ?? n.id}` : n.name ?? n.id}
                 </div>
               )}
+
+              {/* Quick-connect arrow handles on ANY selected connectable node (zero tool switch!) */}
+              {selectedNodeIds.length === 1 &&
+                tool === 'select' &&
+                !n.locked &&
+                editingAnchorsNodeId !== n.id &&
+                !draftConnector &&
+                !draggingEndpoint &&
+                n.type !== 'group' && (() => {
+                  const outDist = 14 / camera.zoom;
+                  const hr = (size.width < 768 ? 10 : 7.5) / camera.zoom;
+                  const cardinalHandles: Array<{
+                    key: string;
+                    side: 'top' | 'right' | 'bottom' | 'left';
+                    relX: number;
+                    relY: number;
+                    lx: number;
+                    ly: number;
+                    ox: number;
+                    oy: number;
+                  }> = [
+                    { key: 'top', side: 'top', relX: 0.5, relY: 0, lx: w / 2, ly: 0, ox: 0, oy: -outDist },
+                    { key: 'right', side: 'right', relX: 1, relY: 0.5, lx: w, ly: h / 2, ox: outDist, oy: 0 },
+                    { key: 'bottom', side: 'bottom', relX: 0.5, relY: 1, lx: w / 2, ly: h, ox: 0, oy: outDist },
+                    { key: 'left', side: 'left', relX: 0, relY: 0.5, lx: 0, ly: h / 2, ox: -outDist, oy: 0 }
+                  ];
+                  const customHandles = (n.customAnchors ?? []).map((ca) => {
+                    const pt = getNodeAnchorPoint(n, 'custom', ca.relX, ca.relY);
+                    return { id: ca.id, relX: ca.relX, relY: ca.relY, wx: pt.x, wy: pt.y, label: ca.label };
+                  });
+                  return (
+                    <>
+                      {cardinalHandles.map((ch) => (
+                        <div
+                          key={`qc-${ch.key}`}
+                          role="button"
+                          aria-label={en ? `Drag arrow from ${ch.side}` : `Arrastar seta (${ch.side})`}
+                          title={en ? 'Drag to draw a connected arrow' : 'Arraste para puxar uma seta conectada'}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.stopPropagation();
+                            const pt = getNodeAnchorPoint(n, ch.side, ch.relX, ch.relY);
+                            const source: ConnectorAnchor = {
+                              nodeId: n.id,
+                              side: ch.side,
+                              relX: ch.relX,
+                              relY: ch.relY,
+                              x: Math.round(pt.x * 10) / 10,
+                              y: Math.round(pt.y * 10) / 10
+                            };
+                            interactionRef.current = { kind: 'draw-connector', source };
+                            setDraftConnector({ source, curX: source.x, curY: source.y });
+                            containerRef.current?.setPointerCapture(e.pointerId);
+                          }}
+                          style={{
+                            position: 'absolute',
+                            left: ch.lx + ch.ox - hr,
+                            top: ch.ly + ch.oy - hr,
+                            width: hr * 2,
+                            height: hr * 2,
+                            borderRadius: '9999px',
+                            background: '#0b6e66',
+                            color: '#ffffff',
+                            border: `${1.5 / camera.zoom}px solid #ffffff`,
+                            boxShadow: `0 1px ${4 / camera.zoom}px rgba(15,23,42,0.28)`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: (size.width < 768 ? 12 : 9.5) / camera.zoom,
+                            fontWeight: 700,
+                            lineHeight: 1,
+                            pointerEvents: 'auto',
+                            cursor: 'crosshair'
+                          }}
+                        >
+                          +
+                        </div>
+                      ))}
+                      {customHandles.map((ch) => (
+                        <div
+                          key={`qcc-${ch.id}`}
+                          role="button"
+                          aria-label={ch.label || (en ? 'Drag arrow from custom point' : 'Arrastar seta do ponto fixo')}
+                          title={en ? 'Fixed point — drag to draw arrow' : 'Ponto fixo — arraste para puxar seta'}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.stopPropagation();
+                            const source: ConnectorAnchor = {
+                              nodeId: n.id,
+                              side: 'custom',
+                              anchorId: ch.id,
+                              relX: ch.relX,
+                              relY: ch.relY,
+                              x: Math.round(ch.wx * 10) / 10,
+                              y: Math.round(ch.wy * 10) / 10
+                            };
+                            interactionRef.current = { kind: 'draw-connector', source };
+                            setDraftConnector({ source, curX: source.x, curY: source.y });
+                            containerRef.current?.setPointerCapture(e.pointerId);
+                          }}
+                          style={{
+                            position: 'absolute',
+                            left: (ch.wx - x) - hr,
+                            top: (ch.wy - y) - hr,
+                            width: hr * 2,
+                            height: hr * 2,
+                            borderRadius: '9999px',
+                            background: '#0d9488',
+                            color: '#ffffff',
+                            border: `${2 / camera.zoom}px solid #ffffff`,
+                            boxShadow: `0 0 0 ${1.5 / camera.zoom}px #0f766e`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: (size.width < 768 ? 11 : 9) / camera.zoom,
+                            fontWeight: 700,
+                            lineHeight: 1,
+                            pointerEvents: 'auto',
+                            cursor: 'crosshair'
+                          }}
+                        >
+                          •
+                        </div>
+                      ))}
+                    </>
+                  );
+                })()}
             </div>
           );
         })}
+
+        {/* Dedicated Custom Anchor Edit Mode (crosshair + add/drag/delete + replicate to all!) */}
+        {editingAnchorsNodeId && (() => {
+          const enNode = doc.nodes[editingAnchorsNodeId];
+          if (!enNode || enNode.type === 'connector') return null;
+          const pr = (size.width < 768 ? 9 : 6.5) / camera.zoom;
+          const anchors = enNode.customAnchors ?? [];
+          return (
+            <>
+              {/* Alignment guides (teal = own center/edges, magenta = other images' anchors/centers) */}
+              {anchorSnapGuides.map((g, idx) => {
+                const isSelf = g.kind === 'self-center' || g.kind === 'self-edge';
+                const color = isSelf ? '#0d9488' : '#e11d48';
+                return g.axis === 'x' ? (
+                  <div
+                    key={`agx-${idx}`}
+                    style={{
+                      position: 'absolute',
+                      left: g.position,
+                      top: g.start,
+                      width: 1.4 / camera.zoom,
+                      height: Math.max(8, g.end - g.start),
+                      borderLeft: `${1.4 / camera.zoom}px ${isSelf ? 'dashed' : 'solid'} ${color}`,
+                      pointerEvents: 'none'
+                    }}
+                  />
+                ) : (
+                  <div
+                    key={`agy-${idx}`}
+                    style={{
+                      position: 'absolute',
+                      top: g.position,
+                      left: g.start,
+                      height: 1.4 / camera.zoom,
+                      width: Math.max(8, g.end - g.start),
+                      borderTop: `${1.4 / camera.zoom}px ${isSelf ? 'dashed' : 'solid'} ${color}`,
+                      pointerEvents: 'none'
+                    }}
+                  />
+                );
+              })}
+
+              {/* Interactive placement surface over the target node (click adds a snapped fixed point!) */}
+              <div
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  const rect = containerRef.current?.getBoundingClientRect();
+                  if (!rect) return;
+                  const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+                  const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+                  const snapped = computeAnchorSnapGuides(enNode, wx, wy, doc, {
+                    thresholdPx: 7 / camera.zoom,
+                    disableSnap: e.altKey
+                  });
+                  addCustomAnchor(enNode.id, snapped.relX, snapped.relY);
+                }}
+                style={{
+                  position: 'absolute',
+                  left: enNode.x - 10 / camera.zoom,
+                  top: enNode.y - 10 / camera.zoom,
+                  width: enNode.width + 20 / camera.zoom,
+                  height: enNode.height + 20 / camera.zoom,
+                  border: `${1.6 / camera.zoom}px dashed #0d9488`,
+                  borderRadius: 6 / camera.zoom,
+                  background: 'rgba(13,148,136,0.06)',
+                  pointerEvents: 'auto',
+                  cursor: 'crosshair'
+                }}
+              >
+                {/* Internal center crosshair */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: 0,
+                    bottom: 0,
+                    borderLeft: `${1 / camera.zoom}px dashed rgba(13,148,136,0.45)`,
+                    pointerEvents: 'none'
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '50%',
+                    left: 0,
+                    right: 0,
+                    borderTop: `${1 / camera.zoom}px dashed rgba(13,148,136,0.45)`,
+                    pointerEvents: 'none'
+                  }}
+                />
+              </div>
+
+              {/* Hover ghost dot showing exact snapped placement before click */}
+              {anchorHoverPt && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: anchorHoverPt.x - pr * 0.75,
+                    top: anchorHoverPt.y - pr * 0.75,
+                    width: pr * 1.5,
+                    height: pr * 1.5,
+                    borderRadius: '9999px',
+                    background: 'rgba(13,148,136,0.35)',
+                    border: `${1.5 / camera.zoom}px solid #0d9488`,
+                    pointerEvents: 'none'
+                  }}
+                />
+              )}
+
+              {/* Existing custom anchor handles (drag to move, right-click or double-click to remove) */}
+              {anchors.map((ca) => {
+                const pt = getNodeAnchorPoint(enNode, 'custom', ca.relX, ca.relY);
+                return (
+                  <div
+                    key={`edit-anc-${ca.id}`}
+                    title={en ? 'Drag to align (Alt = free) · Double-click or right-click to delete' : 'Arraste para alinhar (Alt = livre) · Duplo clique ou botão direito apaga'}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.stopPropagation();
+                      commandManager.beginTransaction('Mover ponto de conexão');
+                      interactionRef.current = { kind: 'drag-custom-anchor', nodeId: enNode.id, anchorId: ca.id };
+                      containerRef.current?.setPointerCapture(e.pointerId);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      removeCustomAnchor(enNode.id, ca.id);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      removeCustomAnchor(enNode.id, ca.id);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: pt.x - pr,
+                      top: pt.y - pr,
+                      width: pr * 2,
+                      height: pr * 2,
+                      borderRadius: '9999px',
+                      background: '#0d9488',
+                      border: `${2 / camera.zoom}px solid #ffffff`,
+                      boxShadow: `0 0 0 ${1.8 / camera.zoom}px #0f766e`,
+                      pointerEvents: 'auto',
+                      cursor: 'grab'
+                    }}
+                  />
+                );
+              })}
+
+              {/* Floating action toolbar above the edited node */}
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  left: enNode.x + enNode.width / 2,
+                  top: enNode.y - 18 / camera.zoom,
+                  transform: `translate(-50%, -100%) scale(${1 / camera.zoom})`,
+                  transformOrigin: 'center bottom',
+                  pointerEvents: 'auto'
+                }}
+                className="flex items-center gap-1 rounded-full border border-teal-300 bg-white/95 px-2 py-1 text-[10px] font-semibold whitespace-nowrap text-slate-800 shadow-lg backdrop-blur-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => addCustomAnchor(enNode.id, 0.5, 0.5)}
+                  className="sf-focus rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-teal-900 hover:bg-teal-100"
+                >
+                  {en ? '+ Center' : '+ Centro'}
+                </button>
+                {anchors.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => replicateCustomAnchors(enNode.id, 'all')}
+                    className="sf-focus rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-800 hover:border-teal-400 hover:bg-teal-50"
+                  >
+                    {en ? 'Apply to all' : 'Aplicar p/ todos'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingAnchorsNodeId(null);
+                    setAnchorSnapGuides([]);
+                    setAnchorHoverPt(null);
+                  }}
+                  className="sf-focus rounded-full bg-teal-700 px-2.5 py-0.5 text-white hover:bg-teal-800"
+                >
+                  {en ? 'Done' : 'Concluir'}
+                </button>
+              </div>
+            </>
+          );
+        })()}
 
         {/* Magnetic anchor ports overlay when drawing or re-attaching a connector */}
         {showAnchorPorts &&
@@ -2180,11 +2762,12 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
             if (!node || !node.visible || node.type === 'connector') return null;
             return getNodePorts(node).map((port) => {
               const isSnapped =
-                hoveredPort?.nodeId === port.nodeId && hoveredPort?.side === port.side;
-              const r = (isSnapped ? 6.5 : 4.2) / camera.zoom;
+                hoveredPort?.nodeId === port.nodeId && hoveredPort?.id === port.id;
+              const isCustom = Boolean(port.isCustomPoint);
+              const r = (isSnapped ? 7 : isCustom ? 5.2 : 4.2) / camera.zoom;
               return (
                 <div
-                  key={`${port.nodeId}-${port.side}`}
+                  key={`${port.nodeId}-${port.id}`}
                   style={{
                     position: 'absolute',
                     left: port.x - r,
@@ -2192,10 +2775,12 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
                     width: r * 2,
                     height: r * 2,
                     borderRadius: '9999px',
-                    background: isSnapped ? '#f59e0b' : '#ffffff',
-                    border: `${1.8 / camera.zoom}px solid ${isSnapped ? '#b45309' : '#0b6e66'}`,
+                    background: isSnapped ? '#f59e0b' : isCustom ? '#0d9488' : '#ffffff',
+                    border: `${1.8 / camera.zoom}px solid ${isSnapped ? '#b45309' : isCustom ? '#ffffff' : '#0b6e66'}`,
                     boxShadow: isSnapped
                       ? `0 0 0 ${4 / camera.zoom}px rgba(245,158,11,0.35)`
+                      : isCustom
+                      ? `0 0 0 ${1.5 / camera.zoom}px #0f766e`
                       : `0 0 0 ${1 / camera.zoom}px rgba(255,255,255,0.85)`
                   }}
                 />
@@ -2825,36 +3410,322 @@ export function HybridViewport({ compactMobile = false }: { compactMobile?: bool
         </div>
       )}
 
-      {/* Physical mm/px Rulers */}
-      {showRulers && doc.nodeOrder.length < 200 && (
+      {/* Functional Rulers (drag out guides, live cursor crosshair, selection span, unit toggle) */}
+      {showRulers && (
         <>
-          <div className="pointer-events-none absolute top-0 right-0 left-5 h-5 border-b border-slate-300/70 bg-white/90 text-[9px] text-slate-500 tabular-nums backdrop-blur-xs">
-            {Array.from({ length: Math.floor(totalUnitX / tickStepUnit) + 1 }).map((_, idx) => {
-              const val = idx * tickStepUnit;
-              const sx = camera.x + toCssPx(val, unit) * camera.zoom - 20;
-              if (sx < 0 || sx > size.width) return null;
+          {/* Persistent draggable guide lines inside world viewport */}
+          {userGuides.map((g) => {
+            const isDraggingThis = activeGuideDrag?.id === g.id;
+            if (g.axis === 'x') {
+              const sx = camera.x + g.position * camera.zoom;
+              if (sx < 18 || sx > size.width + 4) return null;
               return (
-                <div key={val} className="absolute top-0 bottom-0 border-l border-slate-300 pl-0.5 pt-0.5" style={{ left: sx }}>
-                  {val}
+                <div
+                  key={g.id}
+                  title={en ? 'Drag to move · Drag back to ruler or double-click to remove' : 'Arraste para mover · Volte p/ régua ou duplo clique para remover'}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.stopPropagation();
+                    interactionRef.current = { kind: 'drag-guide', guideId: g.id, axis: 'x' };
+                    setActiveGuideDrag({ id: g.id, axis: 'x', position: g.position });
+                    containerRef.current?.setPointerCapture(e.pointerId);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    removeUserGuide(g.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    removeUserGuide(g.id);
+                  }}
+                  style={{ left: sx - 3 }}
+                  className="pointer-events-auto absolute top-6 bottom-0 z-20 w-[7px] cursor-col-resize group"
+                >
+                  <div
+                    className={`mx-auto h-full w-px transition-colors ${
+                      isDraggingThis ? 'bg-sky-600 shadow-[0_0_0_1px_rgba(2,132,199,0.25)]' : 'bg-cyan-500/80 group-hover:bg-sky-600'
+                    }`}
+                  />
+                  {isDraggingThis && (
+                    <div className="pointer-events-none absolute top-2 left-2.5 rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-white shadow-sm tabular-nums">
+                      X: {fmtUnitVal(g.position)}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            const sy = camera.y + g.position * camera.zoom;
+            if (sy < 18 || sy > size.height + 4) return null;
+            return (
+              <div
+                key={g.id}
+                title={en ? 'Drag to move · Drag back to ruler or double-click to remove' : 'Arraste para mover · Volte p/ régua ou duplo clique para remover'}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  interactionRef.current = { kind: 'drag-guide', guideId: g.id, axis: 'y' };
+                  setActiveGuideDrag({ id: g.id, axis: 'y', position: g.position });
+                  containerRef.current?.setPointerCapture(e.pointerId);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  removeUserGuide(g.id);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  removeUserGuide(g.id);
+                }}
+                style={{ top: sy - 3 }}
+                className="pointer-events-auto absolute right-0 left-6 z-20 h-[7px] cursor-row-resize group"
+              >
+                <div
+                  className={`my-auto h-px w-full transition-colors ${
+                    isDraggingThis ? 'bg-sky-600 shadow-[0_0_0_1px_rgba(2,132,199,0.25)]' : 'bg-cyan-500/80 group-hover:bg-sky-600'
+                  }`}
+                />
+                {isDraggingThis && (
+                  <div className="pointer-events-none absolute top-2.5 left-2 rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-white shadow-sm tabular-nums">
+                    Y: {fmtUnitVal(g.position)}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Horizontal top ruler (drag down to spawn a horizontal guide!) */}
+          <div
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              const rect = containerRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+              const id = addUserGuide('y', wy);
+              interactionRef.current = {
+                kind: 'drag-guide',
+                guideId: id,
+                axis: 'y',
+                spawnedFromRuler: true,
+                startClientX: e.clientX,
+                startClientY: e.clientY
+              };
+              setActiveGuideDrag({ id, axis: 'y', position: wy });
+              containerRef.current?.setPointerCapture(e.pointerId);
+            }}
+            title={en ? 'Drag down to add a guide · Click to open guide layouts' : 'Arraste para baixo p/ criar guia · Clique p/ abrir layouts'}
+            className="pointer-events-auto absolute top-0 right-0 left-6 z-30 h-6 cursor-row-resize overflow-hidden border-b border-slate-300/80 bg-white/95 text-[9px] text-slate-500 tabular-nums backdrop-blur-xs select-none"
+          >
+            {/* Selection span highlight */}
+            {selSpan && (
+              <div
+                style={{
+                  left: Math.max(0, camera.x + selSpan.minX * camera.zoom - 24),
+                  width: Math.max(2, (selSpan.maxX - selSpan.minX) * camera.zoom)
+                }}
+                className="pointer-events-none absolute top-0 bottom-0 bg-teal-500/20 border-x border-teal-600/50"
+              />
+            )}
+            {rulerTicksX.map((val) => {
+              const sx = camera.x + toCssPx(val, unit) * camera.zoom - 24;
+              if (sx < -40 || sx > size.width) return null;
+              const subStep = tickStepUnit * 0.5;
+              const subSx = camera.x + toCssPx(val + subStep, unit) * camera.zoom - 24;
+              return (
+                <div key={`tx-${val}`}>
+                  <div
+                    className={`absolute top-0 bottom-0 border-l pl-0.5 pt-0.5 ${
+                      val === 0 ? 'border-teal-600 font-bold text-teal-800' : 'border-slate-300'
+                    }`}
+                    style={{ left: sx }}
+                  >
+                    {val}
+                  </div>
+                  <div
+                    className="absolute bottom-0 h-1.5 border-l border-slate-300/70"
+                    style={{ left: subSx }}
+                  />
                 </div>
               );
             })}
+            {/* Live cursor crosshair */}
+            {cursorWorld && (
+              <div
+                style={{ left: camera.x + cursorWorld.x * camera.zoom - 24 }}
+                className="pointer-events-none absolute top-0 bottom-0 w-px bg-teal-600"
+              />
+            )}
           </div>
-          <div className="pointer-events-none absolute top-5 bottom-0 left-0 w-5 border-r border-slate-300/70 bg-white/90 text-[9px] text-slate-500 tabular-nums backdrop-blur-xs">
-            {Array.from({ length: Math.floor(totalUnitY / tickStepUnit) + 1 }).map((_, idx) => {
-              const val = idx * tickStepUnit;
-              const sy = camera.y + toCssPx(val, unit) * camera.zoom - 20;
-              if (sy < 0 || sy > size.height) return null;
+
+          {/* Vertical left ruler (drag right to spawn a vertical guide!) */}
+          <div
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              const rect = containerRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+              const id = addUserGuide('x', wx);
+              interactionRef.current = {
+                kind: 'drag-guide',
+                guideId: id,
+                axis: 'x',
+                spawnedFromRuler: true,
+                startClientX: e.clientX,
+                startClientY: e.clientY
+              };
+              setActiveGuideDrag({ id, axis: 'x', position: wx });
+              containerRef.current?.setPointerCapture(e.pointerId);
+            }}
+            title={en ? 'Drag right to add a guide · Click to open guide layouts' : 'Arraste para a direita p/ criar guia · Clique p/ abrir layouts'}
+            className="pointer-events-auto absolute top-6 bottom-0 left-0 z-30 w-6 cursor-col-resize overflow-hidden border-r border-slate-300/80 bg-white/95 text-[8.5px] text-slate-500 tabular-nums backdrop-blur-xs select-none"
+          >
+            {selSpan && (
+              <div
+                style={{
+                  top: Math.max(0, camera.y + selSpan.minY * camera.zoom - 24),
+                  height: Math.max(2, (selSpan.maxY - selSpan.minY) * camera.zoom)
+                }}
+                className="pointer-events-none absolute right-0 left-0 bg-teal-500/20 border-y border-teal-600/50"
+              />
+            )}
+            {rulerTicksY.map((val) => {
+              const sy = camera.y + toCssPx(val, unit) * camera.zoom - 24;
+              if (sy < -40 || sy > size.height) return null;
+              const subStep = tickStepUnit * 0.5;
+              const subSy = camera.y + toCssPx(val + subStep, unit) * camera.zoom - 24;
               return (
-                <div key={val} className="absolute right-0 left-0 border-t border-slate-300 text-center" style={{ top: sy }}>
-                  {val}
+                <div key={`ty-${val}`}>
+                  <div
+                    className={`absolute right-0 left-0 border-t pt-0.5 text-center ${
+                      val === 0 ? 'border-teal-600 font-bold text-teal-800' : 'border-slate-300'
+                    }`}
+                    style={{ top: sy }}
+                  >
+                    {val}
+                  </div>
+                  <div
+                    className="absolute right-0 w-1.5 border-t border-slate-300/70"
+                    style={{ top: subSy }}
+                  />
                 </div>
               );
             })}
+            {cursorWorld && (
+              <div
+                style={{ top: camera.y + cursorWorld.y * camera.zoom - 24 }}
+                className="pointer-events-none absolute right-0 left-0 h-px bg-teal-600"
+              />
+            )}
           </div>
-          <div className="pointer-events-none absolute top-0 left-0 flex h-5 w-5 items-center justify-center border-r border-b border-slate-300/70 bg-slate-50 text-[8px] font-semibold text-slate-500">
+
+          {/* Interactive corner button: click cycles mm -> cm -> px; right-click clears guides */}
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              const next: 'mm' | 'cm' | 'px' = unit === 'mm' ? 'cm' : unit === 'cm' ? 'px' : 'mm';
+              setRulerUnit(next);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (userGuides.length > 0) clearUserGuides();
+            }}
+            title={
+              userGuides.length > 0
+                ? en
+                  ? `Unit: ${unit} (click to switch · right-click clears ${userGuides.length} guide(s))`
+                  : `Unidade: ${unit} (clique troca · botão direito limpa ${userGuides.length} guia(s))`
+                : en
+                ? `Unit: ${unit} (click to cycle mm/cm/px)`
+                : `Unidade: ${unit} (clique alterna mm/cm/px)`
+            }
+            className={`sf-focus pointer-events-auto absolute top-0 left-0 z-30 flex h-6 w-6 items-center justify-center border-r border-b border-slate-300/80 text-[8.5px] font-bold transition-colors ${
+              userGuides.length > 0
+                ? 'bg-cyan-50 text-cyan-800 hover:bg-cyan-100'
+                : 'bg-slate-50 text-slate-600 hover:bg-teal-50 hover:text-teal-800'
+            }`}
+          >
             {unit}
-          </div>
+          </button>
+
+          {/* Minimalist ruler + gear button opening preset/custom guide layouts */}
+          <button
+            ref={guidesBtnRef}
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setGuidesMenuOpen((v) => !v);
+            }}
+            aria-expanded={guidesMenuOpen}
+            aria-label={en ? 'Ruler & guide layouts' : 'Layouts de régua e guias'}
+            title={en ? 'Ruler & guide layouts (center on paper, presets, saved)' : 'Régua e guias (centralizar no papel, layouts e salvos)'}
+            className={`sf-focus pointer-events-auto absolute top-0 left-6 z-30 flex h-6 w-7 items-center justify-center border-r border-b border-slate-300/80 transition-colors ${
+              guidesMenuOpen
+                ? 'bg-teal-600 text-white'
+                : userGuides.length > 0
+                ? 'bg-cyan-50 text-cyan-900 hover:bg-cyan-100'
+                : 'bg-white/95 text-slate-600 hover:bg-teal-50 hover:text-teal-800'
+            }`}
+          >
+            <span className="relative flex items-center justify-center">
+              <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
+              <Settings
+                className="absolute -right-1 -bottom-0.5 h-2 w-2 rounded-full bg-current/10"
+                strokeWidth={2.5}
+                aria-hidden="true"
+              />
+            </span>
+          </button>
+
+          <RulerGuidesPopover
+            open={guidesMenuOpen}
+            en={en}
+            boardW={boardW}
+            boardH={boardH}
+            currentGuides={userGuides}
+            ignoreRef={guidesBtnRef}
+            onApplyGuides={(guides, mode) => {
+              setUserGuides(guides, mode);
+            }}
+            onAddPaperCenterGuide={(axis) => {
+              const cx = boardW / 2;
+              const cy = boardH / 2;
+              const next: Array<{ axis: 'x' | 'y'; position: number }> =
+                axis === 'x'
+                  ? [{ axis: 'x', position: cx }]
+                  : axis === 'y'
+                  ? [{ axis: 'y', position: cy }]
+                  : [
+                      { axis: 'x', position: cx },
+                      { axis: 'y', position: cy }
+                    ];
+              setUserGuides(next, 'add');
+            }}
+            onUndoGuides={undoUserGuides}
+            canUndoGuides={userGuidesHistory.length > 0}
+            onClearGuides={clearUserGuides}
+            onClose={() => setGuidesMenuOpen(false)}
+          />
+
+          {userGuides.length > 0 && !guidesMenuOpen && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                clearUserGuides();
+              }}
+              title={en ? `Clear ${userGuides.length} guide(s)` : `Limpar ${userGuides.length} linha(s)-guia`}
+              className="sf-focus pointer-events-auto absolute top-7 left-7 z-30 rounded-full border border-cyan-300 bg-white/95 px-2 py-0.5 text-[9.5px] font-semibold text-cyan-900 shadow-xs hover:bg-cyan-50"
+            >
+              {en ? `Clear ${userGuides.length} guide(s)` : `Limpar ${userGuides.length} guia(s)`}
+            </button>
+          )}
         </>
       )}
 

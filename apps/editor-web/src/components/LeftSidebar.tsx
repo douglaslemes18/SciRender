@@ -1166,7 +1166,7 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                       return (
                         <div
                           key={rec.assetId}
-                          className={`group relative flex flex-col rounded-xl border bg-white p-2 transition-colors hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)] ${
+                          className={`group relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-white p-1.5 sm:p-2 transition-colors hover:border-teal-500 hover:shadow-[0_4px_12px_rgba(11,110,102,0.10)] ${
                             isFav ? 'border-amber-300/90 ring-1 ring-amber-100' : 'border-slate-200/90'
                           }`}
                         >
@@ -1177,9 +1177,9 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                               onInserted?.();
                             }}
                             title={en ? `Click to insert “${rec.title}” onto canvas` : `Clique para inserir “${rec.title}” na prancheta`}
-                            className="sf-focus flex flex-col text-left"
+                            className="sf-focus flex min-w-0 flex-col text-left"
                           >
-                            <div className="relative flex h-[72px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5">
+                            <div className="relative flex h-[68px] w-full items-center justify-center overflow-hidden rounded-lg bg-slate-50/90 p-1.5 sm:h-[72px]">
                               <img
                                 src={thumbSrc}
                                 alt={rec.title}
@@ -1187,16 +1187,16 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                                 className="max-h-14 max-w-full object-contain transition-transform duration-150 group-hover:scale-105"
                               />
                             </div>
-                            <div className="mt-2 w-full truncate text-[11px] font-medium text-slate-800">{rec.title}</div>
-                            <div className="mt-0.5 flex w-full items-center justify-between text-[9px] text-slate-500">
-                              <span>Local</span>
-                              <span className="rounded bg-slate-100 px-1 py-0.5 font-medium uppercase text-slate-600">
+                            <div className="mt-1.5 w-full truncate text-[10.5px] font-medium text-slate-800 sm:mt-2 sm:text-[11px]">{rec.title}</div>
+                            <div className="mt-0.5 flex w-full items-center justify-between gap-1 text-[9px] text-slate-500">
+                              <span className="truncate">Local</span>
+                              <span className="shrink-0 rounded bg-slate-100 px-1 py-0.5 font-medium uppercase text-slate-600">
                                 {getUploadFormatLabel(rec)}
                               </span>
                             </div>
                           </button>
-                          {/* Clean non-overlapping action footer: Favorite + optional BG + 2-tap Delete */}
-                          <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-slate-100 pt-1.5">
+                          {/* Clean non-overlapping action footer: fits desktop sidebar & narrow phones */}
+                          <div className="mt-1.5 flex w-full min-w-0 items-center justify-between gap-1 border-t border-slate-100 pt-1.5">
                             <button
                               type="button"
                               aria-pressed={isFav}
@@ -1207,16 +1207,16 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                                   : en ? `Favorite ${rec.title}` : `Favoritar ${rec.title}`
                               }
                               title={isFav ? (en ? 'Unfavorite' : 'Desfavoritar') : en ? 'Favorite' : 'Favoritar'}
-                              className={`sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                              className={`sf-focus flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors ${
                                 isFav
                                   ? 'border-amber-300 bg-amber-50 text-amber-500 hover:bg-amber-100'
                                   : 'border-slate-200 bg-white text-slate-400 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-500'
                               }`}
                             >
-                              <Star className={`h-3.5 w-3.5 ${isFav ? 'fill-amber-400' : ''}`} aria-hidden="true" />
+                              <Star className={`h-3 w-3 ${isFav ? 'fill-amber-400' : ''}`} aria-hidden="true" />
                             </button>
-                            <div className="flex flex-1 items-center justify-end gap-1">
-                              {rec.kind === 'image' && (
+                            <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+                              {rec.kind === 'image' && !confirmingDel && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1228,10 +1228,10 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                                   }}
                                   aria-label={en ? `Remove background from ${rec.title}` : `Remover fundo de ${rec.title}`}
                                   title={en ? 'Insert & edit background' : 'Inserir e editar fundo'}
-                                  className="sf-focus flex h-7 flex-1 items-center justify-center gap-1 rounded-md border border-teal-200 bg-teal-50/70 px-1.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100"
+                                  className="sf-focus flex h-6 min-w-0 flex-1 items-center justify-center gap-0.5 overflow-hidden rounded-md border border-teal-200 bg-teal-50/70 px-1 text-[9.5px] font-semibold text-teal-800 hover:bg-teal-100"
                                 >
-                                  <Eraser className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span>{en ? 'BG' : 'Fundo'}</span>
+                                  <Eraser className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{en ? 'BG' : 'Fundo'}</span>
                                 </button>
                               )}
                               {confirmingDel ? (
@@ -1242,9 +1242,9 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                                     void deleteSavedUserUpload(rec.assetId);
                                   }}
                                   onBlur={() => setConfirmDeleteUploadId(null)}
-                                  className="sf-focus flex h-7 items-center justify-center rounded-md bg-red-600 px-2 text-[10px] font-semibold text-white hover:bg-red-700"
+                                  className="sf-focus flex h-6 min-w-0 flex-1 items-center justify-center truncate rounded-md bg-red-600 px-1.5 text-[9.5px] font-semibold text-white hover:bg-red-700"
                                 >
-                                  {en ? 'Confirm' : 'Confirmar'}
+                                  {en ? 'Confirm' : 'Apagar'}
                                 </button>
                               ) : (
                                 <button
@@ -1252,9 +1252,9 @@ export function LeftSidebar({ mobileMode = false, requestedTab, requestedSubTab,
                                   onClick={() => setConfirmDeleteUploadId(rec.assetId)}
                                   aria-label={en ? `Delete upload ${rec.title}` : `Excluir upload ${rec.title}`}
                                   title={en ? 'Remove from My Uploads' : 'Remover de Meus Uploads'}
-                                  className="sf-focus flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                  className="sf-focus flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <Trash2 className="h-3 w-3" aria-hidden="true" />
                                 </button>
                               )}
                             </div>

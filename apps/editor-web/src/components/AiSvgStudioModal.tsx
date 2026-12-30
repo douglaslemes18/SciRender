@@ -32,6 +32,12 @@ interface AiSvgStudioModalProps {
   initialTab?: 'generate' | 'vectorize';
   /** When set, inserts replace this exact icon node IN PLACE keeping all arrows connected. */
   replaceNodeId?: string | null;
+  /** Optional pre-filled prompt (e.g. forwarded from Visual Search). */
+  initialPrompt?: string;
+  /** Optional pre-attached reference image data URL (PNG/JPG/WebP). */
+  initialRefDataUrl?: string | null;
+  /** Optional filename for pre-attached reference image. */
+  initialRefFileName?: string | null;
 }
 
 type SvgStyleId = 'flat' | 'lineart' | 'isometric' | 'schematic';
@@ -123,7 +129,10 @@ export function AiSvgStudioModal({
   open,
   onClose,
   initialTab = 'generate',
-  replaceNodeId = null
+  replaceNodeId = null,
+  initialPrompt = '',
+  initialRefDataUrl = null,
+  initialRefFileName = null
 }: AiSvgStudioModalProps) {
   const { locale } = useI18n();
   const en = locale === 'en';
@@ -132,7 +141,11 @@ export function AiSvgStudioModal({
   const addUserUpload = useEditorStore((s) => s.addUserUpload);
   const replaceIconWithUpload = useEditorStore((s) => s.replaceIconWithUpload);
   const setStatus = useEditorStore((s) => s.setStatus);
-  const replaceTarget = replaceNodeId && doc.nodes[replaceNodeId]?.type === 'icon' ? doc.nodes[replaceNodeId] : null;
+  const replaceTarget =
+    replaceNodeId &&
+    (doc.nodes[replaceNodeId]?.type === 'icon' || doc.nodes[replaceNodeId]?.type === 'shape')
+      ? doc.nodes[replaceNodeId]!
+      : null;
   const replaceArrowCount = replaceTarget ? countNodeAnchoredConnectors(doc, replaceTarget.id) : 0;
   const byokVault = useByokVault();
   const byokCfg = (() => {
@@ -143,8 +156,23 @@ export function AiSvgStudioModal({
 
   const [tab, setTab] = useState<'generate' | 'vectorize'>(initialTab);
   useEffect(() => {
-    if (open) setTab(initialTab);
-  }, [open, initialTab]);
+    if (!open) return;
+    setTab(initialTab);
+    if (initialPrompt) setPrompt(initialPrompt.slice(0, 500));
+    if (initialRefDataUrl) {
+      const m = /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(initialRefDataUrl);
+      if (m?.[1]) {
+        if (initialTab === 'vectorize') {
+          setVecSrcUrl(initialRefDataUrl);
+          setVecFileName(initialRefFileName || 'reference.png');
+        } else {
+          setRefDataUrl(initialRefDataUrl);
+          setRefMime(m[1].toLowerCase());
+          setRefFileName(initialRefFileName || 'reference.png');
+        }
+      }
+    }
+  }, [open, initialTab, initialPrompt, initialRefDataUrl, initialRefFileName]);
 
   // --- Tab 1: AI SVG Generation (Gemini via /api/ai/diagram mode='svg') ---
   const [prompt, setPrompt] = useState('');

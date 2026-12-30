@@ -41,6 +41,10 @@ export interface ExportPngReport {
 export interface ExportOptions {
   transparentBackground?: boolean;
   includeAnnotations?: boolean;
+  /** Optional custom raster output width in pixels (PNG/TIFF/EPS); preserves aspect ratio (contain, centered). */
+  targetWidthPx?: number;
+  /** Optional custom raster output height in pixels (PNG/TIFF/EPS); preserves aspect ratio (contain, centered). */
+  targetHeightPx?: number;
 }
 
 export function buildSceneSvgReport(
@@ -464,9 +468,25 @@ async function renderSceneToRasterCanvas(
 
   const widthCss = toCssPx(doc.document.width, doc.document.unit);
   const heightCss = toCssPx(doc.document.height, doc.document.unit);
-  const scale = dpiScaleFactor(dpi);
-  const widthPx = toExportPx(doc.document.width, doc.document.unit, dpi);
-  const heightPx = toExportPx(doc.document.height, doc.document.unit, dpi);
+  const hasCustomSize =
+    typeof options.targetWidthPx === 'number' &&
+    typeof options.targetHeightPx === 'number' &&
+    options.targetWidthPx > 0 &&
+    options.targetHeightPx > 0;
+  const clampPx = (v: number) => Math.max(16, Math.min(12000, Math.round(v)));
+  const widthPx = hasCustomSize
+    ? clampPx(options.targetWidthPx!)
+    : toExportPx(doc.document.width, doc.document.unit, dpi);
+  const heightPx = hasCustomSize
+    ? clampPx(options.targetHeightPx!)
+    : toExportPx(doc.document.height, doc.document.unit, dpi);
+
+  const fitScale = hasCustomSize
+    ? Math.min(widthPx / Math.max(1, widthCss), heightPx / Math.max(1, heightCss))
+    : widthPx / Math.max(1, widthCss);
+  const scale = hasCustomSize ? Math.max(1, fitScale) : dpiScaleFactor(dpi);
+  const offsetX = hasCustomSize ? (widthPx - widthCss * fitScale) / 2 : 0;
+  const offsetY = hasCustomSize ? (heightPx - heightCss * fitScale) / 2 : 0;
 
   const usedOffscreen = typeof OffscreenCanvas !== 'undefined';
   const canvas: OffscreenCanvas | HTMLCanvasElement = usedOffscreen
@@ -482,12 +502,14 @@ async function renderSceneToRasterCanvas(
     throw new Error('Não foi possível inicializar contexto 2D para exportação.');
   }
 
-  ctx.scale(widthPx / widthCss, heightPx / heightCss);
-
+  // Paint full target canvas background first (so contain letterboxing stays seamless)
   if (!options.transparentBackground) {
     ctx.fillStyle = doc.document.backgroundColor;
-    ctx.fillRect(0, 0, widthCss, heightCss);
+    ctx.fillRect(0, 0, widthPx, heightPx);
   }
+
+  ctx.translate(offsetX, offsetY);
+  ctx.scale(fitScale, fitScale);
 
   for (const panel of doc.panels) {
     if (panel.backgroundColor) {

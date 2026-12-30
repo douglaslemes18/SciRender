@@ -16,6 +16,8 @@ export interface DiagramNodeOut {
   label: string;
   search: string;
   categoryHint?: AiCategoryHint;
+  /** Short concrete visual icon prompt in English for batch SVG generation fallback. */
+  svgPrompt?: string;
 }
 
 export interface DiagramEdgeOut {
@@ -54,6 +56,20 @@ export function sanitizeAiText(raw: unknown, maxLen: number): string {
 }
 
 /**
+ * Normalizes a label into a single clean keyword (used when `keywordMode` is active).
+ * Strips leading numbering/bullets and trailing punctuation while preserving accents.
+ */
+export function normalizeSingleKeyword(raw: string, maxLen = 24): string {
+  const cleaned = sanitizeAiText(raw, 80)
+    .replace(/^\d+[.)\s-]+/, '')
+    .replace(/^[-•*–—]+\s*/, '')
+    .trim();
+  if (!cleaned) return '';
+  const firstToken = cleaned.split(/[\s,;/→>]+/)[0] ?? '';
+  return firstToken.replace(/^[^A-Za-zÀ-ÖØ-öø-ÿ0-9]+|[^A-Za-zÀ-ÖØ-öø-ÿ0-9+-]+$/g, '').slice(0, maxLen);
+}
+
+/**
  * Strips any executable, embedding, styling, event-handler, or external-reference
  * constructs from an AI-generated SVG string. Always pair with client-side
  * DOMPurify (`sanitizeSvgClient`) and `<img>` rendering (never `dangerouslySetInnerHTML`).
@@ -86,7 +102,7 @@ export function sanitizeGeneratedSvg(raw: string): string | null {
 
 export function buildAiPrompt(
   mode: AiMode,
-  opts?: { text?: string; style?: SvgStyleId | string; hasRefImage?: boolean }
+  opts?: { text?: string; style?: SvgStyleId | string; hasRefImage?: boolean; keywordMode?: boolean }
 ): string {
   if (mode === 'svg') {
     const styleKey = typeof opts?.style === 'string' && VALID_SVG_STYLES.has(opts.style) ? opts.style : 'flat';
@@ -120,14 +136,33 @@ export function buildAiPrompt(
 
   if (mode === 'text') {
     const cleanedText = (opts?.text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ').trim();
+    if (opts?.keywordMode) {
+      return [
+        'Analyze the following scientific experiment/Methods/Abstract text (Portuguese or English) and distill it into a minimal keyword flowchart.',
+        'Extract up to 10 essential conceptual/experimental steps in exact causal or chronological order and all directed arrows between them.',
+        'STRICT RULES:',
+        '- Each node "label" MUST be EXACTLY ONE SINGLE WORD (no articles, no spaces, no multi-word phrases) in the SAME language as the input text (e.g., "Matriz", "Distorção", "Preparo", "Separação", "Compensação", "Exatidão").',
+        '- Give "search" as 1-2 CONCRETE English scientific catalog icon keywords (e.g., "flask", "wave", "centrifuge", "column", "scale", "target", "cell", "dna").',
+        '- Give "svgPrompt" as a short concrete English visual icon description (5-12 words) depicting that concept as a crisp minimalist scientific icon, in case no catalog SVG matches (e.g., "sample matrix grid inside laboratory vial icon", "curved distorted spectral signal wave icon", "balanced calibration target checkmark icon").',
+        '- Classify each node "categoryHint" as one of: instrument, cell, molecule, assay, organism, general.',
+        '- Classify each edge "kind" as one of: activate, inhibit, convert, process.',
+        'Return ONLY valid JSON matching:',
+        '{"nodes":[{"label":"OneWord","search":"concrete english keyword","svgPrompt":"short concrete visual icon description","categoryHint":"general"}],"edges":[{"from":0,"to":1,"kind":"process","label":"short verb"}]}',
+        'Use 0-based indices for edges. Max 10 nodes and 18 edges.',
+        '',
+        'TEXT:',
+        cleanedText
+      ].join('\n');
+    }
     return [
       'Convert the following scientific Methods or Abstract paragraph (Portuguese or English) into a clean, editable scientific figure draft.',
       'Extract up to 10 key entities/steps/reagents/equipment in exact causal/chronological order and all directed relationships between them.',
       'Keep labels short and in the SAME language as the input text. Give "search" as 1-3 English scientific catalog keywords (e.g., "Agilent HPLC", "erlenmeyer flask", "centrifuge", "spectrophotometer", "dna", "nucleus", "cell", "mitochondria", "antibody", "syringe", "mouse").',
+      'Also include "svgPrompt": a short concrete English visual icon description (5-12 words) in case no catalog icon matches.',
       'Classify each node "categoryHint" as one of: instrument, cell, molecule, assay, organism, general.',
       'Classify each edge "kind" as one of: activate, inhibit, convert, process.',
       'Return ONLY valid JSON matching:',
-      '{"nodes":[{"label":"short label","search":"english icon keyword","categoryHint":"instrument"}],"edges":[{"from":0,"to":1,"kind":"process","label":"short verb"}]}',
+      '{"nodes":[{"label":"short label","search":"english icon keyword","svgPrompt":"short concrete visual icon description","categoryHint":"instrument"}],"edges":[{"from":0,"to":1,"kind":"process","label":"short verb"}]}',
       'Use 0-based indices for edges. Max 10 nodes and 18 edges.',
       '',
       'TEXT:',
@@ -170,7 +205,8 @@ function stripJsonFences(raw: string): string {
 
 export function parseAndValidateAiJson(
   mode: AiMode,
-  rawText: string
+  rawText: string,
+  opts?: { keywordMode?: boolean }
 ): { ok: true; data: AiParsedResult } | { ok: false; code: string; error: string } {
   const cleaned = stripJsonFences(rawText);
 
@@ -220,14 +256,21 @@ export function parseAndValidateAiJson(
   const nodes: DiagramNodeOut[] = [];
   for (const item of (Array.isArray(parsed.nodes) ? parsed.nodes : []).slice(0, maxNodes)) {
     if (!item || typeof item !== 'object') continue;
-    const obj = item as { label?: unknown; search?: unknown; categoryHint?: unknown };
-    const label = sanitizeAiText(obj.label, 64);
+    const obj = item as { label?: unknown; search?: unknown; categoryHint?: unknown; svgPrompt?: unknown };
+    const rawLabel = sanitizeAiText(obj.label, 64);
+    const label = mode === 'text' && opts?.keywordMode ? normalizeSingleKeyword(rawLabel) || rawLabel : rawLabel;
     const search = sanitizeAiText(obj.search, 64) || label;
+    const svgPrompt = sanitizeAiText(obj.svgPrompt, 160);
     const cat =
       typeof obj.categoryHint === 'string' && VALID_CAT_HINTS.has(obj.categoryHint)
         ? (obj.categoryHint as AiCategoryHint)
         : undefined;
-    if (label.length >= 1) nodes.push(cat ? { label, search, categoryHint: cat } : { label, search });
+    if (label.length >= 1) {
+      const node: DiagramNodeOut = { label, search };
+      if (cat) node.categoryHint = cat;
+      if (svgPrompt) node.svgPrompt = svgPrompt;
+      nodes.push(node);
+    }
   }
 
   const edges: DiagramEdgeOut[] = [];

@@ -19,8 +19,11 @@ import {
   Group,
   Italic,
   Lock,
+  Maximize2,
+  Minimize2,
   Paintbrush,
   PaintRoller,
+  PlusCircle,
   RefreshCw,
   Sliders,
   Sparkles,
@@ -80,12 +83,15 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
   const flipConnectorDirection = useEditorStore((s) => s.flipConnectorDirection);
   const alignSelected = useEditorStore((s) => s.alignSelected);
   const distributeSelected = useEditorStore((s) => s.distributeSelected);
+  const scaleSelected = useEditorStore((s) => s.scaleSelected);
   const groupSelected = useEditorStore((s) => s.groupSelected);
   const ungroupSelected = useEditorStore((s) => s.ungroupSelected);
   const duplicateSelected = useEditorStore((s) => s.duplicateSelected);
   const deleteSelected = useEditorStore((s) => s.deleteSelected);
   const unlinkNodeConnectors = useEditorStore((s) => s.unlinkNodeConnectors);
   const toggleNodeSizeLock = useEditorStore((s) => s.toggleNodeSizeLock);
+  const editingAnchorsNodeId = useEditorStore((s) => s.editingAnchorsNodeId);
+  const setEditingAnchorsNodeId = useEditorStore((s) => s.setEditingAnchorsNodeId);
   const bumpBitmapVersion = useEditorStore((s) => s.bumpBitmapVersion);
 
   if (hidden || selectedNodeIds.length === 0) return null;
@@ -255,6 +261,39 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
           {allSizeLocked ? <Lock className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Unlock className="h-3 w-3 shrink-0" aria-hidden="true" />}
           <span className="whitespace-nowrap">{allSizeLocked ? (en ? 'Size locked' : 'Tam. travado') : (en ? 'Lock size' : 'Travar tam.')}</span>
         </button>
+        <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
+        <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label={en ? 'Resize all selected' : 'Redimensionar todos'}>
+          <button
+            type="button"
+            disabled={allSizeLocked}
+            onClick={() => scaleSelected(1 / 1.12)}
+            aria-label={en ? 'Shrink all selected (-10%)' : 'Diminuir todos os selecionados (-10%)'}
+            title={
+              allSizeLocked
+                ? en ? 'Unlock size first' : 'Destrave o tamanho primeiro'
+                : en ? 'Shrink all selected proportionally' : 'Diminuir todos proporcionalmente (mantém setas)'
+            }
+            className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 text-[10px] font-semibold text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-900 disabled:opacity-40"
+          >
+            <Minimize2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="hidden whitespace-nowrap sm:inline">{en ? 'Shrink' : 'Diminuir'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={allSizeLocked}
+            onClick={() => scaleSelected(1.12)}
+            aria-label={en ? 'Expand all selected (+12%)' : 'Expandir todos os selecionados (+12%)'}
+            title={
+              allSizeLocked
+                ? en ? 'Unlock size first' : 'Destrave o tamanho primeiro'
+                : en ? 'Expand all selected proportionally' : 'Expandir todos proporcionalmente (mantém setas)'
+            }
+            className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 text-[10px] font-semibold text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-900 disabled:opacity-40"
+          >
+            <Maximize2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="hidden whitespace-nowrap sm:inline">{en ? 'Expand' : 'Expandir'}</span>
+          </button>
+        </div>
         <div className="mx-0.5 h-4 w-px shrink-0 bg-slate-200" aria-hidden="true" />
         {(
           [
@@ -450,6 +489,46 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
       <div className={shellCls} onPointerDown={(e) => e.stopPropagation()}>
         {mobileEditPill}
         {unlinkPill}
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('scirender:open-replace-item', { detail: { nodeId: s.id } })
+            )
+          }
+          aria-label={
+            en
+              ? 'Replace shape with icon or AI SVG (keeps arrows)'
+              : 'Substituir forma por ícone ou SVG de IA (mantém setas)'
+          }
+          title={
+            en
+              ? 'Replace shape with a catalog icon or AI-generated SVG — keeps all connected arrows'
+              : 'Substituir caixa/forma por ícone do catálogo ou SVG gerado por IA — mantém todas as setas'
+          }
+          className="sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2 text-[10px] font-semibold text-teal-900 transition-colors hover:bg-teal-100 max-md:min-h-[34px] max-md:px-2.5"
+        >
+          <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="whitespace-nowrap">{en ? 'Replace' : 'Substituir'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditingAnchorsNodeId(editingAnchorsNodeId === node.id ? null : node.id)}
+          aria-pressed={editingAnchorsNodeId === node.id}
+          title={
+            en
+              ? 'Add/move custom arrow anchor points with center & cross-image guides'
+              : 'Adicionar/mover pontos fixos de seta com guias centrais e entre imagens'
+          }
+          className={`sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors max-md:min-h-[34px] max-md:px-2.5 ${
+            editingAnchorsNodeId === node.id
+              ? 'border-teal-600 bg-teal-600 text-white'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50 hover:text-teal-900'
+          }`}
+        >
+          <PlusCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="whitespace-nowrap">{en ? 'Points' : 'Pontos'}</span>
+        </button>
         <label className="flex shrink-0 items-center gap-1 px-1 text-[10px] text-slate-600">
           <input
             type="color"
@@ -623,6 +702,24 @@ export function ContextualSelectionBar({ customFonts, hidden = false }: Contextu
         >
           <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span className="whitespace-nowrap">{en ? 'Replace' : 'Substituir'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditingAnchorsNodeId(editingAnchorsNodeId === node.id ? null : node.id)}
+          aria-pressed={editingAnchorsNodeId === node.id}
+          title={
+            en
+              ? 'Add/move custom arrow anchor points with center & cross-image guides'
+              : 'Adicionar/mover pontos fixos de seta com guias centrais e entre imagens'
+          }
+          className={`sf-focus flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors max-md:min-h-[34px] max-md:px-2.5 ${
+            editingAnchorsNodeId === node.id
+              ? 'border-teal-600 bg-teal-600 text-white'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50 hover:text-teal-900'
+          }`}
+        >
+          <PlusCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="whitespace-nowrap">{en ? 'Points' : 'Pontos'}</span>
         </button>
         {ic.assetId.startsWith('upload_img_') && (
           <button

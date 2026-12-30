@@ -7,6 +7,7 @@ import {
   applyPanelTemplate,
   buildProtocolFlowchartNodes,
   CommandManager,
+  computeDraftLabelPlacement,
   computePathBrushBounds,
   createEmptyDocument,
   detachDeletedNodeAnchors,
@@ -35,7 +36,9 @@ import {
   type ConnectorAnchor,
   type PanelLabelStyle,
   type ConnectorNode,
+  type CustomAnchorPoint,
   type CvdMode,
+  type DraftLabelPreference,
   type FlowLayoutMode,
   type FlowStep,
   type FlowThemeId,
@@ -281,12 +284,16 @@ interface EditorStore {
   enableCache: boolean;
   enableCulling: boolean;
   showRulers: boolean;
+  rulerUnit: 'auto' | 'mm' | 'cm' | 'px';
+  userGuides: Array<{ id: string; axis: 'x' | 'y'; position: number }>;
+  userGuidesHistory: Array<Array<{ id: string; axis: 'x' | 'y'; position: number }>>;
   snapEnabled: boolean;
   connectorInsertMode: 'auto' | 'ctrl';
   snapGuides: SnapGuide[];
   tool: EditorTool;
   activeBrushKind: PathBrushKind;
   cvdMode: CvdMode;
+  editingAnchorsNodeId: string | null;
   catalogItems: CatalogItem[];
   catalogTotal: number;
   recentIcons: CatalogItem[];
@@ -303,6 +310,11 @@ interface EditorStore {
 
   setCamera: (camera: CameraState) => void;
   setTool: (tool: EditorTool) => void;
+  setEditingAnchorsNodeId: (nodeId: string | null) => void;
+  addCustomAnchor: (nodeId: string, relX: number, relY: number, label?: string) => string | null;
+  moveCustomAnchor: (nodeId: string, anchorId: string, relX: number, relY: number, commit?: boolean) => void;
+  removeCustomAnchor: (nodeId: string, anchorId: string) => void;
+  replicateCustomAnchors: (sourceNodeId: string, scope: 'all' | 'icons' | 'selected') => number;
   setActiveBrushKind: (kind: PathBrushKind) => void;
   setCvdMode: (mode: CvdMode) => void;
   selectNode: (id: string | null, additive?: boolean) => void;
@@ -319,6 +331,13 @@ interface EditorStore {
   setEnableCache: (enabled: boolean) => void;
   setEnableCulling: (enabled: boolean) => void;
   setShowRulers: (show: boolean) => void;
+  setRulerUnit: (unit: 'auto' | 'mm' | 'cm' | 'px') => void;
+  addUserGuide: (axis: 'x' | 'y', position: number) => string;
+  setUserGuides: (guides: Array<{ axis: 'x' | 'y'; position: number }>, mode?: 'replace' | 'add') => void;
+  moveUserGuide: (id: string, position: number) => void;
+  removeUserGuide: (id: string) => void;
+  clearUserGuides: () => void;
+  undoUserGuides: () => void;
   setSnapEnabled: (enabled: boolean) => void;
   setConnectorInsertMode: (mode: 'auto' | 'ctrl') => void;
   updateMetrics: (partial: Partial<PerfMetrics>) => void;
@@ -363,6 +382,7 @@ interface EditorStore {
     upload: ProcessedUserUpload,
     opts?: { originalDataUrl?: string; skipSaveLibrary?: boolean; initialWidth?: number }
   ) => void;
+  saveGeneratedSvgsToLibrary: (uploads: readonly ProcessedUserUpload[]) => void;
   replaceIconWithCatalogItem: (nodeId: string, asset: CatalogItem) => Promise<void>;
   replaceIconWithUpload: (
     nodeId: string,
@@ -429,6 +449,7 @@ interface EditorStore {
   duplicateSelected: () => void;
   alignSelected: (mode: AlignMode) => void;
   distributeSelected: (axis: 'horizontal' | 'vertical') => void;
+  scaleSelected: (factor: number) => number;
   groupSelected: () => void;
   ungroupSelected: () => void;
   harmonizeFigurePalette: (paletteId: string) => void;
@@ -444,6 +465,8 @@ interface EditorStore {
       placement?: 'below' | 'side' | 'replace';
       includeArrows?: boolean;
       useIcons?: boolean;
+      labelPreference?: DraftLabelPreference;
+      customSvgByEntId?: ReadonlyMap<string, ProcessedUserUpload>;
     }
   ) => Promise<void>;
 
@@ -506,6 +529,9 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     enableCache: true,
     enableCulling: true,
     showRulers: true,
+    rulerUnit: 'auto',
+    userGuides: [],
+    userGuidesHistory: [],
     snapEnabled: true,
     connectorInsertMode: (() => {
       try {
@@ -518,6 +544,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     tool: 'select',
     activeBrushKind: 'membrane',
     cvdMode: 'none',
+    editingAnchorsNodeId: null,
     catalogItems: [],
     catalogTotal: 0,
     recentIcons: loadCatalogList(RECENT_ICONS_KEY),
@@ -548,11 +575,181 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     setCamera: (camera) => set({ camera }),
     setTool: (tool) => set({ tool }),
     setActiveBrushKind: (activeBrushKind) => set({ activeBrushKind }),
+
+    setEditingAnchorsNodeId: (editingAnchorsNodeId) => set({ editingAnchorsNodeId }),
+
+    addCustomAnchor: (nodeId, relX, relY, label) => {
+      const target = get().commandManager.getState().nodes[nodeId];
+      if (!target || target.type === 'connector') return null;
+      const anchorId = `anc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const entry: CustomAnchorPoint = {
+        id: anchorId,
+        relX: Math.round(relX * 1000) / 1000,
+        relY: Math.round(relY * 1000) / 1000,
+        ...(label ? { label } : {})
+      };
+      const next = get().commandManager.execute('Adicionar ponto de conexão', (draft) => {
+        const n = draft.nodes[nodeId];
+        if (!n || n.type === 'connector') return;
+        n.customAnchors = [...(n.customAnchors ?? []), entry];
+      });
+      commitDoc(next);
+      return anchorId;
+    },
+
+    moveCustomAnchor: (nodeId, anchorId, relX, relY, commit = true) => {
+      const rx = Math.round(relX * 1000) / 1000;
+      const ry = Math.round(relY * 1000) / 1000;
+      const mutate = (draft: SceneGraph) => {
+        const n = draft.nodes[nodeId];
+        if (!n || !n.customAnchors) return;
+        const hit = n.customAnchors.find((a) => a.id === anchorId);
+        if (!hit) return;
+        hit.relX = rx;
+        hit.relY = ry;
+        syncAnchoredConnectors(draft, new Set([nodeId]));
+      };
+      if (!commit) {
+        const next = get().commandManager.updateTransaction(mutate);
+        set({ doc: next, history: get().commandManager.getHistoryInfo() });
+        return;
+      }
+      const next = get().commandManager.execute('Mover ponto de conexão', mutate);
+      commitDoc(next);
+    },
+
+    removeCustomAnchor: (nodeId, anchorId) => {
+      const next = get().commandManager.execute('Remover ponto de conexão', (draft) => {
+        const n = draft.nodes[nodeId];
+        if (!n || !n.customAnchors) return;
+        n.customAnchors = n.customAnchors.filter((a) => a.id !== anchorId);
+        // Detach anchorId references safely while preserving current coordinates
+        for (const id of draft.nodeOrder) {
+          const c = draft.nodes[id];
+          if (!c || c.type !== 'connector') continue;
+          if (c.sourceAnchor.nodeId === nodeId && c.sourceAnchor.anchorId === anchorId) {
+            delete c.sourceAnchor.anchorId;
+          }
+          if (c.targetAnchor.nodeId === nodeId && c.targetAnchor.anchorId === anchorId) {
+            delete c.targetAnchor.anchorId;
+          }
+        }
+      });
+      commitDoc(next);
+    },
+
+    replicateCustomAnchors: (sourceNodeId, scope) => {
+      const st = get();
+      const src = st.commandManager.getState().nodes[sourceNodeId];
+      if (!src || src.type === 'connector') return 0;
+      const srcAnchors = src.customAnchors ?? [];
+      const selectedSet = new Set(st.selectedNodeIds);
+      let count = 0;
+
+      const next = st.commandManager.execute('Replicar pontos de conexão', (draft) => {
+        const touched = new Set<string>();
+        for (const id of draft.nodeOrder) {
+          if (id === sourceNodeId) continue;
+          const n = draft.nodes[id];
+          if (!n || !n.visible || n.type === 'connector' || n.type === 'text' || n.type === 'scaleBar') continue;
+          if (scope === 'icons' && n.type !== 'icon') continue;
+          if (scope === 'selected' && !selectedSet.has(id)) continue;
+
+          n.customAnchors = srcAnchors.map((a, idx) => ({
+            id: `anc_r_${id.slice(0, 6)}_${idx}_${Date.now().toString(36).slice(-3)}`,
+            relX: a.relX,
+            relY: a.relY,
+            ...(a.label ? { label: a.label } : {})
+          }));
+          touched.add(id);
+          count += 1;
+        }
+        if (touched.size > 0) {
+          syncAnchoredConnectors(draft, touched);
+        }
+      });
+
+      const en = isEnglishLocale();
+      commitDoc(next, {
+        statusMessage:
+          count > 0
+            ? en
+              ? `Replicated ${srcAnchors.length} point(s) to ${count} item(s) (Ctrl+Z undoes).`
+              : `${srcAnchors.length} ponto(s) replicado(s) para ${count} item(ns) (Ctrl+Z desfaz).`
+            : en
+            ? 'No other matching items found to replicate.'
+            : 'Nenhum outro item encontrado para replicar.'
+      });
+      return count;
+    },
     setCvdMode: (cvdMode) => set({ cvdMode }),
     setSnapGuides: (snapGuides) => set({ snapGuides }),
     setEnableCache: (enableCache) => set({ enableCache }),
     setEnableCulling: (enableCulling) => set({ enableCulling }),
     setShowRulers: (showRulers) => set({ showRulers }),
+    setRulerUnit: (rulerUnit) => set({ rulerUnit }),
+    addUserGuide: (axis, position) => {
+      const id = `guide_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      set((s) => ({
+        userGuidesHistory: [...s.userGuidesHistory.slice(-19), s.userGuides],
+        userGuides: [...s.userGuides, { id, axis, position: Math.round(position * 10) / 10 }]
+      }));
+      return id;
+    },
+    setUserGuides: (guides, mode = 'replace') => {
+      const stamped = guides.map((g, idx) => ({
+        id: `guide_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        axis: g.axis,
+        position: Math.round(g.position * 10) / 10
+      }));
+      set((s) => {
+        const nextGuides =
+          mode === 'replace'
+            ? stamped
+            : (() => {
+                const existingKeys = new Set(s.userGuides.map((g) => `${g.axis}:${Math.round(g.position)}`));
+                const filtered = stamped.filter((g) => !existingKeys.has(`${g.axis}:${Math.round(g.position)}`));
+                return [...s.userGuides, ...filtered];
+              })();
+        return {
+          userGuidesHistory: [...s.userGuidesHistory.slice(-19), s.userGuides],
+          userGuides: nextGuides
+        };
+      });
+    },
+    moveUserGuide: (id, position) => {
+      const rounded = Math.round(position * 10) / 10;
+      set((s) => ({
+        userGuides: s.userGuides.map((g) => (g.id === id ? { ...g, position: rounded } : g))
+      }));
+    },
+    removeUserGuide: (id) => {
+      set((s) => {
+        const next = s.userGuides.filter((g) => g.id !== id);
+        if (next.length === s.userGuides.length) return {};
+        return {
+          userGuidesHistory: [...s.userGuidesHistory.slice(-19), s.userGuides],
+          userGuides: next
+        };
+      });
+    },
+    clearUserGuides: () =>
+      set((s) => {
+        if (s.userGuides.length === 0) return {};
+        return {
+          userGuidesHistory: [...s.userGuidesHistory.slice(-19), s.userGuides],
+          userGuides: []
+        };
+      }),
+    undoUserGuides: () =>
+      set((s) => {
+        if (s.userGuidesHistory.length === 0) return {};
+        const prev = s.userGuidesHistory[s.userGuidesHistory.length - 1]!;
+        return {
+          userGuides: prev,
+          userGuidesHistory: s.userGuidesHistory.slice(0, -1)
+        };
+      }),
     setSnapEnabled: (snapEnabled) => set({ snapEnabled }),
     setConnectorInsertMode: (connectorInsertMode) => {
       try {
@@ -902,6 +1099,8 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       const layout = opts?.layout ?? (plan.entities.length <= 4 ? 'horizontal' : 'snake');
       const includeArrows = opts?.includeArrows !== false;
       const useIcons = opts?.useIcons !== false;
+      const labelPreference: DraftLabelPreference = opts?.labelPreference ?? 'above';
+      const customSvgByEntId = opts?.customSvgByEntId;
       const curState = get().commandManager.getState();
       const hasExisting = curState.nodeOrder.some((id) => curState.nodes[id]?.visible);
       const placement: 'below' | 'side' | 'replace' =
@@ -918,16 +1117,58 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           : Math.min(n, Math.max(2, Math.ceil(n / 2)));
       const rows = Math.ceil(n / cols);
 
-      const cellW = layout === 'vertical' ? 168 : 138;
-      const cellH = 122;
+      // Precompute grid cell coordinates & arrow anchor sides so labels NEVER collide with arrows
+      const gridInfo = new Map<string, { row: number; col: number }>();
+      for (let i = 0; i < n; i++) {
+        const ent = plan.entities[i]!;
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        const colEff = layout === 'snake' && r % 2 === 1 ? cols - 1 - c : c;
+        gridInfo.set(ent.id, { row: r, col: colEff });
+      }
+
+      const occupiedSidesByEnt = new Map<string, Set<'top' | 'bottom' | 'left' | 'right'>>();
+      let hasVerticalArrows = false;
+      let hasTopArc = false;
+      if (includeArrows) {
+        for (const rel of plan.relations) {
+          const fg = gridInfo.get(rel.fromId);
+          const tg = gridInfo.get(rel.toId);
+          if (!fg || !tg) continue;
+          const sameRow = fg.row === tg.row;
+          const nonAdj = sameRow && Math.abs(fg.col - tg.col) > 1;
+          const goingRight = tg.col >= fg.col;
+          const srcSide: ConnectorAnchor['side'] = nonAdj
+            ? 'top'
+            : sameRow
+            ? goingRight ? 'right' : 'left'
+            : tg.row > fg.row ? 'bottom' : 'top';
+          const tgtSide: ConnectorAnchor['side'] = nonAdj
+            ? 'top'
+            : sameRow
+            ? goingRight ? 'left' : 'right'
+            : tg.row > fg.row ? 'top' : 'bottom';
+          if (!sameRow) hasVerticalArrows = true;
+          if (nonAdj) hasTopArc = true;
+          if (!occupiedSidesByEnt.has(rel.fromId)) occupiedSidesByEnt.set(rel.fromId, new Set());
+          if (!occupiedSidesByEnt.has(rel.toId)) occupiedSidesByEnt.set(rel.toId, new Set());
+          occupiedSidesByEnt.get(rel.fromId)!.add(srcSide);
+          occupiedSidesByEnt.get(rel.toId)!.add(tgtSide);
+        }
+      }
+
+      const cellW = layout === 'vertical' ? (labelPreference === 'side' ? 220 : 176) : 148;
+      const cellH = hasVerticalArrows ? 148 : 126;
+      const topHeadroom = hasTopArc ? 44 : 26;
+      const sidePadX = labelPreference === 'side' && hasVerticalArrows ? 64 : 32;
       const draftW = cols * cellW;
       const draftH = rows * cellH;
 
-      let startX = 28;
-      let startY = 30;
+      let startX = sidePadX;
+      let startY = 30 + topHeadroom;
       if (placement === 'replace' || !hasExisting) {
-        startX = Math.max(28, Math.round((Math.max(baseBoardW, draftW + 56) - draftW) / 2));
-        startY = Math.max(30, Math.round((Math.max(baseBoardH, draftH + 60) - draftH) / 2));
+        startX = Math.max(sidePadX, Math.round((Math.max(baseBoardW, draftW + sidePadX * 2) - draftW) / 2));
+        startY = Math.max(30 + topHeadroom, Math.round((Math.max(baseBoardH, draftH + 60 + topHeadroom) - draftH) / 2));
       } else if (placement === 'below') {
         let maxY = 0;
         for (const id of curState.nodeOrder) {
@@ -935,8 +1176,8 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           if (!nd || !nd.visible || nd.type === 'connector') continue;
           maxY = Math.max(maxY, nd.y + nd.height);
         }
-        startX = Math.max(28, Math.round((Math.max(baseBoardW, draftW + 56) - draftW) / 2));
-        startY = Math.round(maxY + 42);
+        startX = Math.max(sidePadX, Math.round((Math.max(baseBoardW, draftW + sidePadX * 2) - draftW) / 2));
+        startY = Math.round(maxY + 42 + topHeadroom);
       } else {
         // side
         let maxX = 0;
@@ -945,24 +1186,35 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           if (!nd || !nd.visible || nd.type === 'connector') continue;
           maxX = Math.max(maxX, nd.x + nd.width);
         }
-        startX = Math.round(maxX + 48);
-        startY = 34;
+        startX = Math.round(maxX + 48 + sidePadX);
+        startY = 34 + topHeadroom;
       }
 
-      const requiredW = Math.max(baseBoardW, startX + draftW + 32);
-      const requiredH = Math.max(baseBoardH, startY + draftH + 34);
+      const requiredW = Math.max(baseBoardW, startX + draftW + sidePadX);
+      const requiredH = Math.max(baseBoardH, startY + draftH + 40);
 
       const entityPositions = new Map<
         string,
         { x: number; y: number; w: number; h: number; row: number; col: number }
       >();
-      const entityItems = new Map<string, { item: CatalogItem | null; svgText: string | null }>();
+      const entityItems = new Map<
+        string,
+        { item: CatalogItem | null; customUpload: ProcessedUserUpload | null; svgText: string | null }
+      >();
       const newSvgAssets: Record<string, string> = {};
       const newExtractedColors: Record<string, string[]> = {};
 
       // Pre-fetch icon SVG strings in parallel (respecting CORS proxy & sanitizer)
       await Promise.all(
         plan.entities.map(async (ent) => {
+          const customUpload = useIcons ? customSvgByEntId?.get(ent.id) ?? null : null;
+          if (customUpload) {
+            const safeSvg = sanitizeSvgClient(customUpload.svg);
+            newSvgAssets[customUpload.assetId] = safeSvg;
+            newExtractedColors[customUpload.assetId] = customUpload.extractedColors;
+            entityItems.set(ent.id, { item: null, customUpload: { ...customUpload, svg: safeSvg }, svgText: safeSvg });
+            return;
+          }
           const item = useIcons ? iconMap.get(ent.id) ?? null : null;
           let svgText: string | null = null;
           if (item?.svgUrl) {
@@ -986,7 +1238,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             newSvgAssets[item.id] = svgText;
             newExtractedColors[item.id] = extractColorsFromSvg(svgText);
           }
-          entityItems.set(ent.id, { item, svgText });
+          entityItems.set(ent.id, { item, customUpload: null, svgText });
         })
       );
 
@@ -1026,7 +1278,49 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           let nodeX: number;
           let nodeY: number;
 
-          if (resolved?.item && resolved.svgText) {
+          if (resolved?.customUpload && resolved.svgText) {
+            const up = resolved.customUpload;
+            const vb = up.viewBox ?? { x: 0, y: 0, width: 120, height: 120 };
+            const aspect = vb.height > 0 ? vb.width / vb.height : 1;
+            const maxDim = 64;
+            nodeW = aspect >= 1 ? maxDim : Math.max(30, Math.round(maxDim * aspect));
+            nodeH = aspect >= 1 ? Math.max(30, Math.round(maxDim / aspect)) : maxDim;
+            nodeX = Math.round(cx - nodeW / 2);
+            nodeY = Math.round(cy - nodeH / 2);
+
+            draft.assetsManifest[up.assetId] = {
+              assetId: up.assetId,
+              hash: up.hash,
+              title: up.title,
+              source: 'user-upload',
+              author: 'Usuário (local)',
+              license: 'Upload Local',
+              sourceUrl: 'https://local.invalid/upload'
+            };
+            const icNode: IconNode = {
+              id: nodeId,
+              type: 'icon',
+              name: ent.label,
+              assetId: up.assetId,
+              parentId: null,
+              x: nodeX,
+              y: nodeY,
+              width: nodeW,
+              height: nodeH,
+              rotation: 0,
+              scaleX: 1,
+              scaleY: 1,
+              flipX: false,
+              flipY: false,
+              opacity: 1,
+              visible: true,
+              locked: false,
+              sourceViewBox: vb,
+              colorOverrides: {},
+              preserveAspectRatio: 'xMidYMid meet'
+            };
+            draft.nodes[nodeId] = icNode;
+          } else if (resolved?.item && resolved.svgText) {
             const vb = resolved.item.viewBox ?? { x: 0, y: 0, width: 100, height: 100 };
             const aspect = vb.height > 0 ? vb.width / vb.height : 1;
             const maxDim = 62;
@@ -1118,16 +1412,30 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           createdIds.push(nodeId);
 
           const lblId = `draft_lbl_${uid}_${i}`;
-          const lblW = Math.max(98, nodeW + 14);
+          const occupied = occupiedSidesByEnt.get(ent.id) ?? new Set();
+          const preferredSideHint: 'left' | 'right' =
+            cols > 1 && colEff === 0 ? 'left' : 'right';
+          const lblPlace = computeDraftLabelPlacement(
+            { x: nodeX, y: nodeY, w: nodeW, h: nodeH },
+            occupied,
+            labelPreference,
+            {
+              labelWidth: Math.max(98, nodeW + 14),
+              labelHeight: 24,
+              gap: 8,
+              sideGap: 10,
+              preferredSideHint
+            }
+          );
           const lblNode: TextNode = {
             id: lblId,
             type: 'text',
             name: ent.label,
             parentId: null,
-            x: Math.round(cx - lblW / 2),
-            y: Math.round(nodeY + nodeH + 8),
-            width: lblW,
-            height: 24,
+            x: lblPlace.x,
+            y: lblPlace.y,
+            width: lblPlace.width,
+            height: lblPlace.height,
             rotation: 0,
             scaleX: 1,
             scaleY: 1,
@@ -1142,7 +1450,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             fontWeight: 'bold',
             fontStyle: 'normal',
             fill: '#0f172a',
-            textAlign: 'center',
+            textAlign: lblPlace.textAlign,
             lineHeight: 1.15
           };
           draft.nodes[lblId] = lblNode;
@@ -1667,7 +1975,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         let arrowCount = 0;
         const next = get().commandManager.execute(`Substituir por ${asset.titleEn}`, (draft) => {
           const target = draft.nodes[nodeId];
-          if (!target || target.type !== 'icon') return;
+          if (!target || (target.type !== 'icon' && target.type !== 'shape')) return;
           const vb = asset.viewBox ?? { x: 0, y: 0, width: 100, height: 100 };
           const aspect = vb.height > 0 ? vb.width / vb.height : 1;
           const box = Math.max(target.width, target.height, 24);
@@ -1676,14 +1984,41 @@ export const useEditorStore = create<EditorStore>((set, get) => {
           const newW = aspect >= 1 ? box : Math.max(20, Math.round(box * aspect));
           const newH = aspect >= 1 ? Math.max(20, Math.round(box / aspect)) : box;
 
-          target.assetId = asset.id;
-          target.name = asset.titleEn;
-          target.sourceViewBox = vb;
-          target.colorOverrides = {};
-          target.x = Math.round(cx - newW / 2);
-          target.y = Math.round(cy - newH / 2);
-          target.width = newW;
-          target.height = newH;
+          if (target.type === 'shape') {
+            const converted: IconNode = {
+              id: target.id,
+              type: 'icon',
+              name: target.name || asset.titleEn,
+              assetId: asset.id,
+              parentId: target.parentId,
+              x: Math.round(cx - newW / 2),
+              y: Math.round(cy - newH / 2),
+              width: newW,
+              height: newH,
+              rotation: target.rotation,
+              scaleX: target.scaleX,
+              scaleY: target.scaleY,
+              flipX: target.flipX,
+              flipY: target.flipY,
+              opacity: target.opacity,
+              visible: target.visible,
+              locked: target.locked,
+              ...(target.sizeLocked ? { sizeLocked: true } : {}),
+              sourceViewBox: vb,
+              colorOverrides: {},
+              preserveAspectRatio: 'xMidYMid meet'
+            };
+            draft.nodes[nodeId] = converted;
+          } else {
+            target.assetId = asset.id;
+            target.name = asset.titleEn;
+            target.sourceViewBox = vb;
+            target.colorOverrides = {};
+            target.x = Math.round(cx - newW / 2);
+            target.y = Math.round(cy - newH / 2);
+            target.width = newW;
+            target.height = newH;
+          }
 
           draft.assetsManifest[asset.id] = {
             assetId: asset.id,
@@ -1752,7 +2087,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       let arrowCount = 0;
       const next = get().commandManager.execute(`Substituir por ${upload.title}`, (draft) => {
         const target = draft.nodes[nodeId];
-        if (!target || target.type !== 'icon') return;
+        if (!target || (target.type !== 'icon' && target.type !== 'shape')) return;
         const aspect = upload.viewBox.height > 0 ? upload.viewBox.width / upload.viewBox.height : 1;
         const box = Math.max(target.width, target.height, 24);
         const cx = target.x + target.width / 2;
@@ -1760,14 +2095,41 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         const newW = aspect >= 1 ? box : Math.max(20, Math.round(box * aspect));
         const newH = aspect >= 1 ? Math.max(20, Math.round(box / aspect)) : box;
 
-        target.assetId = upload.assetId;
-        target.name = upload.title;
-        target.sourceViewBox = upload.viewBox;
-        target.colorOverrides = {};
-        target.x = Math.round(cx - newW / 2);
-        target.y = Math.round(cy - newH / 2);
-        target.width = newW;
-        target.height = newH;
+        if (target.type === 'shape') {
+          const converted: IconNode = {
+            id: target.id,
+            type: 'icon',
+            name: target.name || upload.title,
+            assetId: upload.assetId,
+            parentId: target.parentId,
+            x: Math.round(cx - newW / 2),
+            y: Math.round(cy - newH / 2),
+            width: newW,
+            height: newH,
+            rotation: target.rotation,
+            scaleX: target.scaleX,
+            scaleY: target.scaleY,
+            flipX: target.flipX,
+            flipY: target.flipY,
+            opacity: target.opacity,
+            visible: target.visible,
+            locked: target.locked,
+            ...(target.sizeLocked ? { sizeLocked: true } : {}),
+            sourceViewBox: upload.viewBox,
+            colorOverrides: {},
+            preserveAspectRatio: 'xMidYMid meet'
+          };
+          draft.nodes[nodeId] = converted;
+        } else {
+          target.assetId = upload.assetId;
+          target.name = upload.title;
+          target.sourceViewBox = upload.viewBox;
+          target.colorOverrides = {};
+          target.x = Math.round(cx - newW / 2);
+          target.y = Math.round(cy - newH / 2);
+          target.width = newW;
+          target.height = newH;
+        }
 
         draft.assetsManifest[upload.assetId] = {
           assetId: upload.assetId,
@@ -1793,6 +2155,39 @@ export const useEditorStore = create<EditorStore>((set, get) => {
             : en
             ? `Replaced with “${upload.title}” (Ctrl+Z undoes).`
             : `Substituído por “${upload.title}” (Ctrl+Z desfaz).`
+      });
+    },
+
+    saveGeneratedSvgsToLibrary: (uploads) => {
+      if (uploads.length === 0) return;
+      const now = new Date().toISOString();
+      const existing = get().userUploads;
+      const nextSvgAssets = { ...get().svgAssets };
+      const nextColors = { ...get().extractedColorsByAsset };
+      const newRecords: SavedUserUploadRecord[] = [];
+      for (const upload of uploads) {
+        nextSvgAssets[upload.assetId] = upload.svg;
+        nextColors[upload.assetId] = upload.extractedColors;
+        const existingFav = existing.find((r) => r.assetId === upload.assetId)?.favorite;
+        const record: SavedUserUploadRecord = {
+          assetId: upload.assetId,
+          title: upload.title,
+          svg: upload.svg,
+          viewBox: upload.viewBox,
+          extractedColors: upload.extractedColors,
+          hash: upload.hash,
+          kind: 'svg',
+          ...(existingFav ? { favorite: true } : {}),
+          createdAt: now
+        };
+        newRecords.push(record);
+        void saveUserUploadLocal(record).catch(() => {});
+      }
+      const newIds = new Set(newRecords.map((r) => r.assetId));
+      set({
+        svgAssets: nextSvgAssets,
+        extractedColorsByAsset: nextColors,
+        userUploads: [...newRecords, ...existing.filter((r) => !newIds.has(r.assetId))]
       });
     },
 
@@ -2596,6 +2991,35 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     },
 
     createConnectorBetween: (source, target, curveStyle = 'straight') => {
+      // Prevent accidental self-loops (A -> A)
+      if (source.nodeId && target.nodeId && source.nodeId === target.nodeId) return;
+      // Avoid stacking a duplicate second arrow on top of the exact same anchored connection
+      if (source.nodeId && target.nodeId) {
+        const curDoc = get().commandManager.getState();
+        for (const existingId of curDoc.nodeOrder) {
+          const ex = curDoc.nodes[existingId];
+          if (!ex || ex.type !== 'connector' || !ex.visible) continue;
+          const sameSrc =
+            ex.sourceAnchor.nodeId === source.nodeId &&
+            ex.sourceAnchor.side === source.side &&
+            (ex.sourceAnchor.anchorId ?? '') === (source.anchorId ?? '');
+          const sameTgt =
+            ex.targetAnchor.nodeId === target.nodeId &&
+            ex.targetAnchor.side === target.side &&
+            (ex.targetAnchor.anchorId ?? '') === (target.anchorId ?? '');
+          if (sameSrc && sameTgt) {
+            set({
+              selectedNodeId: existingId,
+              selectedNodeIds: [existingId],
+              tool: 'select',
+              statusMessage: isEnglishLocale()
+                ? 'Arrow already exists between these points — selected it.'
+                : 'Essa seta já existe entre esses pontos — selecionada.'
+            });
+            return;
+          }
+        }
+      }
       const id = `conn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
       const conn: ConnectorNode = {
         id,
@@ -3034,6 +3458,109 @@ export const useEditorStore = create<EditorStore>((set, get) => {
         }
       );
       commitDoc(next);
+    },
+
+    scaleSelected: (rawFactor) => {
+      const factor = Math.max(0.25, Math.min(4, rawFactor));
+      if (Math.abs(factor - 1) < 1e-4) return 0;
+      const ids = get().selectedNodeIds;
+      if (ids.length === 0) return 0;
+
+      let scaledCount = 0;
+      const next = get().commandManager.execute(
+        factor > 1 ? 'Expandir seleção' : 'Diminuir seleção',
+        (draft) => {
+          const idSet = new Set(ids);
+          const targets = ids
+            .map((id) => draft.nodes[id])
+            .filter(
+              (n): n is SceneNode =>
+                Boolean(
+                  n &&
+                    n.visible &&
+                    !n.locked &&
+                    !n.sizeLocked &&
+                    n.type !== 'connector' &&
+                    (!n.parentId || !idSet.has(n.parentId))
+                )
+            );
+          if (targets.length === 0) return;
+
+          // Compute shared bounding-box center so spacing & proportions scale together cleanly
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const n of targets) {
+            minX = Math.min(minX, n.x);
+            minY = Math.min(minY, n.y);
+            maxX = Math.max(maxX, n.x + n.width);
+            maxY = Math.max(maxY, n.y + n.height);
+          }
+          const cx = (minX + maxX) / 2;
+          const cy = (minY + maxY) / 2;
+
+          const touched = new Set<string>();
+          for (const n of targets) {
+            n.x = Math.round((cx + (n.x - cx) * factor) * 10) / 10;
+            n.y = Math.round((cy + (n.y - cy) * factor) * 10) / 10;
+            n.width = Math.max(8, Math.round(n.width * factor * 10) / 10);
+            n.height = Math.max(8, Math.round(n.height * factor * 10) / 10);
+            if (n.type === 'text') {
+              n.fontSizePt = Math.max(3, Math.min(200, Math.round(n.fontSizePt * factor * 10) / 10));
+            } else if (n.type === 'shape') {
+              n.cornerRadius = Math.max(0, Math.round(n.cornerRadius * factor * 10) / 10);
+            } else if (n.type === 'pathBrush') {
+              n.points = n.points.map((pt) => ({
+                x: Math.round((cx + (pt.x - cx) * factor) * 10) / 10,
+                y: Math.round((cy + (pt.y - cy) * factor) * 10) / 10
+              }));
+              n.spacing = Math.max(2, Math.round(n.spacing * factor * 10) / 10);
+            }
+            touched.add(n.id);
+            scaledCount += 1;
+          }
+
+          // Scale free/unanchored connectors & control points when selected alongside the group
+          for (const id of ids) {
+            const c = draft.nodes[id];
+            if (!c || c.type !== 'connector' || !c.visible || c.locked) continue;
+            if (!c.sourceAnchor.nodeId) {
+              c.sourceAnchor.x = Math.round((cx + (c.sourceAnchor.x - cx) * factor) * 10) / 10;
+              c.sourceAnchor.y = Math.round((cy + (c.sourceAnchor.y - cy) * factor) * 10) / 10;
+            }
+            if (!c.targetAnchor.nodeId) {
+              c.targetAnchor.x = Math.round((cx + (c.targetAnchor.x - cx) * factor) * 10) / 10;
+              c.targetAnchor.y = Math.round((cy + (c.targetAnchor.y - cy) * factor) * 10) / 10;
+            }
+            if (
+              c.controlPoints.length > 0 &&
+              (!c.sourceAnchor.nodeId || idSet.has(c.sourceAnchor.nodeId)) &&
+              (!c.targetAnchor.nodeId || idSet.has(c.targetAnchor.nodeId))
+            ) {
+              c.controlPoints = c.controlPoints.map((pt) => ({
+                x: Math.round((cx + (pt.x - cx) * factor) * 10) / 10,
+                y: Math.round((cy + (pt.y - cy) * factor) * 10) / 10
+              }));
+            }
+            recomputeConnectorBounds(c);
+          }
+
+          // Keep EVERY anchored arrow glued to its updated ports / custom anchors
+          syncAnchoredConnectors(draft, touched);
+        }
+      );
+
+      if (scaledCount > 0) {
+        const pct = Math.round((factor - 1) * 100);
+        const en = isEnglishLocale();
+        commitDoc(next, {
+          statusMessage: en
+            ? `Scaled ${scaledCount} item(s) (${pct > 0 ? `+${pct}` : pct}% · Ctrl+Z undoes).`
+            : `${scaledCount} item(ns) redimensionado(s) (${pct > 0 ? `+${pct}` : pct}% · Ctrl+Z desfaz).`
+        });
+      }
+      return scaledCount;
     },
 
     groupSelected: () => {

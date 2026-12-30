@@ -761,6 +761,8 @@ export interface AiClientRequest {
   mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' | string;
   dataBase64?: string;
   en?: boolean;
+  /** When true on `mode: 'text'`, asks for strictly 1-word keyword nodes + concrete `svgPrompt`. */
+  keywordMode?: boolean;
 }
 
 export interface AiClientResponse {
@@ -783,9 +785,14 @@ export interface AiClientResponse {
 }
 
 // Client-side cooldown & in-flight deduplication ONLY for the free shared site API (BYOK is never throttled)
-const SITE_API_COOLDOWN_MS = 4_000;
+export const SITE_API_COOLDOWN_MS = 4_000;
 const siteInFlightModes = new Set<AiMode>();
 let siteLastCallAt = 0;
+
+/** Returns remaining milliseconds before the free shared site API cooldown expires (0 if ready). */
+export function getSiteApiCooldownRemainingMs(): number {
+  return Math.max(0, SITE_API_COOLDOWN_MS - (Date.now() - siteLastCallAt));
+}
 
 /** Test helper to reset client-side site cooldown between isolated unit tests. */
 export function resetSiteApiCooldown(): void {
@@ -875,7 +882,8 @@ async function callDirectProvider(
   const prompt = buildAiPrompt(req.mode, {
     text: req.text,
     style: req.style,
-    hasRefImage: hasImg
+    hasRefImage: hasImg,
+    keywordMode: Boolean(req.keywordMode)
   });
   const timeoutMs = req.mode === 'svg' ? 20_000 : 15_000;
   const { signal, cancel } = combineSignals(timeoutMs, externalSignal);
@@ -988,7 +996,7 @@ async function callDirectProvider(
       rawOut = payload.choices?.[0]?.message?.content ?? '';
     }
 
-    const parsed = parseAndValidateAiJson(req.mode, rawOut);
+    const parsed = parseAndValidateAiJson(req.mode, rawOut, { keywordMode: Boolean(req.keywordMode) });
     if (!parsed.ok) {
       return {
         ok: false,
@@ -1077,6 +1085,7 @@ async function callByokRelay(
         mode: req.mode,
         ...(req.text ? { text: req.text } : {}),
         ...(req.style ? { style: req.style } : {}),
+        ...(req.keywordMode ? { keywordMode: true } : {}),
         ...(req.mimeType && req.dataBase64
           ? { mimeType: req.mimeType, dataBase64: req.dataBase64 }
           : {})
@@ -1188,9 +1197,10 @@ async function callSiteProxy(
   const { signal, cancel } = combineSignals(timeoutMs, externalSignal);
 
   try {
-    const payload: Record<string, string> = { mode: req.mode };
+    const payload: Record<string, string | boolean> = { mode: req.mode };
     if (req.text) payload.text = req.text;
     if (req.style) payload.style = req.style;
+    if (req.keywordMode) payload.keywordMode = true;
     if (req.mimeType && req.dataBase64) {
       payload.mimeType = req.mimeType;
       payload.dataBase64 = req.dataBase64;
