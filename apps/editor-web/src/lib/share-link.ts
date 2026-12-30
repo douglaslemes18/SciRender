@@ -1,4 +1,5 @@
 import { SceneGraphSchema, type SceneGraph } from '@scifig/editor-core';
+import { apiUrl } from './api.js';
 
 const SHARE_HASH_PREFIX = '#fig=';
 export const SHARE_URL_SOFT_LIMIT = 24_000;
@@ -169,4 +170,64 @@ export async function buildShareUrl(doc: SceneGraph, baseUrl?: string): Promise<
     ratioPct,
     tooLong: url.length > SHARE_URL_SOFT_LIMIT,
   };
+}
+
+/**
+ * Creates a compact short link (`https://scirender.pages.dev/s/x7K2p9`) via
+ * Cloudflare Pages KV (`POST /api/share`). Falls back cleanly if not configured.
+ */
+export async function createShortShareUrl(doc: SceneGraph): Promise<
+  | { ok: true; id: string; url: string; expiresInDays: number }
+  | { ok: false; configured?: boolean; error: string }
+> {
+  try {
+    const res = await fetch(apiUrl('/api/share'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ doc })
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      configured?: boolean;
+      id?: string;
+      shortUrl?: string;
+      expiresInDays?: number;
+      error?: string;
+    };
+    if (!res.ok || !data.ok || !data.shortUrl || !data.id) {
+      return {
+        ok: false,
+        configured: data.configured,
+        error: data.error || `HTTP ${res.status}`
+      };
+    }
+    return {
+      ok: true,
+      id: data.id,
+      url: data.shortUrl,
+      expiresInDays: data.expiresInDays ?? 90
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Erro de rede ao criar link curto. Use o link privado sem servidor (#fig=).'
+    };
+  }
+}
+
+/**
+ * Loads and validates a shared SceneGraph from `/api/share/:id`.
+ */
+export async function fetchSharedSceneById(id: string): Promise<SceneGraph | null> {
+  if (!/^[A-Za-z0-9_-]{6,12}$/.test(id)) return null;
+  try {
+    const res = await fetch(apiUrl(`/api/share/${encodeURIComponent(id)}`));
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; doc?: unknown };
+    if (!data.ok || !data.doc) return null;
+    const validated = SceneGraphSchema.safeParse(data.doc);
+    return validated.success ? validated.data : null;
+  } catch {
+    return null;
+  }
 }

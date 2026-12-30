@@ -115,7 +115,7 @@ import { getByokVaultSummaryLabel, useByokVault } from './lib/ai-client.js';
 import { readScifigFile } from './export/exporters.js';
 import { hydrateCustomFonts } from './lib/fonts.js';
 import { LanguageToggle, useI18n } from './lib/i18n.js';
-import { decodeSceneFromShareHash } from './lib/share-link.js';
+import { decodeSceneFromShareHash, fetchSharedSceneById } from './lib/share-link.js';
 import { matchesShortcut, shortcutsEqual, useShortcuts } from './lib/shortcuts.js';
 import { ThemeToggle } from './lib/theme.js';
 import { processUploadedImageFile, processUploadedSvgFile } from './lib/upload-sanitizer.js';
@@ -459,17 +459,45 @@ export function App({ onBackToLanding, initialTemplateId }: AppProps) {
     void hydrateCustomFonts();
     void fetchSources();
     void hydrateWorkspace().then(async () => {
-      if (typeof window !== 'undefined' && window.location.hash.startsWith('#fig=')) {
-        const shared = await decodeSceneFromShareHash(window.location.hash);
-        if (shared) {
-          loadScifigDocument(shared);
-          window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const shareId = params.get('share');
+        if (shareId) {
+          const sharedDoc = await fetchSharedSceneById(shareId);
+          params.delete('share');
+          const nextSearch = params.toString();
+          window.history.replaceState(
+            null,
+            '',
+            `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+          );
+          if (sharedDoc) {
+            loadScifigDocument(sharedDoc);
+            setStatus(
+              document.documentElement.lang === 'en'
+                ? `Shared figure “${sharedDoc.document.title}” loaded.`
+                : `Figura compartilhada “${sharedDoc.document.title}” aberta.`
+            );
+            return;
+          }
           setStatus(
             document.documentElement.lang === 'en'
-              ? `Shared figure “${shared.document.title}” loaded locally.`
-              : `Figura compartilhada “${shared.document.title}” aberta localmente.`
+              ? 'Shared link not found or expired.'
+              : 'Link compartilhado não encontrado ou expirado.'
           );
-          return;
+        }
+        if (window.location.hash.startsWith('#fig=')) {
+          const shared = await decodeSceneFromShareHash(window.location.hash);
+          if (shared) {
+            loadScifigDocument(shared);
+            window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+            setStatus(
+              document.documentElement.lang === 'en'
+                ? `Shared figure “${shared.document.title}” loaded locally.`
+                : `Figura compartilhada “${shared.document.title}” aberta localmente.`
+            );
+            return;
+          }
         }
       }
       if (initialTemplateId && appliedTemplateRef.current !== initialTemplateId) {
