@@ -131,7 +131,7 @@ async function run() {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
 
-    // 1. Desktop landing page check
+    // 1. Desktop landing page check (poll up to 10s to avoid CI cold-start flake)
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 900,
@@ -139,14 +139,28 @@ async function run() {
       mobile: false,
     });
     await cdp.send('Page.navigate', { url: `${BASE_URL}/` });
-    await sleep(900);
-    const landingOk = await cdp.eval(`Boolean(document.body && document.body.innerText.includes('SciRender'))`);
-    assert(landingOk, 'Landing page did not render SciRender');
+    let landingOk = false;
+    for (let i = 0; i < 60; i++) {
+      landingOk = await cdp.eval(`Boolean(document.body && document.body.innerText && document.body.innerText.includes('SciRender'))`);
+      if (landingOk) break;
+      await sleep(150);
+    }
+    if (!landingOk) {
+      const diag = await cdp.eval(`({ url: location.href, ready: document.readyState, textLen: (document.body?.innerText || '').length })`).catch(() => ({}));
+      throw new Error(`Assertion failed: Landing page did not render SciRender (diag=${JSON.stringify(diag)}, errors=${cdp.errors.join(' | ') || 'none'})`);
+    }
     console.log('PASS desktop landing');
 
     // 2. Desktop editor smoke: dismiss welcome, arrow menu, shortcuts modal, scientific elements modal
     await cdp.send('Page.navigate', { url: `${BASE_URL}/editor` });
-    await sleep(1600);
+    let editorReady = false;
+    for (let i = 0; i < 60; i++) {
+      editorReady = await cdp.eval(`Boolean(document.querySelector('button[aria-label*="Mais opções de seta"], button[aria-label*="More arrow"], [role="dialog"]'))`);
+      if (editorReady) break;
+      await sleep(150);
+    }
+    assert(editorReady, `Editor did not load in time (errors=${cdp.errors.join(' | ') || 'none'})`);
+    await sleep(300);
     await cdp.eval(`(() => {
       const btn = [...document.querySelectorAll('[role="dialog"] button')].find(b => /Criar figura|Create figure/i.test(b.textContent || ''));
       if (btn) btn.click();
